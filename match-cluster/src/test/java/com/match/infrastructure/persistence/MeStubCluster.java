@@ -23,7 +23,7 @@ final class MeStubCluster implements Cluster {
     Role role = Role.LEADER;
     long time = 1_000_000L;
     long logPosition = 4_096;
-    TimeUnit unit = TimeUnit.MILLISECONDS; // the unit the log (the snapshot or a term event) reports
+    TimeUnit unit = TimeUnit.MICROSECONDS; // the unit the log (the snapshot or a term event) reports
     final List<long[]> schedules = new ArrayList<>(); // {correlationId, deadline}
     final List<ClientSession> sessions = new ArrayList<>();
     ExpiredTimerCountModel consensusModule;

@@ -183,27 +183,27 @@ public final class ClusterHeartbeatDecoder
     }
 
 
-    public static int sentAtMsId()
+    public static int sentAtUsId()
     {
         return 2;
     }
 
-    public static int sentAtMsSinceVersion()
+    public static int sentAtUsSinceVersion()
     {
         return 0;
     }
 
-    public static int sentAtMsEncodingOffset()
+    public static int sentAtUsEncodingOffset()
     {
         return 1;
     }
 
-    public static int sentAtMsEncodingLength()
+    public static int sentAtUsEncodingLength()
     {
         return 8;
     }
 
-    public static String sentAtMsMetaAttribute(final MetaAttribute metaAttribute)
+    public static String sentAtUsMetaAttribute(final MetaAttribute metaAttribute)
     {
         if (MetaAttribute.PRESENCE == metaAttribute)
         {
@@ -213,22 +213,22 @@ public final class ClusterHeartbeatDecoder
         return "";
     }
 
-    public static long sentAtMsNullValue()
+    public static long sentAtUsNullValue()
     {
         return -9223372036854775808L;
     }
 
-    public static long sentAtMsMinValue()
+    public static long sentAtUsMinValue()
     {
         return -9223372036854775807L;
     }
 
-    public static long sentAtMsMaxValue()
+    public static long sentAtUsMaxValue()
     {
         return 9223372036854775807L;
     }
 
-    public long sentAtMs()
+    public long sentAtUs()
     {
         return buffer.getLong(offset + 1, BYTE_ORDER);
     }
@@ -334,8 +334,8 @@ public final class ClusterHeartbeatDecoder
         builder.append("nodeId=");
         builder.append(this.nodeId());
         builder.append('|');
-        builder.append("sentAtMs=");
-        builder.append(this.sentAtMs());
+        builder.append("sentAtUs=");
+        builder.append(this.sentAtUs());
         builder.append('|');
         builder.append("meEpoch=");
         builder.append(this.meEpoch());

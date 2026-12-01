@@ -175,7 +175,7 @@ public class MarketPublisherTradeBatchTest {
             assertEquals(price, t.price());
             assertEquals(qty, t.quantity());
             assertEquals(1, t.tradeCount());
-            assertEquals(200, t.clusterTimeMs());
+            assertEquals(200, t.clusterTimeUs());
             assertEquals("acting version 4 must yield the null value",
                     OrderSide.NULL_VAL, t.takerSide());
         }

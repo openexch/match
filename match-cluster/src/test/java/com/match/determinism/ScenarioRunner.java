@@ -46,7 +46,6 @@ public final class ScenarioRunner {
     private final RecordingEventSink sink = new RecordingEventSink();
     private final LogicalClock clock;
     private int market = Engine.MARKET_BTC_USD;
-    private long timerCorrelationId = 0L;
     // Matching implementation to use; null = the flag-resolved default (production behavior).
     private final String impl;
     // True after GENESIS (the engine is past its genesis at behaviour 2).
@@ -217,14 +216,11 @@ public final class ScenarioRunner {
      */
     private void snapshotRoundTrip() {
         ExpandableArrayBuffer buffer = new ExpandableArrayBuffer();
-        int length = SnapshotCodec.serialize(engine, timerCorrelationId, buffer);
+        int length = SnapshotCodec.serialize(engine, java.util.concurrent.TimeUnit.MICROSECONDS, buffer);
 
         Engine fresh = Engine.deferredUntilConfig();
-        SnapshotCodec.Decoded decoded = SnapshotCodec.deserialize(buffer, 0, length, fresh);
+        SnapshotCodec.deserialize(buffer, 0, length, fresh);
         fresh.setEventPublisher(sink);
-        if (decoded.timerCorrelationIdPresent) {
-            timerCorrelationId = decoded.timerCorrelationId;
-        }
         engine = fresh;
     }
 

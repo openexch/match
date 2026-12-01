@@ -41,7 +41,7 @@ public class AboveCeilingFrameTest {
             assertEquals(DurableCommandOutcome.INVALID, o.result());
             assertEquals("appliedPosition = log position", POS, o.appliedPosition());
             assertEquals("egressSeq = log position", POS, o.egressSeq());
-            assertEquals("clusterTimeMs = dispatch timestamp", TS, o.clusterTimeMs());
+            assertEquals("clusterTimeUs = dispatch timestamp", TS, o.clusterTimeUs());
             assertEquals(0L, o.orderId());
             assertEquals(-1, o.status());
             assertEquals(0, o.reason());

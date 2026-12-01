@@ -51,7 +51,7 @@ public class FreshClusterFromConfigOnlyTest {
 
     private static byte[] engineBytes(final MeClusterHarness.Member m) {
         final ExpandableArrayBuffer b = new ExpandableArrayBuffer();
-        final int len = SnapshotCodec.serialize(m.engine(), 0L, b);
+        final int len = SnapshotCodec.serialize(m.engine(), java.util.concurrent.TimeUnit.MICROSECONDS, b);
         // live members sampled a few flush timer entries apart hold different log times; the snapshot series below
         // compares whole images at one log position
         return LaunchModeServices.stateWithoutLogTime(Arrays.copyOf(b.byteArray(), len));

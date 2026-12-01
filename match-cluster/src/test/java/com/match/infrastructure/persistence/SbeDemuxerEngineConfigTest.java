@@ -191,39 +191,21 @@ public class SbeDemuxerEngineConfigTest {
         return v11Group + group.length;
     }
 
+    /** A pre-13 EngineConfig (here v11, block 17) is below the wire floor: dropped by its header, never decoded. */
     @Test
-    public void v11EngineConfigFrameCarriesNoneOfTheFourAndIsInvalid() {
+    public void v11EngineConfigFrameIsDroppedBelowTheFloor() {
         Engine engine = Engine.deferredUntilConfig();
         SbeDemuxer demuxer = new SbeDemuxer(engine);
         List<EngineConfigState> received = new ArrayList<>();
         demuxer.setEngineConfigHandler(received::add);
 
-        // Encode as v12 with non-default values, then strip to a v11 frame: the values are gone.
-        encodeEngineConfig(4L, EngineImpl.ARRAY, 4096, 100, 0, ONE_MARKET, ONE_SYMBOL);
-        new EngineConfigEncoder().wrap(buffer, MessageHeaderEncoder.ENCODED_LENGTH)
-                .behaviorVersion(2).commandLedgerCapacity(5).genesisId(99).maxWireVersion(13);
-        int v12Len = MessageHeaderEncoder.ENCODED_LENGTH + EngineConfigEncoder.BLOCK_LENGTH + 4
-                + EngineConfigEncoder.MarketsEncoder.sbeBlockLength();
+        int v12Len = encodeEngineConfig(4L, EngineImpl.ARRAY, 4096, 100, 0, ONE_MARKET, ONE_SYMBOL);
         int len = reshapeToV11(v12Len);
         demuxer.dispatchTrusted(buffer, 0, len, 1000L);
 
-        assertEquals("a v11 block-17 frame is not a bounds reject", 0, demuxer.decodeRejectCount());
-        assertEquals(1, received.size());
-        EngineConfigState config = received.get(0);
-        assertEquals(4L, config.configVersion);
-        assertEquals(4096L, config.bookCapacity);
-        assertEquals("group found at 8 + 17", 1, config.markets.length);
-        assertEquals(7, config.markets[0].marketId);
-        assertEquals("AAA-USD", config.markets[0].symbol);
-        assertEquals("a pre-12 frame carries no behaviour", 0L, config.behaviorVersion);
-        assertEquals(0L, config.commandLedgerCapacity);
-        assertEquals(0L, config.genesisId);
-        assertEquals(0L, config.maxWireVersion);
-        assertNotNull("no config without the four is valid", config.invalidReason());
-        assertTrue(config.invalidReason(), config.invalidReason().contains("pre-v12"));
-        assertEquals(EngineConfigStateMachine.Decision.REJECTED_INVALID,
-                new EngineConfigStateMachine(Engine.deferredUntilConfig(), () -> fail("no fail-fast"), null)
-                        .onEngineConfig(config));
+        assertEquals("a schema reject, before any body decode", 1, demuxer.schemaRejectCount());
+        assertEquals(0, demuxer.decodeRejectCount());
+        assertTrue(received.isEmpty());
     }
 
     @Test
@@ -249,7 +231,7 @@ public class SbeDemuxerEngineConfigTest {
     }
 
     @Test
-    public void v12HeaderWithThePre12BlockOnTemplate8IsAFrameBoundsReject() {
+    public void aCurrentHeaderWithThePre12BlockOnTemplate8IsAFrameBoundsReject() {
         Engine engine = Engine.deferredUntilConfig();
         SbeDemuxer demuxer = new SbeDemuxer(engine);
         List<EngineConfigState> received = new ArrayList<>();
@@ -257,7 +239,7 @@ public class SbeDemuxerEngineConfigTest {
 
         int v12Len = encodeEngineConfig(4L, EngineImpl.ARRAY, 4096, 100, 0, ONE_MARKET, ONE_SYMBOL);
         int len = reshapeToV11(v12Len);
-        headerEncoder.wrap(buffer, 0).version(12); // block 17 under a v12 header
+        headerEncoder.wrap(buffer, 0).version(MessageHeaderEncoder.SCHEMA_VERSION); // block 17 under this build's header
         demuxer.dispatchTrusted(buffer, 0, len, 1000L);
 
         assertEquals(1, demuxer.decodeRejectCount());

@@ -43,7 +43,7 @@ public class NodeEndpointCapabilitiesServiceTest {
         try (BehaviourTwoHarness h = new BehaviourTwoHarness(Engine.deferredUntilConfig())) {
             h.apply(BehaviourTwoHarness.fresh2(), 64L);
             final ExpandableArrayBuffer b = new ExpandableArrayBuffer();
-            final int len = SnapshotCodec.serialize(h.engine, 0L, b);
+            final int len = SnapshotCodec.serialize(h.engine, java.util.concurrent.TimeUnit.MICROSECONDS, b);
             return java.util.Arrays.copyOf(b.byteArray(), len);
         }
     }
@@ -62,7 +62,7 @@ public class NodeEndpointCapabilitiesServiceTest {
         s.buildInfo = new BuildInfo("1.2.3-test", "abc1234");
         try {
             s.onStart(c, null);
-            final String constant = " compat=g2.0 wire=9-13 behaviors=2 layouts=4";
+            final String constant = " compat=g2.0 wire=13-13 behaviors=2 layouts=4";
             for (final String path : new String[] {"/health", "/ready"}) {
                 final String b = body(port, path).strip();
                 final int build = b.indexOf(" version=1.2.3-test build=abc1234");
@@ -72,6 +72,7 @@ public class NodeEndpointCapabilitiesServiceTest {
                 assertTrue(path + ": " + b, b.endsWith(" version=1.2.3-test build=abc1234" + constant
                         + " recorded_behavior=0 recorded_wire_max=0 recorded_genesis=0 driver=embedded"));
             }
+            s.bindClusterTime(java.util.concurrent.TimeUnit.MICROSECONDS, "snapshot"); // the restore step binds first
             assertTrue(s.processSnapshotPayload(new org.agrona.concurrent.UnsafeBuffer(behaviourTwoImage()), 0,
                     behaviourTwoImage().length));
             final String after = body(port, "/ready").strip();
@@ -79,7 +80,7 @@ public class NodeEndpointCapabilitiesServiceTest {
                     + " driver=embedded"));
             final String metrics = body(port, "/metrics");
             for (final String g : new String[] {"match_member_compat_generation 2", "match_member_compat_level 0",
-                    "match_supported_min_wire_version 9", "match_supported_max_wire_version 13",
+                    "match_supported_min_wire_version 13", "match_supported_max_wire_version 13",
                     "match_supported_behavior_versions 2"}) {
                 assertTrue(g + " in " + metrics, metrics.contains("\n" + g + "\n"));
             }

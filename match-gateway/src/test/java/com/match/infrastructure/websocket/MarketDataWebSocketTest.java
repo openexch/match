@@ -99,7 +99,7 @@ public class MarketDataWebSocketTest {
         BookSnapshotEncoder encoder = new BookSnapshotEncoder();
         encoder.wrapAndApplyHeader(buffer, 0, headerEnc);
         encoder.marketId(1);
-        encoder.sentAtMs(System.currentTimeMillis());
+        encoder.sentAtUs(System.currentTimeMillis());
         encoder.bidVersion(10);
         encoder.askVersion(20);
         encoder.bidsCount(1).next()
@@ -134,12 +134,12 @@ public class MarketDataWebSocketTest {
         TradesBatchEncoder encoder = new TradesBatchEncoder();
         encoder.wrapAndApplyHeader(buffer, 0, headerEnc);
         encoder.marketId(1);
-        encoder.sentAtMs(System.currentTimeMillis());
+        encoder.sentAtUs(System.currentTimeMillis());
         encoder.tradesCount(1).next()
             .price(FixedPoint.fromDouble(50000.0))
             .quantity(FixedPoint.fromDouble(1.0))
             .tradeCount(5)
-            .clusterTimeMs(System.currentTimeMillis());
+            .clusterTimeUs(System.currentTimeMillis());
 
         TradesBatchDecoder decoder = new TradesBatchDecoder();
         headerDec.wrap(buffer, 0);
@@ -163,7 +163,7 @@ public class MarketDataWebSocketTest {
         BookSnapshotEncoder snapEncoder = new BookSnapshotEncoder();
         snapEncoder.wrapAndApplyHeader(buffer, 0, headerEnc);
         snapEncoder.marketId(1);
-        snapEncoder.sentAtMs(System.currentTimeMillis());
+        snapEncoder.sentAtUs(System.currentTimeMillis());
         snapEncoder.bidVersion(1);
         snapEncoder.askVersion(1);
         snapEncoder.bidsCount(1).next()
@@ -181,7 +181,7 @@ public class MarketDataWebSocketTest {
         BookDeltaEncoder deltaEncoder = new BookDeltaEncoder();
         deltaEncoder.wrapAndApplyHeader(buffer, 0, headerEnc);
         deltaEncoder.marketId(1);
-        deltaEncoder.sentAtMs(System.currentTimeMillis());
+        deltaEncoder.sentAtUs(System.currentTimeMillis());
         deltaEncoder.bidVersion(1);
         deltaEncoder.askVersion(2);
         // Chain this delta onto the snapshot (version 1). The test buffer is reused across encodes,

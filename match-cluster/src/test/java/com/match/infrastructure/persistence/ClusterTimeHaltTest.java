@@ -38,9 +38,9 @@ public class ClusterTimeHaltTest {
     private static final int POSITION_BITS_TO_SHIFT = 16;
     private static final int CEILING = com.match.infrastructure.generated.MessageHeaderDecoder.SCHEMA_VERSION;
 
-    /** The configured unit {@code CLUSTER_TIME_UNIT=ms}. */
-    private static ClusterTimeUnitSetting configuredMs() {
-        return ClusterTimeUnitSetting.from(k -> ClusterTimeUnitSetting.ENV.equals(k) ? "ms" : null, k -> null);
+    /** The configured unit {@code CLUSTER_TIME_UNIT=us}, the only one this build accepts. */
+    private static ClusterTimeUnitSetting configuredUs() {
+        return ClusterTimeUnitSetting.from(k -> ClusterTimeUnitSetting.ENV.equals(k) ? "us" : null, k -> null);
     }
 
     /** A started service on a stub cluster with a journal; {@code configured} null = no ClusterConfig cross-check. */
@@ -81,7 +81,7 @@ public class ClusterTimeHaltTest {
 
         byte[] snapshot() {
             final ExpandableArrayBuffer buf = new ExpandableArrayBuffer();
-            final int len = SnapshotCodec.serialize(svc.engine(), 0L, buf);
+            final int len = svc.service.encodeSnapshot(buf);
             return Arrays.copyOf(buf.byteArray(), len);
         }
 
@@ -115,7 +115,7 @@ public class ClusterTimeHaltTest {
 
     @Test
     public void aSessionMessageBeforeTheBindHalts() {
-        final Node n = new Node(configuredMs()).start();
+        final Node n = new Node(configuredUs()).start();
         final String[] message = new String[1];
         final String stderr = LaunchModeServices.stderrOf(() -> message[0] = assertThrows(IllegalStateException.class,
                 () -> n.apply(ClusterSessionClass.ADMIN, T0, engineConfig(1, 2, G, CEILING, 64))).getMessage());
@@ -129,7 +129,7 @@ public class ClusterTimeHaltTest {
 
     @Test
     public void aTimerBeforeTheBindHalts() {
-        final Node n = new Node(configuredMs()).start();
+        final Node n = new Node(configuredUs()).start();
         final IllegalStateException e = assertThrows(IllegalStateException.class,
                 () -> n.svc.service.onTimerEvent(1L, T0));
         assertEquals("[CLUSTER-TIME] timer event before the cluster time unit was bound (no snapshot and no term"
@@ -138,15 +138,49 @@ public class ClusterTimeHaltTest {
     }
 
     @Test
+    public void aSessionOpenBeforeTheBindHalts() {
+        final Node n = new Node(configuredUs()).start();
+        final IllegalStateException e = assertThrows(IllegalStateException.class,
+                () -> n.svc.service.onSessionOpen(TestAuth.session(1, ClusterSessionClass.ADMIN), T0));
+        assertEquals("[CLUSTER-TIME] session open before the cluster time unit was bound (no snapshot and no term"
+                + " event)", e.getMessage());
+        assertEquals("the entry's time was not applied", 0L, n.svc.engine().logTime());
+        n.assertHalted("session open before the bind");
+    }
+
+    @Test
+    public void aSessionCloseBeforeTheBindHalts() {
+        final Node n = new Node(configuredUs()).start();
+        final IllegalStateException e = assertThrows(IllegalStateException.class,
+                () -> n.svc.service.onSessionClose(TestAuth.session(1, ClusterSessionClass.ADMIN), T0,
+                        io.aeron.cluster.codecs.CloseReason.CLIENT_ACTION));
+        assertEquals("[CLUSTER-TIME] session close before the cluster time unit was bound (no snapshot and no term"
+                + " event)", e.getMessage());
+        assertEquals("the entry's time was not applied", 0L, n.svc.engine().logTime());
+        n.assertHalted("session close before the bind");
+    }
+
+    /** A snapshot records the bound unit; with none bound there is nothing to record, and the member halts. */
+    @Test
+    public void aSnapshotBeforeTheBindHalts() {
+        final Node n = new Node(configuredUs()).start();
+        final IllegalStateException e = assertThrows(IllegalStateException.class, n::snapshot);
+        assertEquals("[CLUSTER-TIME] snapshot before the cluster time unit was bound (no snapshot and no term"
+                + " event)", e.getMessage());
+        assertEquals(1, n.svc.failFast.get());
+        assertTrue(n.readiness(), n.readiness().contains("cluster-time-unit"));
+    }
+
+    @Test
     public void aLaterTermEventOfAnotherUnitHaltsAgainstTheConfiguredUnit() {
-        final Node n = new Node(configuredMs()).start();
-        n.term(1, T0, TimeUnit.MILLISECONDS);
+        final Node n = new Node(configuredUs()).start();
+        n.term(1, T0, TimeUnit.MICROSECONDS);
         n.apply(ClusterSessionClass.ADMIN, T0 + 100, engineConfig(1, 2, G, CEILING, 64));
         assertEquals(0, n.svc.failFast.get());
         final IllegalStateException e = assertThrows(IllegalStateException.class,
-                () -> n.term(2, T0 + 200, TimeUnit.MICROSECONDS));
-        assertTrue(e.getMessage(), e.getMessage().startsWith("[CLUSTER-TIME] log unit MICROSECONDS != configured"
-                + " MILLISECONDS"));
+                () -> n.term(2, T0 + 200, TimeUnit.MILLISECONDS));
+        assertEquals("[CLUSTER-TIME] log unit MILLISECONDS != configured MICROSECONDS (CLUSTER_TIME_UNIT=us)"
+                + " (term 2 event)", e.getMessage());
         assertTrue(e.getMessage(), e.getMessage().endsWith("(term 2 event)"));
         assertEquals("the term event's time was not applied", T0 + 100, n.svc.engine().logTime());
         n.assertHalted("term event of another unit");
@@ -155,22 +189,22 @@ public class ClusterTimeHaltTest {
     @Test
     public void aLaterTermEventOfAnotherUnitHaltsAgainstTheBoundUnit() {
         final Node n = new Node(null).start(); // no configured unit: the bound one is the reference
-        n.term(1, T0, TimeUnit.MILLISECONDS);
+        n.term(1, T0, TimeUnit.MICROSECONDS);
         final IllegalStateException e = assertThrows(IllegalStateException.class,
-                () -> n.term(2, T0 + 200, TimeUnit.MICROSECONDS));
-        assertEquals("[CLUSTER-TIME] log unit MICROSECONDS != bound MILLISECONDS (term 2 event)", e.getMessage());
+                () -> n.term(2, T0 + 200, TimeUnit.NANOSECONDS));
+        assertEquals("[CLUSTER-TIME] log unit NANOSECONDS != bound MICROSECONDS (term 2 event)", e.getMessage());
         n.assertHalted("term event against the bound unit");
     }
 
     @Test
     public void aSnapshotOfAnotherUnitThanTheConfiguredOneHaltsAtTheBind() {
-        final Node writer = new Node(configuredMs()).start();
-        writer.term(1, T0, TimeUnit.MILLISECONDS);
+        final Node writer = new Node(configuredUs()).start();
+        writer.term(1, T0, TimeUnit.MICROSECONDS);
         writer.apply(ClusterSessionClass.ADMIN, T0 + 100, engineConfig(1, 2, G, CEILING, 64));
         final byte[] image = writer.snapshot();
 
-        final Node n = new Node(configuredMs());
-        n.cluster.unit = TimeUnit.MICROSECONDS; // the container read MICROSECONDS from the snapshot
+        final Node n = new Node(configuredUs());
+        n.cluster.unit = TimeUnit.MILLISECONDS; // the container read MILLISECONDS from the snapshot
         n.svc.service.restoreRepublish = false;
         final IllegalStateException[] thrown = new IllegalStateException[1];
         final String stderr = LaunchModeServices.stderrOf(() -> thrown[0] = assertThrows(IllegalStateException.class,
@@ -178,11 +212,11 @@ public class ClusterTimeHaltTest {
                         n.cluster.logPosition, n.cluster.timeUnit())));
         final IllegalStateException e = thrown[0];
         assertTrue(stderr, stderr.contains("FATAL " + e.getMessage()));
-        assertTrue(e.getMessage(), e.getMessage().startsWith("[CLUSTER-TIME] log unit MICROSECONDS != configured"
-                + " MILLISECONDS"));
-        assertTrue(e.getMessage(), e.getMessage().endsWith("(snapshot)"));
+        assertEquals("[CLUSTER-TIME] log unit MILLISECONDS != configured MICROSECONDS (CLUSTER_TIME_UNIT=us)"
+                + " (snapshot)", e.getMessage());
         assertEquals(1, n.svc.failFast.get());
         assertNull("nothing bound", n.svc.service.clusterTime());
+        assertTrue("the bind halts before the image is decoded: nothing installed", n.svc.engine().isVirgin());
         // The readiness reason is recorded, but the kit's NodeReadiness reports "starting" for every reason until
         // readiness.started(), which onStart runs after the restore step; the exit-1 seam is the signal here.
         assertTrue(n.readiness(), n.readiness().contains("recovery=starting"));
@@ -191,17 +225,18 @@ public class ClusterTimeHaltTest {
     /** The same image and the configured unit bind from the snapshot (the halt above is the unit, not the image). */
     @Test
     public void aSnapshotOfTheConfiguredUnitBinds() {
-        final Node writer = new Node(configuredMs()).start();
-        writer.term(1, T0, TimeUnit.MILLISECONDS);
+        final Node writer = new Node(configuredUs()).start();
+        writer.term(1, T0, TimeUnit.MICROSECONDS);
         writer.apply(ClusterSessionClass.ADMIN, T0 + 100, engineConfig(1, 2, G, CEILING, 64));
         final byte[] image = writer.snapshot();
-        final Node n = new Node(configuredMs());
+        final Node n = new Node(configuredUs());
         n.svc.service.restoreRepublish = false;
         n.svc.service.restoreSnapshot(new EpochHelloNode.OneShotSource(image), NoOpIdleStrategy.INSTANCE,
                 n.cluster.logPosition, n.cluster.timeUnit());
         assertEquals(0, n.svc.failFast.get());
         assertEquals("snapshot", n.svc.service.clusterTimeSource());
-        assertEquals(TimeUnit.MILLISECONDS, n.svc.service.clusterTime().unit());
+        assertEquals(TimeUnit.MICROSECONDS, n.svc.service.clusterTime().unit());
+        assertEquals("the image restored", T0 + 100, n.svc.engine().logTime());
     }
 
     private static Header header(final int termOffset, final int frameLength) {

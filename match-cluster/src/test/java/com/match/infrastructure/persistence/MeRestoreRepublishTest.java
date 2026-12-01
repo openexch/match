@@ -51,7 +51,7 @@ public class MeRestoreRepublishTest {
         }
         assertEquals("the restored bid", 1, snap.bids);
         assertEquals("bookVersion: the image's (its last command's position), not P", V1, snap.bookVersion);
-        assertEquals("clusterTimeMs: the image's (its last command's time)", T1, snap.clusterTimeMs);
+        assertEquals("clusterTimeUs: the image's (its last command's time)", T1, snap.clusterTimeUs);
         // market 2 was never touched: version 0, silent, exactly as on a node that never restarted
         assertEquals(0, n.bookVersion(2));
         assertTrue("market 2: nothing published for a never-touched book", n.received(2).isEmpty());

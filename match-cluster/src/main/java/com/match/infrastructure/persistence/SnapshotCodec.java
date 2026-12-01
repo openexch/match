@@ -30,7 +30,6 @@ import java.util.Arrays;
  *     [marketId      : int]
  *     [numBidOrders  : int][bidOrders : numBidOrders * 4 longs]   // orderId, userId, price, qty
  *     [numAskOrders  : int][askOrders : numAskOrders * 4 longs]
- *   [timerCorrelationId : long]   // trailing; pre-match#25 snapshots may omit it
  *   [omsMapCount : int]           // v9; orderId -> omsOrderId correlation map
  *   repeat omsMapCount:           // written in ASCENDING orderId order for cross-replica determinism
  *     [orderId : long][omsOrderId : long]
@@ -63,17 +62,21 @@ import java.util.Arrays;
  *   repeat numBookClocks:              // one per market engine, ASCENDING marketId
  *     [marketId : int][bookVersion : long][bookTime : long]
  *   [numBookClocks : int]
+ *   [clusterTimeUnit : byte]           // the unit of every time in the image: 1 ms, 2 us, 3 ns ({@link #unitCode})
  *   [logTime : long]                   // the engine's monotone log time ({@link Engine#logTime()})
  * </pre>
  * <p>read from the end backwards ({@link #timeTrailerLength}). A book clock is the market's book version and book
  * cluster time ({@link MatchingEngine#getBookVersion()}, {@link MatchingEngine#getBookTime()}), so a restored
- * member publishes a quiet market with the version and time a member that never restarted publishes.</p>
+ * member publishes a quiet market with the version and time a member that never restarted publishes. The unit byte
+ * is the cluster time unit the writer had bound from its log; the service refuses an image whose unit differs from
+ * the one it bound ({@link #clusterTimeUnit}), before anything is decoded, and the reader refuses an unknown code.
+ * Aeron's snapshot marker carries the unit of Aeron's own snapshots; this byte makes our image say it too.</p>
  *
  * <p><b>One layout, envelope 4.</b> This build runs behaviour 2 only, so every image is envelope version 4: the
  * positional body (omsMap section included), then, once a config is recorded, the config block, the identity block
  * and the ledger v2 block (marker 4, also when empty), then the time trailer. Before the genesis the image is the
  * body and the trailer only, and it must be virgin (no market, no order, an empty omsMap, both id generators at 1,
- * no book clock); the log time and the timer counter may have moved. The reader checks R1-R11 (R11: the omsMap
+ * no book clock); only the log time may have moved. The reader checks R1-R11 (R11: the omsMap
  * keys and the resting legs are in bijection). Envelopes 1 to 3 are retired: envelope 3 was the behaviour-1 layout
  * (ledger v1), so an image claiming behaviour 1 is refused by its envelope version before anything is decoded, and
  * an identity block naming behaviour 1 is refused before anything is installed.</p>
@@ -121,8 +124,14 @@ public final class SnapshotCodec {
     static final int ENVELOPE_V4 = 4;
     /** The log time, the last field of an envelope-4 payload. */
     static final int LOG_TIME_LENGTH = 8;
-    /** The fixed end of the time trailer: the book clock count and the log time. */
-    static final int TIME_TRAILER_FIXED_LENGTH = 4 + LOG_TIME_LENGTH;
+    /** The cluster time unit byte, just before the log time. */
+    static final int CLUSTER_TIME_UNIT_LENGTH = 1;
+    /** The fixed end of the time trailer: the book clock count, the cluster time unit and the log time. */
+    static final int TIME_TRAILER_FIXED_LENGTH = 4 + CLUSTER_TIME_UNIT_LENGTH + LOG_TIME_LENGTH;
+    /** Unit byte values. 0 and every other value are not a unit (a corrupt image). */
+    static final byte UNIT_MILLISECONDS = 1;
+    static final byte UNIT_MICROSECONDS = 2;
+    static final byte UNIT_NANOSECONDS = 3;
     /** One book clock: marketId, bookVersion, bookTime. */
     static final int BOOK_CLOCK_LENGTH = 4 + 8 + 8;
     /** Envelope header: magic (8), version (4), payload length (4), CRC32C (4); the payload follows. */
@@ -137,7 +146,7 @@ public final class SnapshotCodec {
     /** One image layout: its writer and its reader. The envelope version is its tag. */
     public interface Layout {
         /** Write the sealed image of {@code engine} at offset 0 of {@code dst}; returns its length. */
-        int write(Engine engine, long timerCorrelationId, MutableDirectBuffer dst);
+        int write(Engine engine, java.util.concurrent.TimeUnit clusterTimeUnit, MutableDirectBuffer dst);
 
         /** Decode a sealed image of this layout into {@code engine}. */
         Decoded read(DirectBuffer src, int offset, int length, Engine engine);
@@ -146,8 +155,9 @@ public final class SnapshotCodec {
     private static Layout envelope(final int version) {
         return new Layout() {
             @Override
-            public int write(final Engine engine, final long timerCorrelationId, final MutableDirectBuffer dst) {
-                return serializeEnvelope(engine, timerCorrelationId, dst, version);
+            public int write(final Engine engine, final java.util.concurrent.TimeUnit clusterTimeUnit,
+                             final MutableDirectBuffer dst) {
+                return serializeEnvelope(engine, clusterTimeUnit, dst, version);
             }
 
             @Override
@@ -212,18 +222,15 @@ public final class SnapshotCodec {
 
     /**
      * Scalars recovered from a snapshot. The {@code Engine}'s order-id and trade-id
-     * generators are applied in place by {@link #deserialize}; only {@code timerCorrelationId}
-     * is for the caller (the timer manager).
+     * generators are applied in place by {@link #deserialize}.
      */
     public static final class Decoded {
         /** Order-id generator value (already applied to the engine by {@link #deserialize}). */
         public final long orderIdGenerator;
         /** Trade-id generator value (already applied to the engine by {@link #deserialize}; for logs). */
         public final long tradeIdGenerator;
-        /** Legacy timer correlation counter — caller applies only if {@link #timerCorrelationIdPresent}. */
-        public final long timerCorrelationId;
-        /** False for pre-match#25 snapshots that don't carry the trailing timer counter. */
-        public final boolean timerCorrelationIdPresent;
+        /** The cluster time unit the image records (the unit of its log time and book times). */
+        public final java.util.concurrent.TimeUnit clusterTimeUnit;
         /** Orders a book could not restore. Always 0 for a returned image: such an order refuses the whole image
          *  (R11) before anything is installed. */
         public final int rejectedOrders;
@@ -236,14 +243,12 @@ public final class SnapshotCodec {
          *  identity is then already bound on {@code engine.meIdentity()}. */
         public final boolean identityPresent;
 
-        Decoded(long orderIdGenerator, long tradeIdGenerator, long timerCorrelationId,
-                boolean timerCorrelationIdPresent, int rejectedOrders, int bytesConsumed,
-                boolean engineConfigPresent, boolean identityPresent) {
+        Decoded(long orderIdGenerator, long tradeIdGenerator, java.util.concurrent.TimeUnit clusterTimeUnit,
+                int rejectedOrders, int bytesConsumed, boolean engineConfigPresent, boolean identityPresent) {
             this.identityPresent = identityPresent;
             this.orderIdGenerator = orderIdGenerator;
             this.tradeIdGenerator = tradeIdGenerator;
-            this.timerCorrelationId = timerCorrelationId;
-            this.timerCorrelationIdPresent = timerCorrelationIdPresent;
+            this.clusterTimeUnit = clusterTimeUnit;
             this.rejectedOrders = rejectedOrders;
             this.bytesConsumed = bytesConsumed;
             this.engineConfigPresent = engineConfigPresent;
@@ -251,32 +256,33 @@ public final class SnapshotCodec {
     }
 
     /**
-     * Serialize engine state plus the externally-held timer counter into {@code dst}.
+     * Serialize engine state and the cluster time unit its times are in into {@code dst}.
      *
      * <p>The trade-id generator is engine-owned and read from
      * {@link Engine#getTradeIdGenerator()} (payload offset 8, layout unchanged); the earlier
      * form that took it as an argument is gone, so no second copy can be written.</p>
      *
      * @param engine             matching engine whose order books + id generators are written
-     * @param timerCorrelationId current timer correlation counter (held by the timer manager)
+     * @param clusterTimeUnit    the cluster time unit bound from the log (the unit of the log time and book times)
      * @param dst                destination buffer (an {@code ExpandableArrayBuffer} grows as needed)
      * @return number of bytes written — offer {@code dst, 0, length}
      */
-    public static int serialize(Engine engine, long timerCorrelationId, MutableDirectBuffer dst) {
-        return serialize(LAYOUTS, engine, timerCorrelationId, dst);
+    public static int serialize(Engine engine, java.util.concurrent.TimeUnit clusterTimeUnit, MutableDirectBuffer dst) {
+        return serialize(LAYOUTS, engine, clusterTimeUnit, dst);
     }
 
     /**
-     * {@link #serialize(Engine, long, MutableDirectBuffer)} against a given set of layouts: the layout written is
+     * {@link #serialize(Engine, java.util.concurrent.TimeUnit, MutableDirectBuffer)} against a given set of layouts: the layout written is
      * the one the engine's recorded behaviour version maps to (the current one before the genesis).
      */
-    public static int serialize(SnapshotLayouts<Layout> layouts, Engine engine, long timerCorrelationId,
-                                MutableDirectBuffer dst) {
-        return layoutFor(layouts, engine).codec().write(engine, timerCorrelationId, dst);
+    public static int serialize(SnapshotLayouts<Layout> layouts, Engine engine,
+                                java.util.concurrent.TimeUnit clusterTimeUnit, MutableDirectBuffer dst) {
+        return layoutFor(layouts, engine).codec().write(engine, clusterTimeUnit, dst);
     }
 
-    private static int serializeEnvelope(Engine engine, long timerCorrelationId, MutableDirectBuffer dst,
-                                         int envelopeVersion) {
+    private static int serializeEnvelope(Engine engine, java.util.concurrent.TimeUnit clusterTimeUnit,
+                                         MutableDirectBuffer dst, int envelopeVersion) {
+        final byte unitCode = unitCode(clusterTimeUnit);
         final long tradeIdGenerator = engine.getTradeIdGenerator();
         int pos = 0;
 
@@ -325,9 +331,6 @@ public final class SnapshotCodec {
                 pos += 8;
             }
         }
-
-        dst.putLong(pos, timerCorrelationId);
-        pos += 8;
 
         // v9: the orderId -> omsOrderId correlation map (maker omsOrderId lookup on a fill).
         // Long2LongHashMap iteration order is NOT deterministic across nodes that inserted in a
@@ -421,12 +424,14 @@ public final class SnapshotCodec {
             }
             pos = ledger.write(dst, pos);
         } else if (!engine.isVirgin()) {
-            // Before the genesis nothing moves but the log time and the timer counter.
+            // Before the genesis nothing moves but the log time.
             throw new IllegalStateException("[SNAPSHOT] an engine without a recorded config holds state: refusing to"
                     + " write a snapshot");
         }
-        // The time trailer ends the payload: the book clocks, their count, the log time.
+        // The time trailer ends the payload: the book clocks, their count, the unit, the log time.
         pos = writeBookClocks(engine, dst, pos);
+        dst.putByte(pos, unitCode);
+        pos += CLUSTER_TIME_UNIT_LENGTH;
         dst.putLong(pos, engine.logTime());
         pos += LOG_TIME_LENGTH;
         {
@@ -451,8 +456,9 @@ public final class SnapshotCodec {
 
     /**
      * Decode a complete (reassembled) snapshot payload into {@code engine}, restoring its order
-     * books and its order-id and trade-id generators in place. The timer correlation counter is
-     * returned in {@link Decoded} for the caller to apply to its timer manager.
+     * books and its order-id and trade-id generators in place. The image's cluster time unit is returned in
+     * {@link Decoded}; the service checks it against the unit it bound before calling this
+     * ({@link #clusterTimeUnit}).
      *
      * @param src    source buffer
      * @param offset start of the payload within {@code src}
@@ -522,6 +528,8 @@ public final class SnapshotCodec {
         // ---- parse (the engine is not touched) ----
         // The time trailer, read from the end; every block before it ends at `end`.
         final long logTime = src.getLong(offset + length - LOG_TIME_LENGTH);
+        final java.util.concurrent.TimeUnit clusterTimeUnit =
+                unitOf(src.getByte(offset + length - LOG_TIME_LENGTH - CLUSTER_TIME_UNIT_LENGTH));
         final int bookClockCount = src.getInt(offset + length - TIME_TRAILER_FIXED_LENGTH);
         if (bookClockCount < 0
                 || (long) bookClockCount * BOOK_CLOCK_LENGTH > length - TIME_TRAILER_FIXED_LENGTH) {
@@ -564,14 +572,6 @@ public final class SnapshotCodec {
             bookAsks[m] = askOrders;
         }
 
-        long timerCorrelationId = 0;
-        boolean timerPresent = false;
-        if (pos + 8 <= end) {
-            timerCorrelationId = src.getLong(pos);
-            pos += 8;
-            timerPresent = true;
-        }
-
         // v9: the orderId -> omsOrderId map, written ascending by serialize(). R11: the section is mandatory, its
         // keys strictly ascending and its values >= 1; the bijection with the resting legs is checked once the books
         // are restored.
@@ -604,18 +604,15 @@ public final class SnapshotCodec {
 
         if (pos == end) {
             // No config block: an image taken before the genesis. It must be virgin; anything it would restore
-            // besides the log time and the timer counter would be state with no config to own it.
+            // besides the log time would be state with no config to own it.
             if (orderIdGen != 1L || tradeIdGen != 1L || numMarkets != 0 || omsMapCount != 0 || bookClockCount != 0) {
                 throw new IllegalStateException("[SNAPSHOT] refused: an image without an engineConfig block must be"
                         + " virgin, this one holds orderIdGenerator=" + orderIdGen + " tradeIdGenerator=" + tradeIdGen
                         + " markets=" + numMarkets + " omsMap=" + omsMapCount + " bookClocks=" + bookClockCount
                         + " (a clean genesis is required)");
             }
-            if (!timerPresent) {
-                throw new IllegalStateException("[SNAPSHOT] envelope 4 without the timer counter (corrupt snapshot)");
-            }
             engine.restoreLogTime(logTime);
-            return new Decoded(orderIdGen, tradeIdGen, timerCorrelationId, true, 0,
+            return new Decoded(orderIdGen, tradeIdGen, clusterTimeUnit, 0,
                     offset + length - originalOffset, false, false);
         }
         if (src.getByte(pos) != 1) {
@@ -745,8 +742,68 @@ public final class SnapshotCodec {
         engine.restoreIdentity(meEpoch, nextJournalSeq, behaviorVersion);
         engine.restoreLedgerV2(ledger);
         engine.restoreLogTime(logTime);
-        return new Decoded(orderIdGen, tradeIdGen, timerCorrelationId, timerPresent,
+        return new Decoded(orderIdGen, tradeIdGen, clusterTimeUnit,
                 0, offset + length - originalOffset, true, true);
+    }
+
+    /** The unit byte of {@code unit}; a unit with no byte (seconds and longer) is refused. */
+    static byte unitCode(final java.util.concurrent.TimeUnit unit) {
+        switch (unit) {
+            case MILLISECONDS:
+                return UNIT_MILLISECONDS;
+            case MICROSECONDS:
+                return UNIT_MICROSECONDS;
+            case NANOSECONDS:
+                return UNIT_NANOSECONDS;
+            default:
+                throw new IllegalArgumentException("[SNAPSHOT] " + unit + " is not a cluster time unit");
+        }
+    }
+
+    /** The unit of a unit byte; any other value is a corrupt image. */
+    static java.util.concurrent.TimeUnit unitOf(final byte code) {
+        switch (code) {
+            case UNIT_MILLISECONDS:
+                return java.util.concurrent.TimeUnit.MILLISECONDS;
+            case UNIT_MICROSECONDS:
+                return java.util.concurrent.TimeUnit.MICROSECONDS;
+            case UNIT_NANOSECONDS:
+                return java.util.concurrent.TimeUnit.NANOSECONDS;
+            default:
+                throw new IllegalStateException("[SNAPSHOT] cluster time unit byte " + code
+                        + " is not a unit (corrupt snapshot)");
+        }
+    }
+
+    /**
+     * The cluster time unit a sealed image records, read before anything is decoded so the service can refuse an
+     * image of another unit by name. The envelope is verified first with the refusals {@link #deserialize} gives
+     * (the magic, then the layout tag through {@link #LAYOUTS}, then the payload length and CRC32C), so a foreign,
+     * retired or corrupt image is reported as such, not as a unit.
+     */
+    public static java.util.concurrent.TimeUnit clusterTimeUnit(final DirectBuffer src, final int offset,
+                                                              final int length) {
+        if (offset < 0 || length < ENVELOPE_HEADER_LENGTH || offset > src.capacity()
+                || length > src.capacity() - offset) {
+            throw new IllegalStateException("Invalid snapshot frame");
+        }
+        if (src.getLong(offset) != DURABLE_MAGIC) {
+            throw new IllegalStateException("snapshot envelope magic missing (length=" + length
+                    + "): refusing a bare or foreign snapshot image");
+        }
+        LAYOUTS.readerFor(src.getInt(offset + ENVELOPE_VERSION_OFFSET)); // a retired or unknown tag, by name
+        if (src.getInt(offset + ENVELOPE_LENGTH_OFFSET) != length - ENVELOPE_HEADER_LENGTH
+                || length < ENVELOPE_HEADER_LENGTH + TIME_TRAILER_FIXED_LENGTH) {
+            throw new IllegalStateException("Unsupported/truncated durable snapshot");
+        }
+        final java.util.zip.CRC32C crc = new java.util.zip.CRC32C();
+        for (int i = ENVELOPE_HEADER_LENGTH; i < length; i++) {
+            crc.update(src.getByte(offset + i));
+        }
+        if ((int) crc.getValue() != src.getInt(offset + ENVELOPE_CRC_OFFSET)) {
+            throw new IllegalStateException("Corrupt durable snapshot");
+        }
+        return unitOf(src.getByte(offset + length - LOG_TIME_LENGTH - CLUSTER_TIME_UNIT_LENGTH));
     }
 
     /** Write one book clock per market engine, ascending marketId, then their count. */
@@ -805,7 +862,7 @@ public final class SnapshotCodec {
 
     /**
      * The length of the time trailer at the end of a sealed image of {@code imageLength} bytes: the book clocks,
-     * their count and the log time. The blocks before it end at {@code imageLength - timeTrailerLength}.
+     * their count, the unit byte and the log time. The blocks before it end at {@code imageLength - timeTrailerLength}.
      */
     static int timeTrailerLength(final DirectBuffer image, final int imageLength) {
         return TIME_TRAILER_FIXED_LENGTH + image.getInt(imageLength - TIME_TRAILER_FIXED_LENGTH) * BOOK_CLOCK_LENGTH;

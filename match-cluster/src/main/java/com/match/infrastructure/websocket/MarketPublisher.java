@@ -122,7 +122,7 @@ public class MarketPublisher implements MarketEventHandler {
         long statusSeq;
         int rejectReason; // OrderRejectReason code (NONE=0 on non-rejects); carried on egress from SBE v6 (match#75)
         long egressSeq;   // Aeron log position of the producing command; OMS ordering key (Layer 2, SBE v7)
-        long clusterTimeMs; // the producing command's cluster time (event.getTimestamp(), the clamped log time)
+        long clusterTimeUs; // the producing command's cluster time (event.getTimestamp(), the clamped log time)
     }
 
     // P1.2 (match#31): per-market monotonic sequence over OrderStatus events,
@@ -146,7 +146,7 @@ public class MarketPublisher implements MarketEventHandler {
         long takerOmsOrderId;
         long makerOmsOrderId;
         long egressSeq;   // Aeron log position of the producing command; OMS ordering key (Layer 2, SBE v7)
-        long clusterTimeMs; // the producing command's cluster time (event.getTimestamp(), the clamped log time)
+        long clusterTimeUs; // the producing command's cluster time (event.getTimestamp(), the clamped log time)
     }
 
     // Change detection - use engine version numbers to detect any book change
@@ -171,9 +171,17 @@ public class MarketPublisher implements MarketEventHandler {
     // Test seam EMPTY_BOOK_VERSION_GUARD: package-private, never written by main code.
     // Off = an empty book with book version 0 is published too (a BookSnapshot with version 0).
     boolean emptyBookVersionGuard = true;
-    // Test seam BOOK_CLUSTER_TIME: package-private, never written by main code. Off = the book frames' clusterTimeMs
+    // Test seam BOOK_CLUSTER_TIME: package-private, never written by main code. Off = the book frames' clusterTimeUs
     // takes the publisher's wall clock (one frame with two clocks of one kind, the defect v13 removes).
     boolean bookClusterTime = true;
+
+    /**
+     * The publisher's wall clock for the {@code sentAtUs} fields: epoch microseconds, the unit of every time in the
+     * frame (one frame carries one unit). Leader-local, never deterministic; cluster times come from the event.
+     */
+    static long wallClockUs() {
+        return org.agrona.concurrent.HighResolutionClock.epochMicros();
+    }
 
     // Diagnostic counters
     private long flushCount = 0;
@@ -395,7 +403,7 @@ public class MarketPublisher implements MarketEventHandler {
         tradeEntry.takerOmsOrderId = event.getTakerOmsOrderId();
         tradeEntry.makerOmsOrderId = event.getMakerOmsOrderId();
         tradeEntry.egressSeq = event.getEgressSeq();
-        tradeEntry.clusterTimeMs = event.getTimestamp(); // the clamped log time
+        tradeEntry.clusterTimeUs = event.getTimestamp(); // the clamped log time
         tradeExecutionBuffer.add(tradeEntry);
 
         // Capture book version for correlation (read from both books)
@@ -645,7 +653,7 @@ public class MarketPublisher implements MarketEventHandler {
         entry.statusSeq = seq;
         entry.rejectReason = event.getRejectReason();
         entry.egressSeq = event.getEgressSeq();
-        entry.clusterTimeMs = event.getTimestamp(); // the clamped log time
+        entry.clusterTimeUs = event.getTimestamp(); // the clamped log time
         orderStatusBuffer.add(entry);
     }
 
@@ -669,7 +677,7 @@ public class MarketPublisher implements MarketEventHandler {
         // Encode message body
         tradesBatchEncoder.wrap(encodeBuffer, MessageHeaderEncoder.ENCODED_LENGTH)
             .marketId(marketId)
-            .sentAtMs(System.currentTimeMillis());
+            .sentAtUs(wallClockUs());
 
         // Encode trades group
         TradesBatchEncoder.TradesEncoder tradesGroup = tradesBatchEncoder.tradesCount(tradeCount);
@@ -680,7 +688,7 @@ public class MarketPublisher implements MarketEventHandler {
                 .price(agg.price)
                 .quantity(agg.totalQuantity)
                 .tradeCount(agg.tradeCount)
-                .clusterTimeMs(agg.lastTimestamp)
+                .clusterTimeUs(agg.lastTimestamp)
                 .takerSide(agg.takerIsBuy ? OrderSide.BID : OrderSide.ASK)
                 .firstTradeId(agg.firstTradeId); // v9 (#136): bucket's min tradeId
         }
@@ -734,7 +742,7 @@ public class MarketPublisher implements MarketEventHandler {
         long collectedBidVersion = engine.getCollectedBidVersion();
         long collectedAskVersion = engine.getCollectedAskVersion();
         long collectedBookVersion = engine.getCollectedBookVersion();
-        long collectedBookTime = bookClusterTime ? engine.getCollectedBookTime() : System.currentTimeMillis();
+        long collectedBookTime = bookClusterTime ? engine.getCollectedBookTime() : wallClockUs();
 
         boolean changed = (collectedBidVersion != lastBidVersion) ||
                           (collectedAskVersion != lastAskVersion);
@@ -802,11 +810,11 @@ public class MarketPublisher implements MarketEventHandler {
         // Encode message body
         bookSnapshotEncoder.wrap(encodeBuffer, MessageHeaderEncoder.ENCODED_LENGTH)
             .marketId(marketId)
-            .sentAtMs(System.currentTimeMillis())
+            .sentAtUs(wallClockUs())
             .bidVersion(bidVersion)
             .askVersion(askVersion)
             .bookVersion(bookVersion)
-            .clusterTimeMs(bookTime);
+            .clusterTimeUs(bookTime);
 
         // Encode bids group
         BookSnapshotEncoder.BidsEncoder bidsGroup = bookSnapshotEncoder.bidsCount(bidCount);
@@ -892,12 +900,12 @@ public class MarketPublisher implements MarketEventHandler {
         // Encode message body
         bookDeltaEncoder.wrap(encodeBuffer, MessageHeaderEncoder.ENCODED_LENGTH)
             .marketId(marketId)
-            .sentAtMs(System.currentTimeMillis())
+            .sentAtUs(wallClockUs())
             .bidVersion(bidVersion)
             .askVersion(askVersion)
             .bookVersion(bookVersion)
             .fromVersion(fromVersion)
-            .clusterTimeMs(bookTime);
+            .clusterTimeUs(bookTime);
 
         // Encode changes group
         BookDeltaEncoder.ChangesEncoder changesGroup = bookDeltaEncoder.changesCount(deltaChanges.size());
@@ -1000,7 +1008,7 @@ public class MarketPublisher implements MarketEventHandler {
         // Encode message body
         orderStatusBatchEncoder.wrap(encodeBuffer, MessageHeaderEncoder.ENCODED_LENGTH)
             .marketId(marketId)
-            .sentAtMs(System.currentTimeMillis());
+            .sentAtUs(wallClockUs());
 
         // Encode orders group (only up to batchSize)
         OrderStatusBatchEncoder.OrdersEncoder ordersGroup = orderStatusBatchEncoder.ordersCount(batchSize);
@@ -1014,12 +1022,12 @@ public class MarketPublisher implements MarketEventHandler {
                 .remainingQty(entry.remainingQty)
                 .filledQty(entry.filledQty)
                 .side(entry.isBuy ? OrderSide.BID : OrderSide.ASK)
-                // v8: no per-entry status time on the wire; the entry's clusterTimeMs below is the command's time.
+                // v8: no per-entry status time on the wire; the entry's clusterTimeUs below is the command's time.
                 .omsOrderId(entry.omsOrderId)
                 .statusSeq(entry.statusSeq)
                 .rejectReason((short) entry.rejectReason)
                 .egressSeq(entry.egressSeq)
-                .clusterTimeMs(entry.clusterTimeMs); // the producing command's clamped log time
+                .clusterTimeUs(entry.clusterTimeUs); // the producing command's clamped log time
         }
 
         return MessageHeaderEncoder.ENCODED_LENGTH + orderStatusBatchEncoder.encodedLength();
@@ -1045,7 +1053,7 @@ public class MarketPublisher implements MarketEventHandler {
         // Encode message body
         tradeExecutionBatchEncoder.wrap(encodeBuffer, MessageHeaderEncoder.ENCODED_LENGTH)
             .marketId(marketId)
-            .sentAtMs(System.currentTimeMillis());
+            .sentAtUs(wallClockUs());
 
         // Encode trades group
         TradeExecutionBatchEncoder.TradesEncoder tradesGroup = tradeExecutionBatchEncoder.tradesCount(batchSize);
@@ -1063,7 +1071,7 @@ public class MarketPublisher implements MarketEventHandler {
                 .takerOmsOrderId(entry.takerOmsOrderId)
                 .makerOmsOrderId(entry.makerOmsOrderId)
                 .egressSeq(entry.egressSeq)
-                .clusterTimeMs(entry.clusterTimeMs); // the producing command's clamped log time
+                .clusterTimeUs(entry.clusterTimeUs); // the producing command's clamped log time
         }
 
         return MessageHeaderEncoder.ENCODED_LENGTH + tradeExecutionBatchEncoder.encodedLength();

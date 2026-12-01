@@ -88,7 +88,7 @@ public class SettlementJournalTest {
         assertEquals(6_012_345_000L, trade.price());
         assertEquals(25_000_000L, trade.quantity());
         assertEquals(BooleanType.TRUE, trade.takerIsBuy());
-        assertEquals(1_752_100_000_123L, trade.clusterTimeMs());
+        assertEquals(1_752_100_000_123L, trade.clusterTimeUs());
         assertEquals(9_011L, trade.takerOmsOrderId());
         assertEquals(9_022L, trade.makerOmsOrderId());
 
@@ -106,7 +106,7 @@ public class SettlementJournalTest {
         assertEquals(100002L, terminal.userId());
         assertEquals(3, terminal.marketId());
         assertEquals(TerminalStatus.FILLED, terminal.status());
-        assertEquals(1_752_100_000_124L, terminal.clusterTimeMs());
+        assertEquals(1_752_100_000_124L, terminal.clusterTimeUs());
         assertEquals(9_022L, terminal.omsOrderId());
         assertEquals(0, terminal.rejectReason());
 
@@ -231,7 +231,7 @@ public class SettlementJournalTest {
         assertEquals(0, o.orderType());
         assertEquals(1, o.orderSide());
         assertEquals(4_096L, o.appliedPosition());
-        assertEquals(1_700L, o.clusterTimeMs());
+        assertEquals(1_700L, o.clusterTimeUs());
         assertEquals(56L, o.orderId());
         assertEquals(1, o.status());
         assertEquals(0, o.reason());

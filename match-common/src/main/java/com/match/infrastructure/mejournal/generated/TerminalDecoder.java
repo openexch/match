@@ -479,27 +479,27 @@ public final class TerminalDecoder
     }
 
 
-    public static int clusterTimeMsId()
+    public static int clusterTimeUsId()
     {
         return 8;
     }
 
-    public static int clusterTimeMsSinceVersion()
+    public static int clusterTimeUsSinceVersion()
     {
         return 0;
     }
 
-    public static int clusterTimeMsEncodingOffset()
+    public static int clusterTimeUsEncodingOffset()
     {
         return 45;
     }
 
-    public static int clusterTimeMsEncodingLength()
+    public static int clusterTimeUsEncodingLength()
     {
         return 8;
     }
 
-    public static String clusterTimeMsMetaAttribute(final MetaAttribute metaAttribute)
+    public static String clusterTimeUsMetaAttribute(final MetaAttribute metaAttribute)
     {
         if (MetaAttribute.PRESENCE == metaAttribute)
         {
@@ -509,22 +509,22 @@ public final class TerminalDecoder
         return "";
     }
 
-    public static long clusterTimeMsNullValue()
+    public static long clusterTimeUsNullValue()
     {
         return -9223372036854775808L;
     }
 
-    public static long clusterTimeMsMinValue()
+    public static long clusterTimeUsMinValue()
     {
         return -9223372036854775807L;
     }
 
-    public static long clusterTimeMsMaxValue()
+    public static long clusterTimeUsMaxValue()
     {
         return 9223372036854775807L;
     }
 
-    public long clusterTimeMs()
+    public long clusterTimeUs()
     {
         return buffer.getLong(offset + 45, BYTE_ORDER);
     }
@@ -694,8 +694,8 @@ public final class TerminalDecoder
         builder.append("status=");
         builder.append(this.status());
         builder.append('|');
-        builder.append("clusterTimeMs=");
-        builder.append(this.clusterTimeMs());
+        builder.append("clusterTimeUs=");
+        builder.append(this.clusterTimeUs());
         builder.append('|');
         builder.append("omsOrderId=");
         builder.append(this.omsOrderId());

@@ -140,7 +140,6 @@ public class Engine {
     // Ledger v2 counters. Node-local (never replicated, never read by a decision); single
     // writer (service thread), volatile for the scraper.
     private volatile long releasedCount;
-    private volatile long invalidWireCount;
     private volatile long invalidKindBitsCount;
     private volatile long invalidOwnerIdCount;
     private volatile long invalidSignCount;
@@ -216,8 +215,7 @@ public class Engine {
     // ==================== durable path ====================
 
     /**
-     * The durable command entry, rows B1-B7 (B0, the v11 header, is decided by the demuxer through
-     * {@link #journalInvalidWire}). Allocation-free after warm-up. Returns the outcome's result code
+     * The durable command entry, rows B1-B7. Allocation-free after warm-up. Returns the outcome's result code
      * (a suppressed duplicate returns the prior's). Before the genesis it changes nothing and returns
      * {@link #REFUSED_UNCONFIGURED} (the engine belt; the demuxer refuses first).
      */
@@ -328,18 +326,6 @@ public class Engine {
             eventPublisher.publishCommandOutcome(currentLogPosition, seq, outcome, ledger.size(), ledger.capacity());
         }
         return result;
-    }
-
-    /**
-     * A template-9 frame with header version 11 (no tif, no expectedOldRemaining on the wire; the view
-     * carries 0/0). INVALID, not recorded. Refused (nothing journaled) before the genesis.
-     */
-    public int journalInvalidWire(com.match.domain.commands.DurableIntentView c, long timestamp) {
-        if (refusedUnconfigured()) {
-            return REFUSED_UNCONFIGURED;
-        }
-        invalidWireCount = invalidWireCount + 1;
-        return journalRejectionV2(c, timestamp, com.match.domain.commands.DurableCommandOutcome.INVALID);
     }
 
     /**
@@ -493,7 +479,6 @@ public class Engine {
 
     // Ledger v2 counters (scraper).
     public long releasedCount() { return releasedCount; }
-    public long invalidWireCount() { return invalidWireCount; }
     public long invalidKindBitsCount() { return invalidKindBitsCount; }
     public long invalidOwnerIdCount() { return invalidOwnerIdCount; }
     public long invalidSignCount() { return invalidSignCount; }

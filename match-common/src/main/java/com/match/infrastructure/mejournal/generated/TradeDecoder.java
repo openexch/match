@@ -734,27 +734,27 @@ public final class TradeDecoder
     }
 
 
-    public static int clusterTimeMsId()
+    public static int clusterTimeUsId()
     {
         return 13;
     }
 
-    public static int clusterTimeMsSinceVersion()
+    public static int clusterTimeUsSinceVersion()
     {
         return 0;
     }
 
-    public static int clusterTimeMsEncodingOffset()
+    public static int clusterTimeUsEncodingOffset()
     {
         return 85;
     }
 
-    public static int clusterTimeMsEncodingLength()
+    public static int clusterTimeUsEncodingLength()
     {
         return 8;
     }
 
-    public static String clusterTimeMsMetaAttribute(final MetaAttribute metaAttribute)
+    public static String clusterTimeUsMetaAttribute(final MetaAttribute metaAttribute)
     {
         if (MetaAttribute.PRESENCE == metaAttribute)
         {
@@ -764,22 +764,22 @@ public final class TradeDecoder
         return "";
     }
 
-    public static long clusterTimeMsNullValue()
+    public static long clusterTimeUsNullValue()
     {
         return -9223372036854775808L;
     }
 
-    public static long clusterTimeMsMinValue()
+    public static long clusterTimeUsMinValue()
     {
         return -9223372036854775807L;
     }
 
-    public static long clusterTimeMsMaxValue()
+    public static long clusterTimeUsMaxValue()
     {
         return 9223372036854775807L;
     }
 
-    public long clusterTimeMs()
+    public long clusterTimeUs()
     {
         return buffer.getLong(offset + 85, BYTE_ORDER);
     }
@@ -964,8 +964,8 @@ public final class TradeDecoder
         builder.append("takerIsBuy=");
         builder.append(this.takerIsBuy());
         builder.append('|');
-        builder.append("clusterTimeMs=");
-        builder.append(this.clusterTimeMs());
+        builder.append("clusterTimeUs=");
+        builder.append(this.clusterTimeUs());
         builder.append('|');
         builder.append("takerOmsOrderId=");
         builder.append(this.takerOmsOrderId());

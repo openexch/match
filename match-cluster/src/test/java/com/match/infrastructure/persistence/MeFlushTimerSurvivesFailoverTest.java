@@ -29,7 +29,7 @@ public class MeFlushTimerSurvivesFailoverTest {
     }
 
     private static void term(final AppClusteredService s, final MeStubCluster c, final long term) {
-        s.onNewLeadershipTermEvent(term, c.logPosition, c.time, 0, 0, 7, TimeUnit.MILLISECONDS, 0);
+        s.onNewLeadershipTermEvent(term, c.logPosition, c.time, 0, 0, 7, TimeUnit.MICROSECONDS, 0);
     }
 
     private static AppClusteredService service(final MeStubCluster c) {
@@ -61,7 +61,8 @@ public class MeFlushTimerSurvivesFailoverTest {
         term(s, c, 9);
         assertEquals(1, c.schedules.size());
         assertEquals(id(9), c.schedules.get(0)[0]);
-        assertEquals("deadline in cluster time: time + 250 ms", 5_000_000L + 250, c.schedules.get(0)[1]);
+        assertEquals("deadline in cluster time: time + 250 ms in microseconds", 5_000_000L + 250_000L,
+                c.schedules.get(0)[1]);
     }
 
     @Test
@@ -71,7 +72,7 @@ public class MeFlushTimerSurvivesFailoverTest {
         final AppClusteredService s = service(c);
         term(s, c, 2);
         assertEquals("every member arms at the term event", List.of(id(2)), c.idsSince(0));
-        s.onTimerEvent(id(2), c.time + 250);
+        s.onTimerEvent(id(2), c.time + 250_000L);
         assertEquals("a follower re-arms nothing", 1, c.schedules.size());
         assertEquals(0, s.flushTimerFireCount());
     }
@@ -155,7 +156,7 @@ public class MeFlushTimerSurvivesFailoverTest {
                 while (cursor[i] < log.size()) {
                     final long[] e = log.get(cursor[i]++);
                     if (e[0] == 0) {
-                        s[i].onNewLeadershipTermEvent(e[1], 0, now, 0, leader, 7, TimeUnit.MILLISECONDS, 0);
+                        s[i].onNewLeadershipTermEvent(e[1], 0, now, 0, leader, 7, TimeUnit.MICROSECONDS, 0);
                     } else {
                         if (i != leader) {
                             c[i].consensusModule.onReplayTimerEvent(e[1]);
@@ -166,9 +167,9 @@ public class MeFlushTimerSurvivesFailoverTest {
             }
         }
 
-        /** One 250 ms tick: the leader's module fires what is due and appends it; returns the fired ids. */
+        /** One 250 ms tick (cluster time in microseconds): the leader's module fires what is due and appends it. */
         List<Long> tick() {
-            now += 250;
+            now += 250_000L;
             final List<Long> fired = c[leader].consensusModule.poll(now);
             for (long id : fired) {
                 log.add(new long[] {1, id});

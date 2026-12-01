@@ -106,7 +106,7 @@ public final class NodeMetricsServer {
         sb.append("# HELP match_log_time_clamped_total Log entries whose raw cluster timestamp was below the engine's monotone log time and was clamped up to it (a leader stamping behind the time an earlier leader's clock reached)\n");
         sb.append("# TYPE match_log_time_clamped_total counter\n");
         sb.append("match_log_time_clamped_total ").append(metrics.logTimeClampedTotal()).append('\n');
-        sb.append("# HELP match_log_time_clamp_lag Log time minus the raw cluster timestamp of the last applied entry, in cluster time units (0 = not clamped; positive while the leader's clock is behind an earlier leader's)\n");
+        sb.append("# HELP match_log_time_clamp_lag Log time minus the raw cluster timestamp of the last applied entry, in microseconds (0 = not clamped; positive while the leader's clock is behind an earlier leader's)\n");
         sb.append("# TYPE match_log_time_clamp_lag gauge\n");
         sb.append("match_log_time_clamp_lag ").append(metrics.logTimeClampLag()).append('\n');
 

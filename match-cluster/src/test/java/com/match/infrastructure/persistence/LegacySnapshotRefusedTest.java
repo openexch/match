@@ -30,7 +30,6 @@ public class LegacySnapshotRefusedTest {
         b.putLong(p, 1); p += 8; b.putLong(p, 100); p += 8;
         b.putLong(p, 6_000_000_000_000L); p += 8; b.putLong(p, 100_000_000L); p += 8;
         b.putInt(p, 0); p += 4;                           // no asks
-        b.putLong(p, 0); p += 8;                          // timer
         b.putInt(p, 1); p += 4;                           // omsMap: 1 -> 9001
         b.putLong(p, 1); p += 8; b.putLong(p, 9001); p += 8;
         return LaunchModeServices.envelopeV4(java.util.Arrays.copyOf(b.byteArray(), p));
@@ -62,7 +61,7 @@ public class LegacySnapshotRefusedTest {
     public void anEmptyImageWithoutAConfigBlockStillRestores() {
         final Engine source = Engine.deferredUntilConfig();
         final ExpandableArrayBuffer b = new ExpandableArrayBuffer();
-        final int len = SnapshotCodec.serialize(source, 0L, b);
+        final int len = SnapshotCodec.serialize(source, java.util.concurrent.TimeUnit.MICROSECONDS, b);
         final LaunchModeServices.Service node = new LaunchModeServices.Service(true);
         assertEquals(true, node.load(java.util.Arrays.copyOf(b.byteArray(), len)));
         assertEquals(0, node.failFast.get());

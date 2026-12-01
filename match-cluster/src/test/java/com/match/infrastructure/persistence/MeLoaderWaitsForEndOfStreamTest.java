@@ -119,7 +119,7 @@ public class MeLoaderWaitsForEndOfStreamTest {
 
     private static byte[] reserialize(final AppClusteredService s) throws Exception {
         final ExpandableArrayBuffer buf = new ExpandableArrayBuffer();
-        final int len = SnapshotCodec.serialize(engineOf(s), 0L, buf);
+        final int len = SnapshotCodec.serialize(engineOf(s), java.util.concurrent.TimeUnit.MICROSECONDS, buf);
         return Arrays.copyOf(buf.byteArray(), len);
     }
 
@@ -146,6 +146,7 @@ public class MeLoaderWaitsForEndOfStreamTest {
         final int[] stops = {0};
         final boolean[] fenced = {false};
         final AppClusteredService s = service(stops, fenced);
+        s.bindClusterTime(java.util.concurrent.TimeUnit.MICROSECONDS, "snapshot"); // the restore step binds first
         s.loadSnapshot(script, NoOpIdleStrategy.INSTANCE);
         assertEquals(what + ": no failFast", 0, stops[0]);
         assertArrayEquals(what + ": books, ledger and identity equal to the original", image, reserialize(s));
@@ -170,6 +171,7 @@ public class MeLoaderWaitsForEndOfStreamTest {
         final int[] stops = {0};
         final boolean[] fencedFirst = {false};
         final AppClusteredService s = service(stops, fencedFirst);
+        s.bindClusterTime(java.util.concurrent.TimeUnit.MICROSECONDS, "snapshot"); // the restore step binds first
         assertThrows(name + ": refused", IllegalStateException.class, () -> s.loadSnapshot(script, NoOpIdleStrategy.INSTANCE));
         assertEquals(name + ": failFast ran once", 1, stops[0]);
         assertTrue(name + ": failApplicationCallback ran before failFast", fencedFirst[0]);

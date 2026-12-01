@@ -30,9 +30,10 @@ import static org.junit.Assert.fail;
  * the contract's R2.3: there is nothing in it to bind) and does no time arithmetic; it passes the entry's time
  * through to its events and journal records. So:
  * <ul>
- *   <li>{@link #theFlushIntervalSiteScalesWithTheBoundUnit}: the service bound to MICROSECONDS (the unit a term
- *       event reports) arms the flush timer 250 000 units ahead, bound to MILLISECONDS 250; its control switches the
- *       production site back to the unconverted interval and the check fails by name;</li>
+ *   <li>{@link #theFlushIntervalSiteScalesWithTheBoundUnit}: the service configured {@code CLUSTER_TIME_UNIT=us}
+ *       and bound to MICROSECONDS (the unit the term event reports, the only one this build runs) arms the flush
+ *       timer 250 000 µs ahead; its control switches the production site back to the unconverted interval (250, a
+ *       quarter millisecond) and the check fails by name;</li>
  *   <li>{@link #clusterTimeIsReadAtOneSiteAndTheEngineHasNoUnit}: a structural check that keeps that list complete:
  *       {@code cluster.time()} is read at one line of the main sources (that deadline) and the engine's package
  *       names no {@code TimeUnit} and no {@code ClusterTime}; a new duration site fails here until it is covered
@@ -55,27 +56,30 @@ public class ScalingInvarianceCorpusTest {
 
     @Test
     public void theFlushIntervalSiteScalesWithTheBoundUnit() {
-        assertFlushDeadline(TimeUnit.MILLISECONDS, true);
-        assertFlushDeadline(TimeUnit.MICROSECONDS, true);
+        assertFlushDeadline(true);
     }
 
     /** Control: the production site with the interval unconverted (the seam) arms 250 µs ahead, and it is named. */
     @Test
     public void controlAnUnconvertedFlushIntervalIsNamed() {
-        assertFlushDeadline(TimeUnit.MILLISECONDS, false); // identical on milliseconds: why ms alone cannot catch it
-        final AssertionError e = assertThrows(AssertionError.class,
-                () -> assertFlushDeadline(TimeUnit.MICROSECONDS, false));
+        final AssertionError e = assertThrows(AssertionError.class, () -> assertFlushDeadline(false));
         assertEquals("flush timer on MICROSECONDS: deadline - now = 250, expected 250000 (the interval in cluster"
                 + " units)", e.getMessage());
     }
 
-    /** A service bound by its stub cluster's unit, a term event at {@code now}: the flush deadline it arms. */
-    private static void assertFlushDeadline(final TimeUnit unit, final boolean converted) {
+    /**
+     * A service configured {@code CLUSTER_TIME_UNIT=us} and bound by its stub cluster's unit (MICROSECONDS), a term
+     * event at {@code now}: the flush deadline it arms.
+     */
+    private static void assertFlushDeadline(final boolean converted) {
+        final TimeUnit unit = TimeUnit.MICROSECONDS;
         final MeStubCluster cluster = new MeStubCluster();
         cluster.unit = unit;
         cluster.role = Cluster.Role.FOLLOWER;
         cluster.time = unit.convert(1_700_000_000_000L, TimeUnit.MILLISECONDS);
         final AppClusteredService service = new AppClusteredService();
+        service.clusterTimeUnit(com.openexchange.cluster.time.ClusterTimeUnitSetting.from(
+                k -> com.openexchange.cluster.time.ClusterTimeUnitSetting.ENV.equals(k) ? "us" : null, k -> null));
         service.flushIntervalInClusterUnits = converted;
         MeStubCluster.attach(service, cluster); // binds the unit the stub reports, as a term event or snapshot does
         assertEquals(unit, service.clusterTime().unit());

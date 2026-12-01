@@ -40,7 +40,7 @@ public class MeRestoredEgressTest {
         try {
             s.onStart(c, null);
             s.onRoleChange(c.role);
-            s.onNewLeadershipTermEvent(4, c.logPosition, c.time, 0, 0, 7, TimeUnit.MILLISECONDS, 0);
+            s.onNewLeadershipTermEvent(4, c.logPosition, c.time, 0, 0, 7, TimeUnit.MICROSECONDS, 0);
             s.onTimerEvent(s.lastArmedFlushTimerId(), c.time + 250);
             assertFalse("the restored session received egress", restored.offered.isEmpty());
             assertEquals("the keep-warm reached the session no onSessionOpen announced", CLUSTER_HEARTBEAT,

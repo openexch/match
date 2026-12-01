@@ -30,7 +30,7 @@ public class SnapshotIdentityBlockTest {
 
     private static byte[] image(Engine engine) {
         final ExpandableArrayBuffer buf = new ExpandableArrayBuffer();
-        final int len = SnapshotCodec.serialize(engine, 0L, buf);
+        final int len = SnapshotCodec.serialize(engine, java.util.concurrent.TimeUnit.MICROSECONDS, buf);
         return Arrays.copyOf(buf.byteArray(), len);
     }
 

@@ -29,9 +29,10 @@ import static org.junit.Assert.assertTrue;
 
 /**
  * The two clocks of an egress frame are separate fields. Every message-level time is the publisher's wall clock
- * ({@code sentAtMs}); every cluster time ({@code clusterTimeMs}) is the engine's clamped log time and never the wall
+ * ({@code sentAtUs}); every cluster time ({@code clusterTimeUs}) is the engine's clamped log time and never the wall
  * clock. The book frames carry a cluster time too: the clamped log time of the last change of the book (before
- * order schema 13 they carried only the wall clock).
+ * order schema 13 they carried only the wall clock). Both clocks are epoch microseconds (one frame, one unit): the
+ * wall clock is bracketed in microseconds, so a millisecond stamp in a {@code sentAtUs} field fails the bracket.
  */
 public class MarketPublisherTimeFieldsTest {
 
@@ -58,7 +59,7 @@ public class MarketPublisherTimeFieldsTest {
             rest(live, 64, T1, 1, 60_000);
             live.advanceLogTime(T2); // a later entry moved the log time past the book's last change
             final org.agrona.ExpandableArrayBuffer image = new org.agrona.ExpandableArrayBuffer();
-            final int length = com.match.infrastructure.persistence.SnapshotCodec.serialize(live, 0L, image);
+            final int length = com.match.infrastructure.persistence.SnapshotCodec.serialize(live, java.util.concurrent.TimeUnit.MICROSECONDS, image);
             final Engine engine = Engine.deferredUntilConfig();
             com.match.infrastructure.persistence.SnapshotCodec.deserialize(image, 0, length, engine);
             assertEquals(impl + ": the log time rode the image", T2, engine.logTime());
@@ -67,9 +68,9 @@ public class MarketPublisherTimeFieldsTest {
             final Capture bc = new Capture();
             pub.setMatchingEngine(engine.getEngine(MARKET));
             pub.setBroadcaster(bc);
-            final long wall0 = System.currentTimeMillis();
+            final long wall0 = wallUs();
             pub.flushBuffers();
-            final long wall1 = System.currentTimeMillis();
+            final long wall1 = wallUs();
             final List<byte[]> book = bc.of(BookSnapshotDecoder.TEMPLATE_ID);
             assertEquals(impl + ": one snapshot", 1, book.size());
             assertBookTimes("BookSnapshot", book.get(0), T1, wall0, wall1);
@@ -86,12 +87,12 @@ public class MarketPublisherTimeFieldsTest {
         pub.setMatchingEngine(engine.getEngine(MARKET));
         pub.setBroadcaster(bc);
 
-        final long wall0 = System.currentTimeMillis();
+        final long wall0 = wallUs();
         rest(engine, 64, T1, 1, 60_000);
         pub.flushBuffers();
         rest(engine, 192, T2, 2, 60_010);
         pub.flushBuffers();
-        final long wall1 = System.currentTimeMillis();
+        final long wall1 = wallUs();
 
         final List<byte[]> book = bc.of(BookSnapshotDecoder.TEMPLATE_ID, BookDeltaDecoder.TEMPLATE_ID);
         assertEquals(impl + ": a snapshot, then a delta", 2, book.size());
@@ -105,7 +106,7 @@ public class MarketPublisherTimeFieldsTest {
         final Capture bc = new Capture();
         pub.setBroadcaster(bc);
 
-        final long wall0 = System.currentTimeMillis();
+        final long wall0 = wallUs();
         final PublishEvent trade = new PublishEvent();
         trade.setTradeExecution(MARKET, T1, 100, 700, 7, 800, 8, FixedPoint.fromDouble(60_000.0),
                 FixedPoint.fromDouble(1.0), true, 0, 0, 0L);
@@ -115,23 +116,23 @@ public class MarketPublisherTimeFieldsTest {
                 FixedPoint.fromDouble(60_000.0), true, 0L, 0, 0L);
         pub.onEvent(status, 1, false);
         pub.onShutdown();
-        final long wall1 = System.currentTimeMillis();
+        final long wall1 = wallUs();
 
         final MessageHeaderDecoder h = new MessageHeaderDecoder();
         final UnsafeBuffer tb = new UnsafeBuffer(bc.of(TradesBatchDecoder.TEMPLATE_ID).get(0));
         final TradesBatchDecoder trades = new TradesBatchDecoder().wrapAndApplyHeader(tb, 0, h);
-        assertWall("TradesBatch.sentAtMs", trades.sentAtMs(), wall0, wall1);
-        assertEquals("TradesBatch.trades.clusterTimeMs", T1, trades.trades().next().clusterTimeMs());
+        assertWall("TradesBatch.sentAtUs", trades.sentAtUs(), wall0, wall1);
+        assertEquals("TradesBatch.trades.clusterTimeUs", T1, trades.trades().next().clusterTimeUs());
 
         final UnsafeBuffer eb = new UnsafeBuffer(bc.of(TradeExecutionBatchDecoder.TEMPLATE_ID).get(0));
         final TradeExecutionBatchDecoder exec = new TradeExecutionBatchDecoder().wrapAndApplyHeader(eb, 0, h);
-        assertWall("TradeExecutionBatch.sentAtMs", exec.sentAtMs(), wall0, wall1);
-        assertEquals("TradeExecutionBatch.trades.clusterTimeMs", T1, exec.trades().next().clusterTimeMs());
+        assertWall("TradeExecutionBatch.sentAtUs", exec.sentAtUs(), wall0, wall1);
+        assertEquals("TradeExecutionBatch.trades.clusterTimeUs", T1, exec.trades().next().clusterTimeUs());
 
         final UnsafeBuffer sb = new UnsafeBuffer(bc.of(OrderStatusBatchDecoder.TEMPLATE_ID).get(0));
         final OrderStatusBatchDecoder st = new OrderStatusBatchDecoder().wrapAndApplyHeader(sb, 0, h);
-        assertWall("OrderStatusBatch.sentAtMs", st.sentAtMs(), wall0, wall1);
-        assertEquals("OrderStatusBatch.orders.clusterTimeMs", T2, st.orders().next().clusterTimeMs());
+        assertWall("OrderStatusBatch.sentAtUs", st.sentAtUs(), wall0, wall1);
+        assertEquals("OrderStatusBatch.orders.clusterTimeUs", T2, st.orders().next().clusterTimeUs());
     }
 
     /**
@@ -146,22 +147,22 @@ public class MarketPublisherTimeFieldsTest {
         final Capture bc = new Capture();
         pub.setMatchingEngine(engine.getEngine(MARKET));
         pub.setBroadcaster(bc);
-        final long wall0 = System.currentTimeMillis();
+        final long wall0 = wallUs();
         rest(engine, 64, T1, 1, 60_000);
         pub.flushBuffers();
         rest(engine, 192, T2, 2, 60_010);
         pub.flushBuffers();
-        final long wall1 = System.currentTimeMillis();
+        final long wall1 = wallUs();
 
         final List<byte[]> book = bc.of(BookSnapshotDecoder.TEMPLATE_ID, BookDeltaDecoder.TEMPLATE_ID);
         assertEquals("a snapshot, then a delta", 2, book.size());
         final AssertionError snapshot = assertThrows(AssertionError.class,
                 () -> assertBookTimes("BookSnapshot", book.get(0), T1, wall0, wall1));
-        assertTrue(snapshot.getMessage(), snapshot.getMessage().startsWith("BookSnapshot.clusterTimeMs is the wall clock ("));
+        assertTrue(snapshot.getMessage(), snapshot.getMessage().startsWith("BookSnapshot.clusterTimeUs is the wall clock ("));
         assertTrue(snapshot.getMessage(), snapshot.getMessage().endsWith("expected the book's cluster time " + T1));
         final AssertionError delta = assertThrows(AssertionError.class,
                 () -> assertBookTimes("BookDelta", book.get(1), T2, wall0, wall1));
-        assertTrue(delta.getMessage(), delta.getMessage().startsWith("BookDelta.clusterTimeMs is the wall clock ("));
+        assertTrue(delta.getMessage(), delta.getMessage().startsWith("BookDelta.clusterTimeUs is the wall clock ("));
     }
 
     // ---------------------------------------------------------------------------------------------- helpers
@@ -188,19 +189,38 @@ public class MarketPublisherTimeFieldsTest {
         final long cluster;
         if (what.equals("BookSnapshot")) {
             final BookSnapshotDecoder d = new BookSnapshotDecoder().wrapAndApplyHeader(b, 0, h);
-            sentAt = d.sentAtMs();
-            cluster = d.clusterTimeMs();
+            sentAt = d.sentAtUs();
+            cluster = d.clusterTimeUs();
         } else {
             final BookDeltaDecoder d = new BookDeltaDecoder().wrapAndApplyHeader(b, 0, h);
-            sentAt = d.sentAtMs();
-            cluster = d.clusterTimeMs();
+            sentAt = d.sentAtUs();
+            cluster = d.clusterTimeUs();
         }
         if (cluster >= wall0 && cluster <= wall1) {
-            throw new AssertionError(what + ".clusterTimeMs is the wall clock (" + cluster
+            throw new AssertionError(what + ".clusterTimeUs is the wall clock (" + cluster
                     + "), expected the book's cluster time " + clusterTime);
         }
-        assertEquals(what + ".clusterTimeMs", clusterTime, cluster);
-        assertWall(what + ".sentAtMs", sentAt, wall0, wall1);
+        assertEquals(what + ".clusterTimeUs", clusterTime, cluster);
+        assertWall(what + ".sentAtUs", sentAt, wall0, wall1);
+    }
+
+    /** Control: the bracket tells the units apart; the same instant in milliseconds is named, not accepted. */
+    @Test
+    public void controlAMillisecondStampIsNotTheWallClockInMicroseconds() {
+        final long wall0 = wallUs();
+        final long ms = System.currentTimeMillis();
+        final long wall1 = wallUs();
+        assertWall("the same instant in microseconds passes", wall1, wall0, wall1);
+        final AssertionError e = assertThrows(AssertionError.class, () -> assertWall("TradesBatch.sentAtUs", ms, wall0,
+                wall1));
+        assertTrue(e.getMessage(), e.getMessage().startsWith("TradesBatch.sentAtUs = " + ms + " is the publisher's wall"
+                + " clock in ["));
+    }
+
+    /** The wall clock in epoch microseconds, read apart from the publisher (a millisecond stamp falls far below). */
+    private static long wallUs() {
+        final java.time.Instant now = java.time.Instant.now();
+        return Math.addExact(Math.multiplyExact(now.getEpochSecond(), 1_000_000L), now.getNano() / 1_000L);
     }
 
     private static void assertWall(final String what, final long value, final long wall0, final long wall1) {

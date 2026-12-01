@@ -31,7 +31,7 @@ public class EngineConfigCrossCheckTest {
         try (BehaviourTwoHarness h = BehaviourTwoHarness.configMode()) {
             h.apply(config, 64L);
             final ExpandableArrayBuffer buf = new ExpandableArrayBuffer();
-            final int len = SnapshotCodec.serialize(h.engine, 0L, buf);
+            final int len = SnapshotCodec.serialize(h.engine, java.util.concurrent.TimeUnit.MICROSECONDS, buf);
             return Arrays.copyOf(buf.byteArray(), len);
         }
     }
@@ -160,7 +160,7 @@ public class EngineConfigCrossCheckTest {
                 com.match.domain.FixedPoint.fromDouble(60_000.0), com.match.domain.FixedPoint.fromDouble(1.0));
         source.legIndex().put(1, 9001);
         final ExpandableArrayBuffer buf = new ExpandableArrayBuffer();
-        final int len = SnapshotCodec.serialize(source, 0L, buf);
+        final int len = SnapshotCodec.serialize(source, java.util.concurrent.TimeUnit.MICROSECONDS, buf);
         final byte[] image = Arrays.copyOf(buf.byteArray(), len);
         // the bid's price: walk the markets (envelope 20, generators 16, market count 4) to BTC's one bid
         final org.agrona.concurrent.UnsafeBuffer b = new org.agrona.concurrent.UnsafeBuffer(image);

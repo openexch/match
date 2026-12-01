@@ -84,7 +84,7 @@ public class SnapshotLedgerV2Test {
         return out;
     }
 
-    /** Offset of the omsMap count in a payload (after the books and the timer counter). */
+    /** Offset of the omsMap count in a payload (right after the books). */
     static int omsMapOffset(byte[] payload) {
         final UnsafeBuffer b = new UnsafeBuffer(payload);
         int p = 16;
@@ -95,7 +95,7 @@ public class SnapshotLedgerV2Test {
             p += 4 + b.getInt(p) * 32;
             p += 4 + b.getInt(p) * 32;
         }
-        return p + 8;
+        return p;
     }
 
     /** Offset of the first resting order's price in the market section. */

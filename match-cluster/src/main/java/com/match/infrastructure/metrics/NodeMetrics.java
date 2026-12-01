@@ -190,7 +190,7 @@ public final class NodeMetrics {
         return logTimeClampedTotal;
     }
 
-    /** Log time minus the raw timestamp of the last applied entry, in cluster time units (0 = not clamped). */
+    /** Log time minus the raw timestamp of the last applied entry, in microseconds of cluster time (0 = not clamped). */
     public long logTimeClampLag() {
         return logTimeClampLag;
     }
