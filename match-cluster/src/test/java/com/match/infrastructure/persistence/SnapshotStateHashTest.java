@@ -246,7 +246,8 @@ public class SnapshotStateHashTest {
         s.restoreRepublish = false;
         assertEquals("never snapshotted before the restore", NodeMetrics.NEVER, s.snapshotState().logPosition());
         assertFalse(s.snapshotState().hashKnown());
-        s.restoreSnapshot(new OneShot(image), NoOpIdleStrategy.INSTANCE, 123_456L);
+        s.restoreSnapshot(new OneShot(image), NoOpIdleStrategy.INSTANCE, 123_456L,
+                java.util.concurrent.TimeUnit.MILLISECONDS);
         assertEquals("the snapshot's log position", 123_456L, s.snapshotState().logPosition());
         assertEquals("the loaded image's hash", hashOf(image), s.snapshotState().stateHash());
     }
@@ -263,7 +264,8 @@ public class SnapshotStateHashTest {
         s.failFast = () -> stops[0]++;
         s.restoreRepublish = false;
         assertThrows(IllegalStateException.class,
-                () -> s.restoreSnapshot(new OneShot(corrupt), NoOpIdleStrategy.INSTANCE, 123_456L));
+                () -> s.restoreSnapshot(new OneShot(corrupt), NoOpIdleStrategy.INSTANCE, 123_456L,
+                java.util.concurrent.TimeUnit.MILLISECONDS));
         assertEquals(1, stops[0]);
         assertEquals(NodeMetrics.NEVER, s.snapshotState().logPosition());
         assertFalse(s.snapshotState().hashKnown());

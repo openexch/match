@@ -107,7 +107,7 @@ public class DeterminismVerificationTest {
     @Test
     public void equalRetriesOfRecordedRejectedAndNotOwnerAreSuppressed() {
         try (Replica r = new Replica()) {
-            r.apply(new Entry(engineConfig(1, 2, G, 12, 50_000), 64L, 1_000L));
+            r.apply(new Entry(engineConfig(1, 2, G, 13, 50_000), 64L, 1_000L));
             // REJECTED (result 1): price below the market minimum, a terminal plus the outcome.
             final byte[] rejected = durableCreate(1, 100, 9001, 0, 40_000, 1);
             List<byte[]> f = r.apply(new Entry(rejected, 192L, 1_001L));
@@ -159,12 +159,12 @@ public class DeterminismVerificationTest {
 
     /** DIRECT, 2 orders per level (LEVEL_FULL), match cap 3 (MATCH_LIMIT). */
     private static EngineConfigState direct() {
-        return EngineConfigState.of(1, EngineConfigState.IMPL_DIRECT, 0, 3, 2, narrowMarket(), 2, 50_000, G, 12);
+        return EngineConfigState.of(1, EngineConfigState.IMPL_DIRECT, 0, 3, 2, narrowMarket(), 2, 50_000, G, 13);
     }
 
     /** ARRAY, book capacity 6 (BOOK_FULL), match cap 3. */
     private static EngineConfigState array() {
-        return EngineConfigState.of(1, EngineConfigState.IMPL_ARRAY, 6, 3, 0, narrowMarket(), 2, 50_000, G, 12);
+        return EngineConfigState.of(1, EngineConfigState.IMPL_ARRAY, 6, 3, 0, narrowMarket(), 2, 50_000, G, 13);
     }
 
     private static long hostilePrice(Random rnd) {

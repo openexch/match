@@ -23,7 +23,7 @@ public class AboveCeilingDuplicateIdReviewTest {
     @Test
     public void aboveCeilingRetryOfAnAppliedIdIsInvalidAndLeavesTheLedgerAlone() {
         try (Replica r = new Replica()) {
-            r.apply(new Entry(engineConfig(1, 2, G, 12, 50_000), 64L, 1_000L));
+            r.apply(new Entry(engineConfig(1, 2, G, 13, 50_000), 64L, 1_000L));
             r.h.drain();
             final byte[] create = durableCreate(1, 100, 9001, 0, 59_000, 1);
             final List<byte[]> first = r.apply(new Entry(create, 192L, 1_001L));
@@ -32,7 +32,7 @@ public class AboveCeilingDuplicateIdReviewTest {
             final long orderId = applied.orderId();
             assertEquals(1, r.h.engine.ledgerV2().size());
 
-            final List<byte[]> above = r.apply(new Entry(withHeaderVersion(create, 13), 320L, 1_002L));
+            final List<byte[]> above = r.apply(new Entry(withHeaderVersion(create, 14), 320L, 1_002L));
             assertEquals(1, above.size());
             final var invalid = BehaviourTwoHarness.record3(above.get(0));
             assertEquals("ceiling precedes the ledger", DurableCommandOutcome.INVALID, invalid.result());

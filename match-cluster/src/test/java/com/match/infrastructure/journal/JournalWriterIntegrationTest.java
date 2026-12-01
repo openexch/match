@@ -129,8 +129,8 @@ public class JournalWriterIntegrationTest {
                 final UnsafeBuffer copy = new UnsafeBuffer(new byte[length]);
                 buffer.getBytes(offset, copy, 0, length);
                 header.wrap(copy, 0);
-                if (header.schemaId() != 4 || header.version() != 1) {
-                    throw new AssertionError("journal frame is not schema 4 v1: schemaId="
+                if (header.schemaId() != 4 || header.version() != 2) {
+                    throw new AssertionError("journal frame is not schema 4 v2: schemaId="
                             + header.schemaId() + " version=" + header.version());
                 }
                 if (header.templateId() == TradeDecoder.TEMPLATE_ID) {

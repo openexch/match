@@ -353,6 +353,7 @@ public class MeJournalHoleAfterSnapshotDrillTest {
                 || k.startsWith("TRANSPORT_") || k.startsWith("CLUSTER_") || k.startsWith("MATCH_")
                 || k.equals("BASE_DIR") || k.equals("METRICS_PORT") || k.equals("AERON_DIR"));
         env.put("CLUSTER_NODE", Integer.toString(node));
+        env.put("CLUSTER_TIME_UNIT", "ms");
         env.remove("ME_AUTH_CREDENTIAL");
         env.put("ME_AUTH_KEYS", com.match.infrastructure.persistence.TestAuth.KEYS); // Every node authenticates
         env.put("CLUSTER_ADDRESSES", "localhost,localhost,localhost");
@@ -595,7 +596,7 @@ public class MeJournalHoleAfterSnapshotDrillTest {
                 .behaviorVersion(2)
                 .commandLedgerCapacity(50_000)
                 .genesisId(G)
-                .maxWireVersion(12);
+                .maxWireVersion(13);
         encoder.marketsCount(1).next()
                 .marketId(1)
                 .symbol("BTC-USD")

@@ -255,7 +255,7 @@ public class ZeroAllocDurablePathTest {
 
     @Test
     public void zeroAllocDurablePath() throws Exception {
-        run(engineConfigWith(1, 2, G, 12, C, false, 4_096, 100, 0, 1), "array");
-        run(engineConfigWith(1, 2, G, 12, C, true, 0, 100, 64, 1), "direct");
+        run(engineConfigWith(1, 2, G, 13, C, false, 4_096, 100, 0, 1), "array");
+        run(engineConfigWith(1, 2, G, 13, C, true, 0, 100, 64, 1), "direct");
     }
 }

@@ -31,7 +31,7 @@ public class JournalDarkNodeParityTest {
 
     static List<Entry> log() {
         final List<byte[]> f = new ArrayList<>();
-        f.add(engineConfig(1, 2, G, 12, 50_000));                               // FRESH
+        f.add(engineConfig(1, 2, G, 13, 50_000));                               // FRESH
         f.add(durableCreate(1, 100, 9001, 0, 59_000, 2));                       // order 1 rests
         f.add(durableCreate(2, 200, 9002, 1, 59_000, 1));                       // trade
         f.add(durable(3, 2, 100, 9001, 1, 0, 58_500, 1, 0, com.match.domain.FixedPoint.fromDouble(1))); // replace 1 -> 3 (1 left)
@@ -41,8 +41,8 @@ public class JournalDarkNodeParityTest {
         f.add(cancelOrder(100, 99));                                            // legacy cancel ack
         f.add(durableCreate(2, 200, 9002, 1, 59_100, 1));                       // CONFLICT
         f.add(durableCreate(2, 200, 9002, 1, 59_000, 1));                       // suppressed duplicate
-        f.add(withHeaderVersion(durableCreate(7, 500, 9007, 1, 58_000, 1), 13)); // above ceiling: INVALID
-        f.add(engineConfig(2, 2, G, 12, 50_000));                               // BUMP, ceiling 12, cv + 1
+        f.add(withHeaderVersion(durableCreate(7, 500, 9007, 1, 58_000, 1), 14)); // above ceiling: INVALID
+        f.add(engineConfig(2, 2, G, 13, 50_000));                               // BUMP, ceiling 13, cv + 1
         f.add(durableCreate(8, 600, 9008, 1, 56_000, 1));                       // after the BUMP
         return positioned(f);
     }

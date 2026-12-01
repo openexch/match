@@ -34,7 +34,7 @@ public class MeTradeIdWithoutRingBufferTest {
     /** A behaviour-2 log with trades, a replace, cancels and a full fill of a maker. */
     static List<Entry> log() {
         final List<byte[]> f = new ArrayList<>();
-        f.add(engineConfig(1, 2, G, 12, 50_000));                       // FRESH
+        f.add(engineConfig(1, 2, G, 13, 50_000));                       // FRESH
         f.add(durableCreate(1, 100, 9001, 0, 59_000, 3));               // order 1 rests
         f.add(durableCreate(2, 200, 9002, 1, 59_000, 1));               // order 2: trade
         f.add(durableCreate(3, 201, 9003, 1, 59_000, 1));               // order 3: trade
@@ -117,7 +117,7 @@ public class MeTradeIdWithoutRingBufferTest {
             for (Entry e : log) {
                 a.apply(e);
                 c.setCurrentLogPosition(e.position);
-                dc.dispatchTrusted(new UnsafeBuffer(e.frame), 0, e.frame.length, e.timestamp);
+                dc.dispatchTrusted(new UnsafeBuffer(e.frame), 0, e.frame.length, c.advanceLogTime(e.timestamp));
             }
             assertTrue("non-vacuous: A's maker is gone", omsMap(a.h.engine).isEmpty());
             assertEquals("the filled maker is gone on the sink-less engine too", omsMap(a.h.engine), omsMap(c));

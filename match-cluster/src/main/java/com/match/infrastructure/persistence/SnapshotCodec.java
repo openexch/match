@@ -60,17 +60,31 @@ import java.util.Arrays;
  * <p><b>Note for future tails:</b> every optional block starts with a distinct marker byte:
  * 1 config, 3 identity, 2 ledger v1, 4 ledger v2.</p>
  *
+ * <p><b>Time trailer (envelopes 3 and 4).</b> The payload ends, after the ledger block, with</p>
+ * <pre>
+ *   repeat numBookClocks:              // one per market engine, ASCENDING marketId
+ *     [marketId : int][bookVersion : long][bookTime : long]
+ *   [numBookClocks : int]
+ *   [logTime : long]                   // the engine's monotone log time ({@link Engine#logTime()})
+ * </pre>
+ * <p>read from the end backwards ({@link #timeTrailerLength}). A book clock is the market's book version and book
+ * cluster time ({@link MatchingEngine#getBookVersion()}, {@link MatchingEngine#getBookTime()}), so a restored
+ * member publishes a quiet market with the version and time a member that never restarted publishes. Envelope 3
+ * is the envelope-1 body plus the trailer (behaviour 1), envelope 4 the envelope-2 body plus the trailer
+ * (behaviour 2). Envelopes 1 and 2 are retired (a clean genesis): an image without the trailer cannot restore a
+ * member that clamps and labels its books like the others.</p>
+ *
  * <p><b>Behaviour 2:</b> at a recorded behaviour >= 2 the image is ALWAYS envelope
- * version 2 and its payload is the positional body (omsMap section included), the config block,
- * the identity block and the ledger v2 block (marker 4, also when empty), and nothing after it.
- * Behaviour 1 is envelope version 1 with the v1 ledger block, ALWAYS (also with 0 entries and
+ * version 4 and its payload is the positional body (omsMap section included), the config block,
+ * the identity block, the ledger v2 block (marker 4, also when empty) and the log time, nothing else.
+ * Behaviour 1 is envelope version 3 with the v1 ledger block and the log time, ALWAYS (also with 0 entries and
  * before any config, so no bare image is written and the reader refuses one). The
- * reader accepts envelope 1 only without markers 3 and 4, and envelope 2 only with 1, 3, 4 in that
+ * reader accepts envelope 3 only without markers 3 and 4, and envelope 4 only with 1, 3, 4 in that
  * order, and then checks R1-R11 (R11: the omsMap keys and the resting legs are in bijection).</p>
  *
  * <pre>
  *   Durable envelope (always; a payload without it is refused):
- *   [DURABLE_MAGIC : long][envelope version : int = 1 | 2][payload length : int][CRC32C : int][payload]</pre>
+ *   [DURABLE_MAGIC : long][envelope version : int = 3 | 4][payload length : int][CRC32C : int][payload]</pre>
  *
  * <p><b>Layouts.</b> The envelope version names the image's layout. {@link #LAYOUTS} is the set this build
  * carries: it reads the current layout and the one before it and refuses every other version by name. The
@@ -93,9 +107,18 @@ public final class SnapshotCodec {
     static final int IDENTITY_BLOCK_VERSION = 1;
     /** Marker + version + 3 ints + 3 longs. */
     static final int IDENTITY_BLOCK_LENGTH = 1 + 4 + 4 + 4 + 4 + 8 + 8 + 8;
-    /** Envelope versions. 1 = behaviour 1 (ledger v1); 2 = behaviour >= 2 (ledger v2). */
+    /** Retired envelope versions: 1 = behaviour 1 (ledger v1), 2 = behaviour >= 2 (ledger v2), no log time. */
     static final int ENVELOPE_V1 = 1;
     static final int ENVELOPE_V2 = 2;
+    /** Envelope versions this build writes: 3 = the envelope-1 body + log time, 4 = the envelope-2 body + log time. */
+    static final int ENVELOPE_V3 = 3;
+    static final int ENVELOPE_V4 = 4;
+    /** The log time, the last field of an envelope-3 or envelope-4 payload. */
+    static final int LOG_TIME_LENGTH = 8;
+    /** The fixed end of the time trailer: the book clock count and the log time. */
+    static final int TIME_TRAILER_FIXED_LENGTH = 4 + LOG_TIME_LENGTH;
+    /** One book clock: marketId, bookVersion, bookTime. */
+    static final int BOOK_CLOCK_LENGTH = 4 + 8 + 8;
     /** Envelope header: magic (8), version (4), payload length (4), CRC32C (4); the payload follows. */
     static final int ENVELOPE_HEADER_LENGTH = 20;
     /** Offset of the payload length inside the envelope header. */
@@ -129,13 +152,16 @@ public final class SnapshotCodec {
     }
 
     /**
-     * The layouts this build carries: envelope 2 is written from behaviour 2 on, envelope 1 at behaviour 1. A next
-     * layout joins as the current one with the behaviour version that adopts it; envelope 2 then becomes the
-     * previous one and envelope 1 is retired.
+     * The layouts this build carries: envelope 4 is written from behaviour 2 on, envelope 3 at behaviour 1. Both
+     * carry the log time; envelopes 1 and 2 (the same bodies without it) are retired at this clean genesis. A next
+     * layout joins as the current one with the behaviour version that adopts it; envelope 4 then becomes the
+     * previous one and envelope 3 is retired.
      */
     public static final SnapshotLayouts<Layout> LAYOUTS = SnapshotLayouts.<Layout>of("matching snapshot")
-            .current(ENVELOPE_V2, ENVELOPE_V2, 2L, envelope(ENVELOPE_V2))
-            .previous(ENVELOPE_V1, ENVELOPE_V1, 1L, envelope(ENVELOPE_V1))
+            .current(ENVELOPE_V4, ENVELOPE_V4, 2L, envelope(ENVELOPE_V4))
+            .previous(ENVELOPE_V3, ENVELOPE_V3, 1L, envelope(ENVELOPE_V3))
+            .retired(ENVELOPE_V2, ENVELOPE_V2)
+            .retired(ENVELOPE_V1, ENVELOPE_V1)
             .build();
 
     private SnapshotCodec() {
@@ -155,7 +181,8 @@ public final class SnapshotCodec {
      * allocation.
      *
      * <p>The payload is a function of replicated state only (books, generators, the sorted omsMap, the
-     * normalized config, identity and ledger; no log position, no wall clock, no member id), so two healthy
+     * normalized config, identity, ledger and the time trailer, whose book versions are log positions of
+     * applied commands; not the snapshot's own position, no wall clock, no member id), so two healthy
      * members that snapshot at one log position produce the same value. It is telemetry: 32 bits, so two
      * different states collide with probability 2^-32 per comparison.</p>
      *
@@ -359,7 +386,7 @@ public final class SnapshotCodec {
         // byte-identical to the original serializer). It forces the envelope, so an older jar meets byte 3
         // where it expects the ledger marker and fails closed ("Durable snapshot ledger missing").
         final boolean identityBlock = config != null && config.behaviorVersion >= 2;
-        if (envelopeVersion != (identityBlock ? ENVELOPE_V2 : ENVELOPE_V1)) {
+        if (envelopeVersion != (identityBlock ? ENVELOPE_V4 : ENVELOPE_V3)) {
             throw new IllegalStateException("[SNAPSHOT] the envelope-" + envelopeVersion + " writer was handed a behaviour-"
                     + recordedBehavior(engine) + " engine: refusing to write a snapshot");
         }
@@ -384,7 +411,7 @@ public final class SnapshotCodec {
         }
 
         if (identityBlock) {
-            // The ledger v2 block, always (empty too), and envelope 2.
+            // The ledger v2 block, always (empty too), and envelope 4.
             final com.match.application.engine.DurableCommandLedgerV2 ledger = engine.ledgerV2();
             if (ledger == null) {
                 throw new IllegalStateException("[SNAPSHOT] behaviour " + config.behaviorVersion
@@ -400,6 +427,10 @@ public final class SnapshotCodec {
             // and so is the envelope: a bare image is never written, so the reader can refuse one.
             pos = engine.commandLedger().write(dst, pos);
         }
+        // The time trailer ends the payload (envelopes 3 and 4): the book clocks, their count, the log time.
+        pos = writeBookClocks(engine, dst, pos);
+        dst.putLong(pos, engine.logTime());
+        pos += LOG_TIME_LENGTH;
         {
             byte[] payload = new byte[pos]; dst.getBytes(0,payload);
             var crc = new java.util.zip.CRC32C(); crc.update(payload,0,payload.length);
@@ -464,8 +495,8 @@ public final class SnapshotCodec {
                     + "): refusing a bare or foreign snapshot image");
         }
         final boolean durableEnvelope = true;
-        // Envelope 2 = a behaviour >= 2 image (ledger v2, R1-R11).
-        final boolean envelopeV2 = durableEnvelope && src.getInt(offset + 8) == ENVELOPE_V2;
+        // Envelope 4 = a behaviour >= 2 image (ledger v2, R1-R11); envelope 3 = behaviour 1 (ledger v1).
+        final boolean envelopeV2 = durableEnvelope && src.getInt(offset + 8) == ENVELOPE_V4;
         if (durableEnvelope) {
             final int envelopeVersion = src.getInt(offset + 8);
             if (envelopeVersion != expectedEnvelopeVersion || src.getInt(offset+12)!=length-20)
@@ -475,8 +506,20 @@ public final class SnapshotCodec {
             if ((int)crc.getValue()!=src.getInt(offset+ENVELOPE_CRC_OFFSET)) throw new IllegalStateException("Corrupt durable snapshot");
             offset+=20; length-=20;
         }
+        if (length < TIME_TRAILER_FIXED_LENGTH) {
+            throw new IllegalStateException("[SNAPSHOT] envelope " + expectedEnvelopeVersion + " payload of " + length
+                    + " bytes has no time trailer (corrupt snapshot)");
+        }
+        // The time trailer, read from the end; every block before it ends at `end`.
+        final long logTime = src.getLong(offset + length - LOG_TIME_LENGTH);
+        final int bookClockCount = src.getInt(offset + length - TIME_TRAILER_FIXED_LENGTH);
+        if (bookClockCount < 0
+                || (long) bookClockCount * BOOK_CLOCK_LENGTH > length - TIME_TRAILER_FIXED_LENGTH) {
+            throw new IllegalStateException("[SNAPSHOT] book clock count " + bookClockCount + " out of range"
+                    + " (corrupt snapshot)");
+        }
         int pos = offset;
-        final int end = offset + length;
+        final int end = offset + length - TIME_TRAILER_FIXED_LENGTH - bookClockCount * BOOK_CLOCK_LENGTH;
 
         final long orderIdGen = src.getLong(pos);
         pos += 8;
@@ -561,7 +604,7 @@ public final class SnapshotCodec {
         legIndex.clear();
         int omsMapCount = -1;
         if (envelopeV2 && end - pos < 4) {
-            throw new IllegalStateException("[SNAPSHOT] R11: envelope 2 without the omsMap section (corrupt snapshot)");
+            throw new IllegalStateException("[SNAPSHOT] R11: envelope 4 without the omsMap section (corrupt snapshot)");
         }
         if (pos + 4 <= end) {
             omsMapCount = src.getInt(pos);
@@ -599,7 +642,7 @@ public final class SnapshotCodec {
         boolean identityPresent = false;
         boolean ledgerV2Restored = false;
         if (envelopeV2 && !(pos + 1 <= end && src.getByte(pos) == 1)) {
-            throw new IllegalStateException("[SNAPSHOT] envelope 2 without the engineConfig block (marker 1)"
+            throw new IllegalStateException("[SNAPSHOT] envelope 4 without the engineConfig block (marker 1)"
                     + " (corrupt snapshot)");
         }
         if (pos + 1 <= end && src.getByte(pos) == IDENTITY_MARKER) {
@@ -652,9 +695,9 @@ public final class SnapshotCodec {
                             + " durable envelope (no CRC, no end check): corrupt snapshot");
                 }
                 if (!envelopeV2) {
-                    // An envelope-1 image with the identity block was never deployed.
-                    throw new IllegalStateException("[SNAPSHOT] identity block (marker 3) in an envelope-1"
-                            + " image: a behaviour >= 2 image is envelope 2 with a ledger v2 block (corrupt or"
+                    // An envelope-3 image with the identity block is never written.
+                    throw new IllegalStateException("[SNAPSHOT] identity block (marker 3) in an envelope-3"
+                            + " image: a behaviour >= 2 image is envelope 4 with a ledger v2 block (corrupt or"
                             + " pre-ledger-v2 snapshot)");
                 }
                 if (end - pos < IDENTITY_BLOCK_LENGTH) {
@@ -747,7 +790,7 @@ public final class SnapshotCodec {
             }
             if (envelopeV2) {
                 if (!identityPresent) {
-                    throw new IllegalStateException("[SNAPSHOT] envelope 2 without the identity block (marker 3)"
+                    throw new IllegalStateException("[SNAPSHOT] envelope 4 without the identity block (marker 3)"
                             + " after the config block (corrupt snapshot)");
                 }
                 // R1-R10: the ledger v2 block ends the payload.
@@ -774,20 +817,93 @@ public final class SnapshotCodec {
             engine.commandLedger().clear();
             checkLegBijection(engine, omsMapCount, rejected);
         } else if (durableEnvelope && pos < end && src.getByte(pos) == com.match.application.engine.DurableCommandLedgerV2.MARKER) {
-            throw new IllegalStateException("[SNAPSHOT] ledger v2 block (marker 4) in an envelope-1 image (corrupt snapshot)");
+            throw new IllegalStateException("[SNAPSHOT] ledger v2 block (marker 4) in an envelope-3 image (corrupt snapshot)");
         } else if (pos < end && src.getByte(pos) == 2) pos = engine.commandLedger().read(src,pos,end);
         else {
-            // Inside envelope 1 the v1 ledger block is mandatory (it is why the envelope exists).
+            // Inside envelope 3 the v1 ledger block is mandatory (it is why the envelope exists).
             if (durableEnvelope) throw new IllegalStateException("Durable snapshot ledger missing");
             engine.commandLedger().clear();
         }
         if (durableEnvelope && pos!=end) throw new IllegalStateException("Durable snapshot has trailing bytes");
+        restoreBookClocks(src, end, bookClockCount, engine, enginesWereEmpty);
+        engine.restoreLogTime(logTime);
         return new Decoded(orderIdGen, tradeIdGen, timerCorrelationId, timerPresent,
-                rejected, pos - originalOffset, engineConfigPresent, identityPresent);
+                rejected, offset + length - originalOffset, engineConfigPresent, identityPresent);
+    }
+
+    /** Write one book clock per market engine, ascending marketId, then their count. */
+    private static int writeBookClocks(final Engine engine, final MutableDirectBuffer dst, int pos) {
+        final Int2ObjectHashMap<MatchingEngine> engines = engine.getEngines();
+        final int[] ids = new int[engines.size()];
+        int n = 0;
+        final Int2ObjectHashMap<MatchingEngine>.KeyIterator keys = engines.keySet().iterator();
+        while (keys.hasNext()) {
+            ids[n++] = keys.nextInt();
+        }
+        Arrays.sort(ids);
+        for (final int id : ids) {
+            final MatchingEngine me = engines.get(id);
+            dst.putInt(pos, id);
+            pos += 4;
+            dst.putLong(pos, me.getBookVersion());
+            pos += 8;
+            dst.putLong(pos, me.getBookTime());
+            pos += 8;
+        }
+        dst.putInt(pos, ids.length);
+        return pos + 4;
     }
 
     /**
-     * R11 (envelope 2, both directions of the omsMap / resting-leg bijection): every book restored every order, the number
+     * Restore the book clocks once the engines exist. Strictly ascending marketIds; on a config-built engine
+     * set (the production path) the clocks name exactly the engines, anything else is a corrupt image. Around
+     * test-factory engines (the removed legacy mode) a clock of an unknown market is skipped, as its book is.
+     */
+    private static void restoreBookClocks(final DirectBuffer src, int pos, final int count, final Engine engine,
+                                          final boolean enginesWereEmpty) {
+        int previous = Integer.MIN_VALUE;
+        for (int i = 0; i < count; i++) {
+            final int marketId = src.getInt(pos);
+            final long bookVersion = src.getLong(pos + 4);
+            final long bookTime = src.getLong(pos + 12);
+            pos += BOOK_CLOCK_LENGTH;
+            if (i > 0 && marketId <= previous) {
+                throw new IllegalStateException("[SNAPSHOT] book clocks not strictly ascending at " + i
+                        + " (market " + marketId + ") (corrupt snapshot)");
+            }
+            previous = marketId;
+            final MatchingEngine me = engine.getEngine(marketId);
+            if (me == null) {
+                if (enginesWereEmpty) {
+                    throw new IllegalStateException("[SNAPSHOT] book clock for market " + marketId
+                            + " without a market engine (corrupt snapshot)");
+                }
+                continue;
+            }
+            me.setBookVersion(bookVersion);
+            me.setBookTime(bookTime);
+        }
+        if (enginesWereEmpty && count != engine.getEngines().size()) {
+            throw new IllegalStateException("[SNAPSHOT] " + count + " book clock(s) for "
+                    + engine.getEngines().size() + " market engine(s) (corrupt snapshot)");
+        }
+    }
+
+    /**
+     * The length of the time trailer at the end of a sealed image of {@code imageLength} bytes: the book clocks,
+     * their count and the log time. The blocks before it end at {@code imageLength - timeTrailerLength}.
+     */
+    static int timeTrailerLength(final DirectBuffer image, final int imageLength) {
+        return TIME_TRAILER_FIXED_LENGTH + image.getInt(imageLength - TIME_TRAILER_FIXED_LENGTH) * BOOK_CLOCK_LENGTH;
+    }
+
+    /** {@link #timeTrailerLength(DirectBuffer, int)} of a whole image. */
+    static int timeTrailerLength(final byte[] image) {
+        return timeTrailerLength(new org.agrona.concurrent.UnsafeBuffer(image), image.length);
+    }
+
+    /**
+     * R11 (envelope 4, both directions of the omsMap / resting-leg bijection): every book restored every order, the number
      * of resting orders over all books equals the omsMap count, and every key rests on some book,
      * so keys and resting legs are in bijection (the keys are already strictly ascending).
      */

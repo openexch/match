@@ -314,6 +314,7 @@ public class MeStartupRefusalProcessTest {
                 || k.equals("AERON_DIR") || k.equals("ME_AUTH_CREDENTIAL"));
         env.put("ME_AUTH_KEYS", TestAuth.KEYS);
         env.put("CLUSTER_NODE", Integer.toString(node));
+        env.put("CLUSTER_TIME_UNIT", "ms");
         env.put("CLUSTER_ADDRESSES", addresses);
         env.put("CLUSTER_PORT_BASE", Integer.toString(portBase));
         env.put("CLUSTER_PORT_STRIDE", Integer.toString(STRIDE));

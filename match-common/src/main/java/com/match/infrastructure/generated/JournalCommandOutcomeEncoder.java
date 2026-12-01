@@ -9,8 +9,8 @@ public final class JournalCommandOutcomeEncoder
     public static final int BLOCK_LENGTH = 116;
     public static final int TEMPLATE_ID = 28;
     public static final int SCHEMA_ID = 1;
-    public static final int SCHEMA_VERSION = 12;
-    public static final String SEMANTIC_VERSION = "5.3";
+    public static final int SCHEMA_VERSION = 13;
+    public static final String SEMANTIC_VERSION = "5.4";
     public static final java.nio.ByteOrder BYTE_ORDER = java.nio.ByteOrder.LITTLE_ENDIAN;
 
     private final JournalCommandOutcomeEncoder parentMessage = this;
@@ -821,27 +821,27 @@ public final class JournalCommandOutcomeEncoder
     }
 
 
-    public static int timestampId()
+    public static int clusterTimeMsId()
     {
         return 15;
     }
 
-    public static int timestampSinceVersion()
+    public static int clusterTimeMsSinceVersion()
     {
         return 0;
     }
 
-    public static int timestampEncodingOffset()
+    public static int clusterTimeMsEncodingOffset()
     {
         return 87;
     }
 
-    public static int timestampEncodingLength()
+    public static int clusterTimeMsEncodingLength()
     {
         return 8;
     }
 
-    public static String timestampMetaAttribute(final MetaAttribute metaAttribute)
+    public static String clusterTimeMsMetaAttribute(final MetaAttribute metaAttribute)
     {
         if (MetaAttribute.PRESENCE == metaAttribute)
         {
@@ -851,22 +851,22 @@ public final class JournalCommandOutcomeEncoder
         return "";
     }
 
-    public static long timestampNullValue()
+    public static long clusterTimeMsNullValue()
     {
         return -9223372036854775808L;
     }
 
-    public static long timestampMinValue()
+    public static long clusterTimeMsMinValue()
     {
         return -9223372036854775807L;
     }
 
-    public static long timestampMaxValue()
+    public static long clusterTimeMsMaxValue()
     {
         return 9223372036854775807L;
     }
 
-    public JournalCommandOutcomeEncoder timestamp(final long value)
+    public JournalCommandOutcomeEncoder clusterTimeMs(final long value)
     {
         buffer.putLong(offset + 87, value, BYTE_ORDER);
         return this;

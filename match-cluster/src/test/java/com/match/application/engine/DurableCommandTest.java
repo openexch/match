@@ -87,7 +87,7 @@ public class DurableCommandTest {
             var d=new com.match.infrastructure.mejournal.generated.CommandOutcomeDecoder().wrapAndApplyHeader(b,0,h);
             assertEquals(4,h.schemaId()); assertEquals(3,h.templateId());
             assertEquals(egress[i],d.egressSeq());
-            assertEquals(128,d.appliedPosition()); assertEquals(1000,d.timestamp()); assertEquals(original.orderId(),d.orderId());
+            assertEquals(128,d.appliedPosition()); assertEquals(1000,d.clusterTimeMs()); assertEquals(original.orderId(),d.orderId());
             assertEquals(0,d.journalSeq()); assertEquals(0,d.meEpoch());
             assertEquals(0,d.timeInForce()); assertEquals(0,d.expectedOldRemaining());
             assertEquals(1,d.ledgerSize()); assertEquals(100_000,d.ledgerCapacity()); assertEquals(1,d.behaviorVersion());
@@ -125,7 +125,7 @@ public class DurableCommandTest {
         var h=new com.match.infrastructure.mejournal.generated.MessageHeaderDecoder();
         var d=new com.match.infrastructure.mejournal.generated.CommandOutcomeDecoder().wrapAndApplyHeader(b,0,h);
         // DUPLICATE (the original outcome, result APPLIED), not CONFLICT; the record echoes this frame's tail.
-        assertEquals(0,d.result()); assertEquals(1000+1,d.timestamp());
+        assertEquals(0,d.result()); assertEquals(1000+1,d.clusterTimeMs());
         assertEquals(2,d.timeInForce()); assertEquals(1,d.ledgerSize());
         assertEquals(1, engine.commandLedger().size());
     }

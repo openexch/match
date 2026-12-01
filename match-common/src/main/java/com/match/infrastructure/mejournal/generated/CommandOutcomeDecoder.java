@@ -13,8 +13,8 @@ public final class CommandOutcomeDecoder
     public static final int BLOCK_LENGTH = 153;
     public static final int TEMPLATE_ID = 3;
     public static final int SCHEMA_ID = 4;
-    public static final int SCHEMA_VERSION = 1;
-    public static final String SEMANTIC_VERSION = "1.0";
+    public static final int SCHEMA_VERSION = 2;
+    public static final String SEMANTIC_VERSION = "1.1";
     public static final java.nio.ByteOrder BYTE_ORDER = java.nio.ByteOrder.LITTLE_ENDIAN;
 
     private final CommandOutcomeDecoder parentMessage = this;
@@ -948,27 +948,27 @@ public final class CommandOutcomeDecoder
     }
 
 
-    public static int timestampId()
+    public static int clusterTimeMsId()
     {
         return 17;
     }
 
-    public static int timestampSinceVersion()
+    public static int clusterTimeMsSinceVersion()
     {
         return 0;
     }
 
-    public static int timestampEncodingOffset()
+    public static int clusterTimeMsEncodingOffset()
     {
         return 103;
     }
 
-    public static int timestampEncodingLength()
+    public static int clusterTimeMsEncodingLength()
     {
         return 8;
     }
 
-    public static String timestampMetaAttribute(final MetaAttribute metaAttribute)
+    public static String clusterTimeMsMetaAttribute(final MetaAttribute metaAttribute)
     {
         if (MetaAttribute.PRESENCE == metaAttribute)
         {
@@ -978,22 +978,22 @@ public final class CommandOutcomeDecoder
         return "";
     }
 
-    public static long timestampNullValue()
+    public static long clusterTimeMsNullValue()
     {
         return -9223372036854775808L;
     }
 
-    public static long timestampMinValue()
+    public static long clusterTimeMsMinValue()
     {
         return -9223372036854775807L;
     }
 
-    public static long timestampMaxValue()
+    public static long clusterTimeMsMaxValue()
     {
         return 9223372036854775807L;
     }
 
-    public long timestamp()
+    public long clusterTimeMs()
     {
         return buffer.getLong(offset + 103, BYTE_ORDER);
     }
@@ -1598,8 +1598,8 @@ public final class CommandOutcomeDecoder
         builder.append("appliedPosition=");
         builder.append(this.appliedPosition());
         builder.append('|');
-        builder.append("timestamp=");
-        builder.append(this.timestamp());
+        builder.append("clusterTimeMs=");
+        builder.append(this.clusterTimeMs());
         builder.append('|');
         builder.append("orderId=");
         builder.append(this.orderId());

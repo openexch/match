@@ -135,7 +135,7 @@ public class MeOffBoxRetentionExternalDriverProcessTest {
                 .ingressEndpoints("0=localhost:" + ingressPort)
                 .messageTimeoutNs(TimeUnit.SECONDS.toNanos(10)))) {
             assertTrue("config accepted", MeClusterHarness.offer(admin,
-                    BehaviourTwoLog.engineConfig(1, 2, GENESIS, 12, 1_000), 10_000) > 0);
+                    BehaviourTwoLog.engineConfig(1, 2, GENESIS, 13, 1_000), 10_000) > 0);
             awaitMetric(node, "match_retention_offbox_state", "0");
         }
         assertEquals("32", metric(node, "match_retention_offbox_position_bytes"));

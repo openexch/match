@@ -109,7 +109,7 @@ final class MeJournalCorpusCapture {
         }
 
         void fresh(final long genesis) {
-            send(admin, BehaviourTwoLog.engineConfigWith(1, 2, genesis, 12, 1_000_000, false, 4_096, 100, 0, 1));
+            send(admin, BehaviourTwoLog.engineConfigWith(1, 2, genesis, 13, 1_000_000, false, 4_096, 100, 0, 1));
             freshRecords += MeClusterHarness.MEMBERS;
             final int expect = freshRecords;
             if (!MeClusterHarness.await(admin, () -> h.engineConfigRecords.get() >= expect, 30_000)) {

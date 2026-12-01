@@ -28,12 +28,6 @@ public class OrderSchemaV12LayoutTest {
     private final MessageHeaderEncoder header = new MessageHeaderEncoder();
 
     @Test
-    public void schemaVersion() {
-        assertEquals(1, MessageHeaderEncoder.SCHEMA_ID);
-        assertEquals(12, MessageHeaderEncoder.SCHEMA_VERSION);
-    }
-
-    @Test
     public void durableOrderCommandLayout() {
         assertEquals(9, DurableOrderCommandEncoder.TEMPLATE_ID);
         assertEquals(80, DurableOrderCommandEncoder.BLOCK_LENGTH);

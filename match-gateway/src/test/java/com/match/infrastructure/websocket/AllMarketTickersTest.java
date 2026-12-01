@@ -59,12 +59,12 @@ public class AllMarketTickersTest {
         TradesBatchEncoder encoder = new TradesBatchEncoder();
         encoder.wrapAndApplyHeader(buffer, 0, new MessageHeaderEncoder());
         encoder.marketId(marketId);
-        encoder.timestamp(System.currentTimeMillis());
+        encoder.sentAtMs(System.currentTimeMillis());
         encoder.tradesCount(1).next()
             .price(FixedPoint.fromDouble(price))
             .quantity(FixedPoint.fromDouble(qty))
             .tradeCount(1)
-            .timestamp(System.currentTimeMillis());
+            .clusterTimeMs(System.currentTimeMillis());
         MessageHeaderDecoder headerDec = new MessageHeaderDecoder();
         headerDec.wrap(buffer, 0);
         TradesBatchDecoder decoder = new TradesBatchDecoder();

@@ -25,10 +25,10 @@ public class MeEpochIdentityTest {
 
     private static List<Entry> g1Log() {
         final List<byte[]> f = new ArrayList<>();
-        f.add(engineConfig(1, 2, G, 12, 50_000));
+        f.add(engineConfig(1, 2, G, 13, 50_000));
         f.add(durableCreate(1, 100, 9001, 0, 59_000, 1));
         f.add(durableCreate(2, 200, 9002, 1, 59_000, 1));
-        f.add(engineConfig(2, 2, G, 12, 50_000));
+        f.add(engineConfig(2, 2, G, 13, 50_000));
         return positioned(f);
     }
 
@@ -60,7 +60,7 @@ public class MeEpochIdentityTest {
             assertEquals(1, wiped.demuxer.preConfigOrderRejectCount());
             assertFalse(wiped.h.engine.meIdentity().isBound());
 
-            final List<byte[]> fresh = wiped.apply(new Entry(engineConfig(1, 2, G2, 12, 50_000), 192L, 1_001L));
+            final List<byte[]> fresh = wiped.apply(new Entry(engineConfig(1, 2, G2, 13, 50_000), 192L, 1_001L));
             assertEquals(1, fresh.size());
             assertEquals("a new FRESH gives the new epoch", G2, BehaviourTwoHarness.record5(fresh.get(0)).meEpoch());
             assertEquals("journalSeq restarts at 1", 1L, BehaviourTwoHarness.record5(fresh.get(0)).journalSeq());

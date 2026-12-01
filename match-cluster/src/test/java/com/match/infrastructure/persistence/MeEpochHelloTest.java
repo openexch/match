@@ -131,7 +131,7 @@ public class MeEpochHelloTest {
 
     private static byte[] g1Image() {
         final List<byte[]> f = new ArrayList<>();
-        f.add(engineConfig(1, 2, G, 12, 50_000));
+        f.add(engineConfig(1, 2, G, 13, 50_000));
         f.add(durableCreate(1, 100, 9001, 0, 59_000, 1));
         final List<Entry> log = positioned(f);
         try (Replica r = new Replica()) {

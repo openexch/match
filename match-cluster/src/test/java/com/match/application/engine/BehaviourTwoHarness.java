@@ -141,7 +141,7 @@ public final class BehaviourTwoHarness implements AutoCloseable {
 
     /** The standard behaviour-2 genesis config: cv 1, t 2, genesis G, ceiling 12, capacity 50000. */
     public static EngineConfigState fresh2() {
-        return config(1, 2, G, 12, 50_000);
+        return config(1, 2, G, 13, 50_000);
     }
 
     // ---- journal frame helpers ----

@@ -23,6 +23,7 @@ final class MeStubCluster implements Cluster {
     Role role = Role.LEADER;
     long time = 1_000_000L;
     long logPosition = 4_096;
+    TimeUnit unit = TimeUnit.MILLISECONDS; // the unit the log (the snapshot or a term event) reports
     final List<long[]> schedules = new ArrayList<>(); // {correlationId, deadline}
     final List<ClientSession> sessions = new ArrayList<>();
     ExpiredTimerCountModel consensusModule;
@@ -50,7 +51,7 @@ final class MeStubCluster implements Cluster {
 
     public boolean closeClientSession(final long id) { throw new UnsupportedOperationException(); }
     public long time() { return time; }
-    public TimeUnit timeUnit() { return TimeUnit.MILLISECONDS; }
+    public TimeUnit timeUnit() { return unit; }
 
     public boolean scheduleTimer(final long correlationId, final long deadline) {
         schedules.add(new long[] {correlationId, deadline});
@@ -84,6 +85,8 @@ final class MeStubCluster implements Cluster {
             throw new AssertionError(e);
         }
         service.onRoleChange(cluster.role);
+        // What the first term event (or a snapshot load) does on a real member before any entry is applied.
+        service.bindClusterTime(cluster.timeUnit(), "stub cluster");
         return service;
     }
 }

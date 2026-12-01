@@ -126,7 +126,7 @@ public class GatewayStateManager implements AeronGateway.EgressMessageListener {
     public void onBookSnapshot(BookSnapshotDecoder decoder) {
         try {
             int marketId = decoder.marketId();
-            long timestamp = decoder.timestamp();
+            long timestamp = decoder.sentAtMs();
             long bidVersion = decoder.bidVersion();
             long askVersion = decoder.askVersion();
             long bookVersion = decoder.bookVersion();
@@ -194,7 +194,7 @@ public class GatewayStateManager implements AeronGateway.EgressMessageListener {
     public void onBookDelta(BookDeltaDecoder decoder) {
         try {
             int marketId = decoder.marketId();
-            long timestamp = decoder.timestamp();
+            long timestamp = decoder.sentAtMs();
             long bidVersion = decoder.bidVersion();
             long askVersion = decoder.askVersion();
             long bookVersion = decoder.bookVersion();
@@ -299,7 +299,7 @@ public class GatewayStateManager implements AeronGateway.EgressMessageListener {
     public void onTradesBatch(TradesBatchDecoder decoder) {
         try {
             int marketId = decoder.marketId();
-            long timestamp = decoder.timestamp();
+            long timestamp = decoder.sentAtMs();
             String marketName = getMarketName(marketId);
 
             // Get or create ticker stats for this market
@@ -327,14 +327,14 @@ public class GatewayStateManager implements AeronGateway.EgressMessageListener {
                 // Persist the raw trade stream (source of truth for candles).
                 // Lock-free enqueue; the writer thread does the JDBC work.
                 if (p != null) {
-                    p.writer().offer(marketId, price, quantity, trade.tradeCount(), trade.timestamp(), takerIsBuy);
+                    p.writer().offer(marketId, price, quantity, trade.tradeCount(), trade.clusterTimeMs(), takerIsBuy);
                 }
 
                 JsonObject t = new JsonObject();
                 t.addProperty("price", price);
                 t.addProperty("quantity", quantity);
                 t.addProperty("tradeCount", trade.tradeCount());
-                t.addProperty("timestamp", trade.timestamp());
+                t.addProperty("timestamp", trade.clusterTimeMs());
                 if (takerIsBuy != null) {
                     t.addProperty("side", takerIsBuy ? "BUY" : "SELL");
                 }

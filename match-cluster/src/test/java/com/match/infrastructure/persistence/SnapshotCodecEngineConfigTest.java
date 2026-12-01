@@ -98,7 +98,8 @@ public class SnapshotCodecEngineConfigTest {
      * The current writer ALWAYS emits the envelope.
      * With no config recorded the image is the v9 body (8 orderIdGen + 8 tradeIdGen + 4 numMarkets + 5 markets *
      * (4 id + 4 nBid + 4 nAsk) + 8 timer + 4 omsMapCount = 92 bytes), then the v1 ledger block with 0 entries
-     * (1 marker + 4 version + 4 count = 9 bytes), inside envelope 1 (20 bytes): 121 bytes, not one more.
+     * (1 marker + 4 version + 4 count = 9 bytes), the log time (8), inside envelope 3 (20 bytes): 129 bytes, not one
+     * more.
      */
     @Test
     public void configlessSnapshotIsEnvelopeOneWithAnEmptyLedger() {
@@ -109,10 +110,23 @@ public class SnapshotCodecEngineConfigTest {
         legacy.setTradeIdGenerator(1L); int len = SnapshotCodec.serialize(legacy, 0L, b);
 
         int body = 8 + 8 + 4 + MarketConfig.ALL_MARKETS.length * (4 + 4 + 4) + 8 + 4;
-        assertEquals("config-less snapshot = v9 body + empty v1 ledger block + envelope", body + 9 + 20, len);
+        // the time trailer: one book clock per market engine, their count, the log time. Every engine has one, a
+        // never-touched market too (version 0, time 0): the reader then requires exactly the engine set, so a
+        // missing or extra clock is a corrupt image, never a defaulted one. 5 compiled markets: 5 * 20 + 4 + 8.
+        final int trailer = MarketConfig.ALL_MARKETS.length * SnapshotCodec.BOOK_CLOCK_LENGTH
+                + SnapshotCodec.TIME_TRAILER_FIXED_LENGTH;
+        assertEquals("config-less snapshot = v9 body + empty v1 ledger block + time trailer + envelope",
+                body + 9 + trailer + 20, len);
         assertEquals("starts with the durable magic", SnapshotCodec.DURABLE_MAGIC, b.getLong(0));
-        assertEquals("envelope 1", SnapshotCodec.ENVELOPE_V1, b.getInt(8));
-        assertEquals("payload length", body + 9, b.getInt(12));
+        assertEquals("envelope 3", SnapshotCodec.ENVELOPE_V3, b.getInt(8));
+        assertEquals("payload length", body + 9 + trailer, b.getInt(12));
+        for (int i = 0; i < MarketConfig.ALL_MARKETS.length; i++) {
+            final int clock = 20 + body + 9 + i * SnapshotCodec.BOOK_CLOCK_LENGTH;
+            assertEquals("never-touched market " + i + ": book version 0", 0L, b.getLong(clock + 4));
+            assertEquals("never-touched market " + i + ": book time 0", 0L, b.getLong(clock + 12));
+        }
+        assertEquals("book clock count", MarketConfig.ALL_MARKETS.length,
+                b.getInt(len - SnapshotCodec.TIME_TRAILER_FIXED_LENGTH));
         assertEquals("v1 ledger marker", 2, b.getByte(20 + body));
         assertEquals("v1 ledger version", 1, b.getInt(20 + body + 1));
         assertEquals("v1 ledger count 0", 0, b.getInt(20 + body + 5));
@@ -135,8 +149,8 @@ public class SnapshotCodecEngineConfigTest {
         assertFalse(source.engine().hasEngines());
         ExpandableArrayBuffer b = new ExpandableArrayBuffer();
         int len = SnapshotCodec.serialize(source.engine(), 0L, b);
-        assertEquals("pre-genesis image = envelope + 8 + 8 + 4 (numMarkets 0) + 8 + 4 + empty ledger",
-                20 + 8 + 8 + 4 + 8 + 4 + 9, len);
+        assertEquals("pre-genesis image = envelope + 8 + 8 + 4 (numMarkets 0) + 8 + 4 + empty ledger + time trailer"
+                + " (no book clocks)", 20 + 8 + 8 + 4 + 8 + 4 + 9 + SnapshotCodec.TIME_TRAILER_FIXED_LENGTH, len);
         assertEquals(SnapshotCodec.DURABLE_MAGIC, b.getLong(0));
 
         LaunchModeServices.Service node = new LaunchModeServices.Service(true);
@@ -157,7 +171,7 @@ public class SnapshotCodecEngineConfigTest {
         assertEquals(0, source.engine().commandLedger().size());
         ExpandableArrayBuffer b = new ExpandableArrayBuffer();
         source.engine().setTradeIdGenerator(1L); int len = SnapshotCodec.serialize(source.engine(), 0L, b);
-        assertEquals(SnapshotCodec.ENVELOPE_V1, b.getInt(8));
+        assertEquals(SnapshotCodec.ENVELOPE_V3, b.getInt(8));
 
         LaunchModeServices.Service node = new LaunchModeServices.Service(false);
         assertTrue("the legacy node serves", node.load(Arrays.copyOf(b.byteArray(), len)));
@@ -165,7 +179,7 @@ public class SnapshotCodecEngineConfigTest {
         assertFalse("the resting bid restored", node.engine().getEngine(Engine.MARKET_BTC_USD).isBidEmpty());
     }
 
-    /** A behaviour-1 image with a non-empty v1 ledger is unchanged (envelope 1). */
+    /** A behaviour-1 image with a non-empty v1 ledger is unchanged (envelope 3). */
     @Test
     public void behaviourOneImageWithANonEmptyLedgerIsUnchanged() {
         Engine source = com.match.application.engine.TestEngines.withCompiledMarkets();
@@ -175,10 +189,12 @@ public class SnapshotCodecEngineConfigTest {
         ExpandableArrayBuffer b = new ExpandableArrayBuffer();
         source.setTradeIdGenerator(1L); int len = SnapshotCodec.serialize(source, 0L, b);
         int body = 8 + 8 + 4 + MarketConfig.ALL_MARKETS.length * (4 + 4 + 4) + 8 + 4;
-        assertEquals("envelope + body + ledger header + one record",
-                20 + body + 9 + com.match.application.engine.DurableCommandLedger.RECORD_BYTES, len);
+        assertEquals("envelope + body + ledger header + one record + time trailer",
+                20 + body + 9 + com.match.application.engine.DurableCommandLedger.RECORD_BYTES
+                        + MarketConfig.ALL_MARKETS.length * SnapshotCodec.BOOK_CLOCK_LENGTH
+                        + SnapshotCodec.TIME_TRAILER_FIXED_LENGTH, len);
         assertEquals(SnapshotCodec.DURABLE_MAGIC, b.getLong(0));
-        assertEquals(SnapshotCodec.ENVELOPE_V1, b.getInt(8));
+        assertEquals(SnapshotCodec.ENVELOPE_V3, b.getInt(8));
         Engine restored = com.match.application.engine.TestEngines.withCompiledMarkets();
         SnapshotCodec.Decoded decoded = SnapshotCodec.deserialize(b, 0, len, restored);
         assertEquals(1, restored.commandLedger().size());
@@ -205,11 +221,11 @@ public class SnapshotCodecEngineConfigTest {
         b.putLong(p, 1);  p += 8;             // orderId
         b.putLong(p, 9001); p += 8;           // omsOrderId
         // EOF of the body, exactly where an EngineConfig block would start. The bare v9 image is
-        // refused; the same body framed as the current writer frames it (empty v1 ledger, envelope 1) loads.
+        // refused; the same body framed as the current writer frames it (empty v1 ledger, log time, envelope 3) loads.
         final int bareLength = p;
         assertThrows(IllegalStateException.class,
                 () -> SnapshotCodec.deserialize(b, 0, bareLength, com.match.application.engine.TestEngines.withCompiledMarkets()));
-        final byte[] image = LaunchModeServices.envelopeV1(Arrays.copyOf(b.byteArray(), p));
+        final byte[] image = LaunchModeServices.envelopeV3(Arrays.copyOf(b.byteArray(), p));
 
         Engine e = com.match.application.engine.TestEngines.withCompiledMarkets();
         SnapshotCodec.Decoded d = SnapshotCodec.deserialize(new org.agrona.concurrent.UnsafeBuffer(image), 0,

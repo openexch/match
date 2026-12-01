@@ -43,7 +43,7 @@ public class ExitCodeSeamProcessTest {
                     // a restored config whose behaviour this jar does not run (check a)
                     engine.setEngineConfig(EngineConfigState.of(1, EngineConfigState.IMPL_ARRAY, 1024, 100, 0,
                             com.match.application.engine.BehaviourTwoHarness.btcMarket(), 63, 50_000,
-                            com.match.application.engine.BehaviourTwoHarness.G, 12));
+                            com.match.application.engine.BehaviourTwoHarness.G, 13));
                     machine.checkAfterRestore();
                 }
                 case "ceiling" -> {

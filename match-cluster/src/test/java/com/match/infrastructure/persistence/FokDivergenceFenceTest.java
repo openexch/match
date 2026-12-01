@@ -99,6 +99,9 @@ public class FokDivergenceFenceTest {
         public void setBookVersion(long version) { d.setBookVersion(version); }
         public long getBookVersion() { return d.getBookVersion(); }
         public long getCollectedBookVersion() { return d.getCollectedBookVersion(); }
+        public void setBookTime(long clusterTime) { d.setBookTime(clusterTime); }
+        public long getBookTime() { return d.getBookTime(); }
+        public long getCollectedBookTime() { return d.getCollectedBookTime(); }
         public long[] getBidOrders() { return d.getBidOrders(); }
         public long[] getAskOrders() { return d.getAskOrders(); }
         public int restoreFromSnapshot(long[] bidOrders, long[] askOrders) { return d.restoreFromSnapshot(bidOrders, askOrders); }

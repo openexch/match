@@ -39,7 +39,9 @@ public class MeSessionAuthorityTest {
     /** Dispatch one entry as a session of {@code classCode}; return the journal frames it produced. */
     static List<byte[]> applyAs(final Replica r, final int classCode, final Entry e) {
         r.h.engine.setCurrentLogPosition(e.position);
-        r.demuxer.dispatch(classCode, 9L, new UnsafeBuffer(e.frame), 0, e.frame.length, e.timestamp);
+        // the entry's time as the service hands it on: the monotone log time
+        r.demuxer.dispatch(classCode, 9L, new UnsafeBuffer(e.frame), 0, e.frame.length,
+                r.h.engine.advanceLogTime(e.timestamp));
         return r.h.drain();
     }
 
@@ -73,7 +75,9 @@ public class MeSessionAuthorityTest {
             final byte[] release = releaseFrame(1, order(h)); // would tombstone h: an effective release
             assertTrue("ADMIN template 10: no record 4", sendAs(r, ADMIN, release).isEmpty());
             assertEquals(1, r.r.demuxer.unauthorizedRejectCount());
-            assertArrayEquals("ledger (inflight, tombstones), books and generators unchanged", before, r.r.snapshot());
+            // a refused frame is still a log entry: it moves the log time and nothing else
+            assertArrayEquals("ledger (inflight, tombstones), books and generators unchanged", LaunchModeServices.stateWithoutLogTime(before),
+                    LaunchModeServices.stateWithoutLogTime(r.r.snapshot()));
             assertEquals("no journalSeq consumed", seq, nextJournalSeq(r.engine()));
             assertEquals(0, DurableLedgerProbe.ranges(r.engine()).length / 2);
             // the same frame from FORWARDER is the effective release
@@ -92,7 +96,7 @@ public class MeSessionAuthorityTest {
             assertTrue(sendAs(r, ADMIN, create(611, 0, 100, 0, 59_000, 1)).isEmpty());
             assertTrue(sendAs(r, GATEWAY, create(612, 0, 100, 0, 59_000, 1)).isEmpty());
             assertEquals(2, r.r.demuxer.unauthorizedRejectCount());
-            assertArrayEquals(before, r.r.snapshot());
+            assertArrayEquals(LaunchModeServices.stateWithoutLogTime(before), LaunchModeServices.stateWithoutLogTime(r.r.snapshot())); // the log time alone moves
             assertEquals(seq, nextJournalSeq(r.engine()));
             assertEquals(0, resting(r.engine()));
             appliedOrderId(sendAs(r, FORWARDER, create(611, 0, 100, 0, 59_000, 1)));
@@ -103,7 +107,7 @@ public class MeSessionAuthorityTest {
     @Test
     public void aboveCeilingDurableFromNonForwarderJournalsNothing() {
         try (Run r = fresh(1_000)) {
-            final byte[] above = withHeaderVersion(create(621, 0, 100, 0, 59_000, 1), 13);
+            final byte[] above = withHeaderVersion(create(621, 0, 100, 0, 59_000, 1), 14);
             assertTrue("ADMIN above-ceiling template 9: no INVALID record 3", sendAs(r, ADMIN, above).isEmpty());
             assertTrue(sendAs(r, GATEWAY, above).isEmpty());
             assertEquals(0, r.r.demuxer.aboveCeilingInvalidCount());
@@ -117,16 +121,16 @@ public class MeSessionAuthorityTest {
     @Test
     public void engineConfigFromForwarderIsRefusedInEveryState() {
         try (Replica r = new Replica()) {
-            assertTrue(applyAs(r, FORWARDER, new Entry(engineConfig(1, 2, G, 12, 1_000), 64L, 1_000L)).isEmpty());
-            assertTrue(applyAs(r, GATEWAY, new Entry(engineConfig(1, 2, G, 12, 1_000), 128L, 1_001L)).isEmpty());
+            assertTrue(applyAs(r, FORWARDER, new Entry(engineConfig(1, 2, G, 13, 1_000), 64L, 1_000L)).isEmpty());
+            assertTrue(applyAs(r, GATEWAY, new Entry(engineConfig(1, 2, G, 13, 1_000), 128L, 1_001L)).isEmpty());
             assertNull("pre-config: nothing recorded", r.h.engine.getEngineConfig());
             assertEquals(0, r.h.decisions.size());
             assertEquals(2, r.demuxer.unauthorizedRejectCount());
-            applyAs(r, ADMIN, new Entry(engineConfig(1, 2, G, 12, 1_000), 192L, 1_002L));
+            applyAs(r, ADMIN, new Entry(engineConfig(1, 2, G, 13, 1_000), 192L, 1_002L));
             assertEquals(1, r.h.decisions.size());
             assertEquals(1, r.h.engine.getEngineConfig().configVersion);
             assertTrue("behaviour 2: a FORWARDER BUMP is refused",
-                    applyAs(r, FORWARDER, new Entry(engineConfig(2, 2, G, 12, 2_000), 320L, 1_003L)).isEmpty());
+                    applyAs(r, FORWARDER, new Entry(engineConfig(2, 2, G, 13, 2_000), 320L, 1_003L)).isEmpty());
             assertEquals(1, r.h.decisions.size());
             assertEquals(1, r.h.engine.getEngineConfig().configVersion);
         }
@@ -158,7 +162,7 @@ public class MeSessionAuthorityTest {
     /** Every ingress template, as REPLICA would send it. */
     private static List<byte[]> everyTemplate(final long h) {
         return List.of(createOrder(100, 9001, 0, 59_000, 1), cancelOrder(100, 1), updateOrder(100, 1, 0, 58_000, 1),
-                openOrdersRequest(7), engineConfig(2, 2, G, 12, 2_000), create(h, 0, 100, 0, 59_000, 1),
+                openOrdersRequest(7), engineConfig(2, 2, G, 13, 2_000), create(h, 0, 100, 0, 59_000, 1),
                 releaseFrame(1, order(h)));
     }
 
@@ -184,7 +188,7 @@ public class MeSessionAuthorityTest {
                 final List<Long> served = new ArrayList<>();
                 r.demuxer.setOpenOrdersSnapshotRequestHandler(served::add);
                 applyAs(r, ADMIN, new Entry(behaviour == 1 ? engineConfig(1, 1, 0, 0, 100_000)
-                        : engineConfig(1, 2, G, 12, 1_000), 64L, 1_000L));
+                        : engineConfig(1, 2, G, 13, 1_000), 64L, 1_000L));
                 final byte[] before = r.snapshot();
                 final long seq = nextJournalSeq(r.h.engine);
                 long p = 192;
@@ -192,7 +196,7 @@ public class MeSessionAuthorityTest {
                     assertTrue("behaviour " + behaviour, applyAs(r, REPLICA, new Entry(f, p += 128, p)).isEmpty());
                 }
                 assertEquals("behaviour " + behaviour, 7, r.demuxer.unauthorizedRejectCount());
-                assertArrayEquals(before, r.snapshot());
+                assertArrayEquals(LaunchModeServices.stateWithoutLogTime(before), LaunchModeServices.stateWithoutLogTime(r.snapshot())); // the log time alone moves
                 assertEquals(seq, nextJournalSeq(r.h.engine));
                 assertEquals(1, r.h.decisions.size());
                 assertEquals(0, r.demuxer.legacyLaneRejectCount());

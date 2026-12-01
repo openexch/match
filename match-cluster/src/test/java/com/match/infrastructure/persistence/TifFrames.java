@@ -39,7 +39,7 @@ final class TifFrames {
 
     /** A behaviour-2 FRESH on market 1 with an explicit impl, match cap and direct level size. */
     static byte[] config(boolean direct, int cap, int maxOrdersPerLevel) {
-        return engineConfigWith(1, 2, G, 12, 1_000_000, direct, direct ? 0 : 4_096, cap,
+        return engineConfigWith(1, 2, G, 13, 1_000_000, direct, direct ? 0 : 4_096, cap,
                 direct ? maxOrdersPerLevel : 0, 1);
     }
 

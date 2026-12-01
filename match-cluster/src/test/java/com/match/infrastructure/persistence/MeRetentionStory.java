@@ -120,7 +120,7 @@ final class MeRetentionStory implements AutoCloseable {
         f = h.members[(leader.id + 1) % MeClusterHarness.MEMBERS];
         g = h.members[(leader.id + 2) % MeClusterHarness.MEMBERS];
         try (AeronCluster admin = h.connect(com.openexchange.cluster.auth.ClusterSessionClass.ADMIN)) {
-            if (MeClusterHarness.offer(admin, BehaviourTwoLog.engineConfig(1, 2, GENESIS, 12, 1_000), 10_000) <= 0) {
+            if (MeClusterHarness.offer(admin, BehaviourTwoLog.engineConfig(1, 2, GENESIS, 13, 1_000), 10_000) <= 0) {
                 throw new AssertionError("the engine config was not accepted");
             }
             if (!MeClusterHarness.await(admin, () -> live().stream().allMatch(

@@ -18,15 +18,17 @@ import static com.match.infrastructure.persistence.BehaviourTwoLog.*;
 import static org.junit.Assert.*;
 
 /**
- * After the onStart restore step every configured
- * market's book version is raised to the snapshot position P and its top of book republished past the dirty
- * gate. Before, a restored ARRAY node published an empty top with book version 0 for every market without a
- * command since the restore, so a quiet market's resnapshot sent nothing (and the empty-book version guard keeps it silent).
+ * After the onStart restore step every configured market's top of book is republished past the dirty gate,
+ * labelled with the book version and book time the image recorded (the snapshot's time trailer), so a restored
+ * node publishes a quiet market as a node that never restarted does. Before, a restored ARRAY node published an
+ * empty top for every market without a command since the restore, so a quiet market's resnapshot sent nothing.
  */
 public class MeRestoreRepublishTest {
 
     /** The stub cluster's log position at onStart: the snapshot position P. */
     private static final long P = 4_096;
+    /** The image's market 1: its one command at log position 192 and entry time 1001 (BehaviourTwoLog.positioned). */
+    private static final long V1 = 192, T1 = 1_001;
 
     private static EpochHelloNode restoredLeader(final byte[] image, final long sessionId) {
         final EpochHelloNode n = new EpochHelloNode(sessionId);
@@ -37,7 +39,7 @@ public class MeRestoreRepublishTest {
     }
 
     @Test
-    public void restoredQuietMarketPublishesItsBookWithAPositiveVersion() {
+    public void restoredQuietMarketPublishesTheImagesBookClock() {
         final EpochHelloNode n = restoredLeader(EpochHelloNode.image(), 71);
         n.open(); // one generation bump (session open)
         n.rig.flushAll();
@@ -48,13 +50,11 @@ public class MeRestoreRepublishTest {
             fail("expected a BookSnapshot for market 1 after the restore, got none");
         }
         assertEquals("the restored bid", 1, snap.bids);
-        assertEquals("bookVersion == P (the image's position)", P, snap.bookVersion);
-        // market 2 (empty in the image) carries P too: an empty snapshot of a known state
-        final List<PublisherRig.BookFrame> m2 = n.received(2);
-        assertEquals("market 2: one empty snapshot at P", 1, m2.size());
-        assertTrue(m2.get(0).isSnapshot());
-        assertEquals(0, m2.get(0).bids + m2.get(0).asks);
-        assertEquals(P, m2.get(0).bookVersion);
+        assertEquals("bookVersion: the image's (its last command's position), not P", V1, snap.bookVersion);
+        assertEquals("clusterTimeMs: the image's (its last command's time)", T1, snap.clusterTimeMs);
+        // market 2 was never touched: version 0, silent, exactly as on a node that never restarted
+        assertEquals(0, n.bookVersion(2));
+        assertTrue("market 2: nothing published for a never-touched book", n.received(2).isEmpty());
     }
 
     @Test
@@ -68,15 +68,19 @@ public class MeRestoreRepublishTest {
             republished.busyFlush();
         }
         assertFalse("the republished node delivered its book", republished.received(1).isEmpty());
-        // snapshot bytes equal before (the image) and after the restore plus republish plus flushes
         assertArrayEquals(image, plain.snapshot());
-        assertArrayEquals(image, republished.snapshot());
+        // the whole image, log time included: the republished node applied a term event, a session open and timer
+        // entries, all at the stub cluster's time, so its log time is max(the image's, that time) and nothing else
+        // moved
+        final long logTime = Math.max(LaunchModeServices.logTimeOf(image), republished.cluster.time);
+        assertTrue("the entries moved the log time", logTime > LaunchModeServices.logTimeOf(image));
+        assertArrayEquals(LaunchModeServices.withLogTime(image, logTime), republished.snapshot());
     }
 
     @Test
     public void restoredNodeConvergesAtTheNextCommand() {
         final List<byte[]> frames = new ArrayList<>();
-        frames.add(engineConfigWith(1, 2, G, 12, 50_000, false, 4096, 100, 0, EpochHelloNode.MARKETS));
+        frames.add(engineConfigWith(1, 2, G, 13, 50_000, false, 4096, 100, 0, EpochHelloNode.MARKETS));
         frames.add(durableCreate(1, 100, 9001, 0, 59_000, 1));
         final List<Entry> log = positioned(frames);
         final long q = 8_192;
@@ -84,11 +88,13 @@ public class MeRestoreRepublishTest {
             replayed.apply(log, 0, log.size());
             final byte[] image = replayed.snapshot();
             final EpochHelloNode restored = restoredLeader(image, 74);
-            assertEquals("restored: labelled P before its first command", P, restored.bookVersion(1));
-            assertEquals("replayed: labelled with its last command's position", 192,
+            assertEquals("restored: the image's version before its first command", V1, restored.bookVersion(1));
+            assertEquals("replayed: labelled with its last command's position", V1,
                     replayed.h.engine.getEngine(1).getBookVersion());
+            assertEquals("and the same book time", replayed.h.engine.getEngine(1).getBookTime(),
+                    restored.svc.engine().getEngine(1).getBookTime());
 
-            // the same next command at log position q on both nodes
+            // the same next command at log position q and cluster time on both nodes, through the clamp
             restored.create(1, q, 9201, OrderSide.BID, 59_100);
             replayed.h.engine.setCurrentLogPosition(q);
             final CreateOrderCommand cmd = new CreateOrderCommand();
@@ -99,12 +105,16 @@ public class MeRestoreRepublishTest {
             cmd.setTotalPrice(0L);
             cmd.setOrderSide(OrderSide.BID);
             cmd.setOrderType(OrderType.LIMIT);
-            replayed.h.engine.acceptOrder(1, Engine.CMD_CREATE, cmd, restored.cluster.time);
+            replayed.h.engine.acceptOrder(1, Engine.CMD_CREATE, cmd,
+                    replayed.h.engine.advanceLogTime(restored.cluster.time));
 
             assertEquals("converged at the next command", replayed.h.engine.getEngine(1).getBookVersion(),
                     restored.bookVersion(1));
             assertEquals(q, restored.bookVersion(1));
-            assertArrayEquals("same replicated state", replayed.snapshot(), restored.snapshot());
+            // the restored node's term and session entries carried the command's time, so the log times agree too:
+            // the whole image is equal
+            assertArrayEquals("same replicated state, log time and book clocks included", replayed.snapshot(),
+                    restored.snapshot());
         }
     }
 }

@@ -22,7 +22,7 @@ import static org.junit.Assert.*;
  * envelope, the empty-ledger shape, every reader refusal, the unsigned behaviour version and the
  * restore order in both launch modes.
  *
- * <p>A behaviour-2 image is envelope 2 and the identity block is
+ * <p>A behaviour-2 image is envelope 4 and the identity block is
  * followed by the ledger v2 block (marker 4, also when empty); the "withLedger" images record a
  * core-shaped CREATE {@code (9001, 0)} with {@code omsOrderId 9001}.</p>
  */
@@ -52,13 +52,13 @@ public class SnapshotIdentityBlockTest {
     }
 
     /**
-     * The behaviour-1 body of an envelope-1 image (the payload without its trailing empty
-     * v1 ledger block, which the writer now always emits): the bytes a behaviour-2 payload starts with.
+     * The behaviour-1 body of an envelope-3 image (the payload without its trailing empty
+     * v1 ledger block, which the writer always emits, and the time trailer): the bytes a behaviour-2 payload starts with.
      */
     static byte[] body1(byte[] image) {
         final UnsafeBuffer b = new UnsafeBuffer(image);
-        assertEquals("envelope 1", 1, b.getInt(8));
-        final byte[] p = Arrays.copyOfRange(image, 20, image.length);
+        assertEquals("envelope 3", 3, b.getInt(8));
+        final byte[] p = Arrays.copyOfRange(image, 20, image.length - SnapshotCodec.timeTrailerLength(image));
         final UnsafeBuffer t = new UnsafeBuffer(p);
         assertEquals("the empty v1 ledger block ends the payload", 2, t.getByte(p.length - 9));
         assertEquals(1, t.getInt(p.length - 8));
@@ -68,7 +68,7 @@ public class SnapshotIdentityBlockTest {
 
     private static boolean enveloped(byte[] image) {
         final UnsafeBuffer b = new UnsafeBuffer(image);
-        return image.length >= 20 && b.getLong(0) < 0 && (b.getInt(8) == 1 || b.getInt(8) == 2)
+        return image.length >= 20 && b.getLong(0) < 0 && (b.getInt(8) == 3 || b.getInt(8) == 4)
                 && b.getInt(12) == image.length - 20;
     }
 
@@ -88,25 +88,28 @@ public class SnapshotIdentityBlockTest {
 
     private static byte[] payload(byte[] image) {
         assertTrue(enveloped(image));
-        return Arrays.copyOfRange(image, 20, image.length);
+        return Arrays.copyOfRange(image, 20, image.length - SnapshotCodec.timeTrailerLength(image));
     }
 
-    /** Wrap {@code payload} in the durable envelope 2 (magic taken from {@code magicSource}). */
+    /** Wrap {@code payload} in the durable envelope 4 (magic and log time taken from {@code magicSource}). */
     private static byte[] envelope(byte[] magicSource, byte[] payload) {
-        return envelope(magicSource, payload, 2);
+        return envelope(magicSource, payload, 4);
     }
 
     /** Wrap {@code payload} in the durable envelope {@code version}. */
     private static byte[] envelope(byte[] magicSource, byte[] payload, int version) {
-        final byte[] out = new byte[payload.length + 20];
+        final int trailer = SnapshotCodec.timeTrailerLength(magicSource);
+        final byte[] out = new byte[payload.length + 20 + trailer];
         final UnsafeBuffer b = new UnsafeBuffer(out);
         b.putLong(0, new UnsafeBuffer(magicSource).getLong(0));
         b.putInt(8, version);
-        b.putInt(12, payload.length);
-        final java.util.zip.CRC32C crc = new java.util.zip.CRC32C();
-        crc.update(payload, 0, payload.length);
-        b.putInt(16, (int) crc.getValue());
+        b.putInt(12, payload.length + trailer);
         b.putBytes(20, payload);
+        // the time trailer of the source image (book clocks, their count, the log time) ends the payload
+        b.putBytes(20 + payload.length, magicSource, magicSource.length - trailer, trailer);
+        final java.util.zip.CRC32C crc = new java.util.zip.CRC32C();
+        crc.update(out, 20, payload.length + trailer);
+        b.putInt(16, (int) crc.getValue());
         return out;
     }
 
@@ -146,18 +149,18 @@ public class SnapshotIdentityBlockTest {
     public void emptyLedgerImageIsEnvelopedAndEndsWithTheIdentityBlock() {
         try (BehaviourTwoHarness two = at(fresh2(), false);
              BehaviourTwoHarness one = at(config(1, 1, 0, 0, 100_000), false)) {
-            // Behaviour 1 with an empty ledger is envelope 1 with an empty v1 ledger block
+            // Behaviour 1 with an empty ledger is envelope 3 with an empty v1 ledger block
             assertTrue("behaviour 1, empty ledger: enveloped", enveloped(image(one)));
-            assertEquals(1, envelopeVersion(image(one)));
+            assertEquals(3, envelopeVersion(image(one)));
             final byte[] b1 = body1(image(one));
             final byte[] i2 = image(two);
-            assertEquals("behaviour 2 is envelope 2", 2, envelopeVersion(i2));
+            assertEquals("behaviour 2 is envelope 4", 4, envelopeVersion(i2));
             final byte[] p2 = payload(i2);
             assertEquals("payload = behaviour-1 image + 41-byte block + empty 21-byte ledger v2 block",
                     b1.length + 41 + 21, p2.length);
             assertArrayEquals("the bytes before the block are the behaviour-1 bytes",
                     b1, Arrays.copyOf(p2, b1.length));
-            assertArrayEquals(identityBlock(1, 2, 50_000, 12, G, G, 2),
+            assertArrayEquals(identityBlock(1, 2, 50_000, 13, G, G, 2),
                     Arrays.copyOfRange(p2, b1.length, b1.length + 41));
             assertArrayEquals("the empty ledger v2 block ends the payload", emptyLedgerV2(50_000),
                     Arrays.copyOfRange(p2, b1.length + 41, p2.length));
@@ -174,7 +177,7 @@ public class SnapshotIdentityBlockTest {
             final int split = p1.length - ledgerLength;
             assertEquals("ledger marker", 2, p1[split]);
             // FRESH took journalSeq 1 and the durable outcome 2, so the block carries 3.
-            final byte[] expectedPrefix = concat(Arrays.copyOf(p1, split), identityBlock(1, 2, 50_000, 12, G, G, 3));
+            final byte[] expectedPrefix = concat(Arrays.copyOf(p1, split), identityBlock(1, 2, 50_000, 13, G, G, 3));
             assertArrayEquals(expectedPrefix, Arrays.copyOf(p2, expectedPrefix.length));
             // Then the ledger v2 block with the one entry (132 B), not the v1 block.
             final UnsafeBuffer v2 = new UnsafeBuffer(Arrays.copyOfRange(p2, expectedPrefix.length, p2.length));
@@ -192,7 +195,7 @@ public class SnapshotIdentityBlockTest {
 
     @Test
     public void behaviourOneImageIsUnchangedByTheV12Values() {
-        try (BehaviourTwoHarness a = at(config(1, 1, 99, 12, 5), false);
+        try (BehaviourTwoHarness a = at(config(1, 1, 99, 13, 5), false);
              BehaviourTwoHarness b = BehaviourTwoHarness.configMode()) {
             b.apply(EngineConfigState.of(1, EngineConfigState.IMPL_ARRAY, 4096, 100, 0,
                     BehaviourTwoHarness.btcMarket()), 64L);
@@ -215,28 +218,28 @@ public class SnapshotIdentityBlockTest {
 
             // Control: the hand-built shape of a good block is accepted.
             final Engine control = Engine.deferredUntilConfig();
-            final byte[] built = envelope(good, concat(concat(prefix, identityBlock(1, 2, 50_000, 12, G, G, 2)), tail));
+            final byte[] built = envelope(good, concat(concat(prefix, identityBlock(1, 2, 50_000, 13, G, G, 2)), tail));
             SnapshotCodec.deserialize(new UnsafeBuffer(built), 0, built.length, control);
             assertEquals(G, control.meIdentity().meEpoch());
 
             assertRefused("identity block without the envelope", p);
             assertRefused("truncated block", envelope(good, Arrays.copyOf(p, p.length - 8)));
-            assertRefused("block version 2", envelope(good, concat(concat(prefix, identityBlock(2, 2, 50_000, 12, G, G, 2)), tail)));
-            assertRefused("behaviour 1 in the block", envelope(good, concat(concat(prefix, identityBlock(1, 1, 50_000, 12, G, G, 2)), tail)));
-            assertRefused("meEpoch != genesisId", envelope(good, concat(concat(prefix, identityBlock(1, 2, 50_000, 12, G, G + 1, 2)), tail)));
-            assertRefused("nextJournalSeq 1", envelope(good, concat(concat(prefix, identityBlock(1, 2, 50_000, 12, G, G, 1)), tail)));
+            assertRefused("block version 2", envelope(good, concat(concat(prefix, identityBlock(2, 2, 50_000, 13, G, G, 2)), tail)));
+            assertRefused("behaviour 1 in the block", envelope(good, concat(concat(prefix, identityBlock(1, 1, 50_000, 13, G, G, 2)), tail)));
+            assertRefused("meEpoch != genesisId", envelope(good, concat(concat(prefix, identityBlock(1, 2, 50_000, 13, G, G + 1, 2)), tail)));
+            assertRefused("nextJournalSeq 1", envelope(good, concat(concat(prefix, identityBlock(1, 2, 50_000, 13, G, G, 1)), tail)));
             assertRefused("structurally invalid four (ceiling 11)",
                     envelope(good, concat(concat(prefix, identityBlock(1, 2, 50_000, 11, G, G, 2)), tail)));
-            assertRefused("an envelope-1 image with the identity block",
-                    envelope(good, concat(prefix, identityBlock(1, 2, 50_000, 12, G, G, 2)), 1));
+            assertRefused("an envelope-3 image with the identity block",
+                    envelope(good, concat(prefix, identityBlock(1, 2, 50_000, 13, G, G, 2)), 3));
 
             // No config block before it: a config-less image followed by the block.
             final Engine legacy = com.match.application.engine.TestEngines.withCompiledMarkets("direct");
             try {
-                // The config-less image is envelope 1; its body is what the block would follow
+                // The config-less image is envelope 3; its body is what the block would follow
                 final byte[] noConfig = body1(image(legacy));
                 assertRefused("no config block precedes it",
-                        envelope(good, concat(concat(noConfig, identityBlock(1, 2, 50_000, 12, G, G, 2)), tail)));
+                        envelope(good, concat(concat(noConfig, identityBlock(1, 2, 50_000, 13, G, G, 2)), tail)));
             } finally {
                 legacy.close();
             }
@@ -253,7 +256,7 @@ public class SnapshotIdentityBlockTest {
     @Test
     public void behaviourAboveTwoToTheThirtyOneRoundTripsUnsignedAndHaltsNotThrows() {
         final long t = 3_000_000_000L;
-        try (BehaviourTwoHarness h = at(config(1, t, G, 12, 50_000), false)) {
+        try (BehaviourTwoHarness h = at(config(1, t, G, 13, 50_000), false)) {
             assertEquals("the 12-jar halts at FRESH (check a)", 1, h.failFast.get());
             final byte[] img = image(h);
             final Engine e = Engine.deferredUntilConfig();

@@ -171,8 +171,8 @@ public class LegIndexInvariantTest {
     @Test
     public void legIndexMatchesBooksAfterEveryCommand() {
         for (long seed = 1; seed <= 2; seed++) {
-            fuzz(engineConfigWith(1, 2, G, 12, 1_000_000, false, 24, 3, 0, 1), seed, "array");
-            fuzz(engineConfigWith(1, 2, G, 12, 1_000_000, true, 0, 3, 2, 1), seed, "direct");
+            fuzz(engineConfigWith(1, 2, G, 13, 1_000_000, false, 24, 3, 0, 1), seed, "array");
+            fuzz(engineConfigWith(1, 2, G, 13, 1_000_000, true, 0, 3, 2, 1), seed, "direct");
         }
     }
 }

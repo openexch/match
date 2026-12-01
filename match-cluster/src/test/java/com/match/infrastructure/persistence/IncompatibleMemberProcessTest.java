@@ -104,7 +104,7 @@ public class IncompatibleMemberProcessTest {
     private void configureAndLoad(final MeClusterHarness h, final int members) {
         try (AeronCluster admin = h.connect(ClusterSessionClass.ADMIN);
              AeronCluster forwarder = h.connect(ClusterSessionClass.FORWARDER)) {
-            assertTrue(MeClusterHarness.offer(admin, engineConfig(1, 2, G, 12, 1_000), 10_000) > 0);
+            assertTrue(MeClusterHarness.offer(admin, engineConfig(1, 2, G, 13, 1_000), 10_000) > 0);
             assertTrue(MeClusterHarness.await(admin, () -> h.engineConfigRecords.get() >= members, 20_000));
             serve(h, forwarder);
         } catch (final InterruptedException e) {

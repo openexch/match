@@ -487,11 +487,14 @@ public class DirectMatchingEngine implements MatchingEngine {
     private volatile long collectedBidVersion;
     private volatile long collectedAskVersion;
     private volatile long collectedBookVersion;
+    private volatile long collectedBookTime;
 
     // Single monotonic per-book version (writer thread; see MatchingEngine.setBookVersion).
     // volatile: the direct engine has no writer-published snapshot, so the flush thread
     // reads it directly under snapshotLock.
     private volatile long bookVersion;
+    // The cluster time stamped with the version (writer thread; read under snapshotLock like the version).
+    private volatile long bookTime;
 
     // Lock for atomic snapshot collection and reading
     // Ensures collectTopLevels and subsequent getters see consistent state
@@ -513,8 +516,8 @@ public class DirectMatchingEngine implements MatchingEngine {
     }
 
     /**
-     * Empty. The flush thread reads the live book and the live book version here, so the
-     * version fix of the restore (Engine.republishRestoredBooks) is all a restored direct book needs.
+     * Empty. The flush thread reads the live book and the live book version here, so the codec's
+     * restore of the book version and time is all a restored direct book needs.
      */
     @Override
     public void republishTopOfBook() {
@@ -530,6 +533,7 @@ public class DirectMatchingEngine implements MatchingEngine {
             collectedBidVersion = bidBook.getVersion();
             collectedAskVersion = askBook.getVersion();
             collectedBookVersion = bookVersion;
+            collectedBookTime = bookTime;
 
             // Collect top bids (descending price order)
             topBidCount = 0;
@@ -588,6 +592,9 @@ public class DirectMatchingEngine implements MatchingEngine {
     public void setBookVersion(long version) { this.bookVersion = version; }
     public long getBookVersion() { return bookVersion; }
     public long getCollectedBookVersion() { return collectedBookVersion; }
+    public void setBookTime(long clusterTime) { this.bookTime = clusterTime; }
+    public long getBookTime() { return bookTime; }
+    public long getCollectedBookTime() { return collectedBookTime; }
 
     // ==================== Snapshot Support ====================
 

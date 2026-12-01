@@ -16,8 +16,11 @@ import com.openexchange.cluster.MemberCompat;
  */
 public final class MatchMemberCompat {
 
-    /** The first build after the S4 genesis. */
-    public static final MemberCompat MEMBER_COMPAT = MemberCompat.of(1, 1);
+    /**
+     * g2.0: order schema 13, ME journal 2 and snapshot layouts 3 and 4, which carry the monotone log time (a clean
+     * genesis). g1.1 was the first build after the S4 genesis.
+     */
+    public static final MemberCompat MEMBER_COMPAT = MemberCompat.of(2, 0);
 
     /** The lowest order-schema version this build decodes (the wire floor). */
     public static final int WIRE_FLOOR = SbeDemuxer.MIN_SUPPORTED_SCHEMA_VERSION;

@@ -606,7 +606,7 @@ public class GatewayStateManagerSbeTest {
         BookSnapshotEncoder encoder = new BookSnapshotEncoder();
         encoder.wrapAndApplyHeader(buffer, 0, headerEnc);
         encoder.marketId(marketId);
-        encoder.timestamp(timestamp);
+        encoder.sentAtMs(timestamp);
         encoder.bidVersion(bidVersion);
         encoder.askVersion(askVersion);
         encoder.bookVersion(bookVersion);
@@ -648,7 +648,7 @@ public class GatewayStateManagerSbeTest {
         TradesBatchEncoder encoder = new TradesBatchEncoder();
         encoder.wrapAndApplyHeader(buffer, 0, headerEnc);
         encoder.marketId(marketId);
-        encoder.timestamp(timestamp);
+        encoder.sentAtMs(timestamp);
 
         TradesBatchEncoder.TradesEncoder tradesEnc = encoder.tradesCount(trades.length);
         for (int i = 0; i < trades.length; i++) {
@@ -657,7 +657,7 @@ public class GatewayStateManagerSbeTest {
                 .price(trade[0])
                 .quantity(trade[1])
                 .tradeCount((int) trade[2])
-                .timestamp(trade[3])
+                .clusterTimeMs(trade[3])
                 .takerSide(takerSides != null ? takerSides[i] : OrderSide.NULL_VAL);
         }
 
@@ -690,7 +690,7 @@ public class GatewayStateManagerSbeTest {
         BookDeltaEncoder encoder = new BookDeltaEncoder();
         encoder.wrapAndApplyHeader(buffer, 0, headerEnc);
         encoder.marketId(marketId);
-        encoder.timestamp(timestamp);
+        encoder.sentAtMs(timestamp);
         encoder.bidVersion(bidVersion);
         encoder.askVersion(askVersion);
         encoder.bookVersion(bookVersion);
@@ -716,7 +716,7 @@ public class GatewayStateManagerSbeTest {
         OrderStatusBatchEncoder encoder = new OrderStatusBatchEncoder();
         encoder.wrapAndApplyHeader(buffer, 0, headerEnc);
         encoder.marketId(marketId);
-        encoder.timestamp(timestamp);
+        encoder.sentAtMs(timestamp);
         OrderStatusBatchEncoder.OrdersEncoder ordersEnc = encoder.ordersCount(orderCount);
         for (int i = 0; i < orderCount; i++) {
             ordersEnc.next()

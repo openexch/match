@@ -26,7 +26,7 @@ public class LedgerV2SpliceDeterminismTest {
     /** Orders 1 and 2 get orderIds 1 and 2 (the engine's first two ids). */
     static List<byte[]> log() {
         final List<byte[]> f = new ArrayList<>();
-        f.add(engineConfig(1, 2, G, 12, 8));                 // 0 FRESH, C = 8
+        f.add(engineConfig(1, 2, G, 13, 8));                 // 0 FRESH, C = 8
         f.add(create(1, 0, 100, 0, 59_000, 1));               // 1 leg 1 rests
         f.add(create(2, 0, 100, 0, 59_001, 1));               // 2 leg 2 rests
         f.add(cancel(2, 1, 100, 2));                          // 3 cancel leg 2

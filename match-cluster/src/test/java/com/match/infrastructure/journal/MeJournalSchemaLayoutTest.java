@@ -29,9 +29,9 @@ public class MeJournalSchemaLayoutTest {
     @Test
     public void schemaIdentity() {
         assertEquals(4, MessageHeaderEncoder.SCHEMA_ID);
-        assertEquals(1, MessageHeaderEncoder.SCHEMA_VERSION);
+        assertEquals(2, MessageHeaderEncoder.SCHEMA_VERSION);
         assertEquals(4, MessageHeaderDecoder.SCHEMA_ID);
-        assertEquals(1, MessageHeaderDecoder.SCHEMA_VERSION);
+        assertEquals(2, MessageHeaderDecoder.SCHEMA_VERSION);
         assertEquals(8, MessageHeaderEncoder.ENCODED_LENGTH);
     }
 
@@ -77,7 +77,7 @@ public class MeJournalSchemaLayoutTest {
         assertEquals(68, TradeEncoder.priceEncodingOffset());
         assertEquals(76, TradeEncoder.quantityEncodingOffset());
         assertEquals(84, TradeEncoder.takerIsBuyEncodingOffset());
-        assertEquals(85, TradeEncoder.timestampEncodingOffset());
+        assertEquals(85, TradeEncoder.clusterTimeMsEncodingOffset());
         assertEquals(93, TradeEncoder.takerOmsOrderIdEncodingOffset());
         assertEquals(101, TradeEncoder.makerOmsOrderIdEncodingOffset());
     }
@@ -89,7 +89,7 @@ public class MeJournalSchemaLayoutTest {
         assertEquals(32, TerminalEncoder.userIdEncodingOffset());
         assertEquals(40, TerminalEncoder.marketIdEncodingOffset());
         assertEquals(44, TerminalEncoder.statusEncodingOffset());
-        assertEquals(45, TerminalEncoder.timestampEncodingOffset());
+        assertEquals(45, TerminalEncoder.clusterTimeMsEncodingOffset());
         assertEquals(53, TerminalEncoder.omsOrderIdEncodingOffset());
         assertEquals(61, TerminalEncoder.rejectReasonEncodingOffset());
         assertEquals(255, TerminalEncoder.rejectReasonNullValue());
@@ -111,7 +111,7 @@ public class MeJournalSchemaLayoutTest {
         assertEquals(93, CommandOutcomeEncoder.orderTypeEncodingOffset());
         assertEquals(94, CommandOutcomeEncoder.orderSideEncodingOffset());
         assertEquals(95, CommandOutcomeEncoder.appliedPositionEncodingOffset());
-        assertEquals(103, CommandOutcomeEncoder.timestampEncodingOffset());
+        assertEquals(103, CommandOutcomeEncoder.clusterTimeMsEncodingOffset());
         assertEquals(111, CommandOutcomeEncoder.orderIdEncodingOffset());
         assertEquals(119, CommandOutcomeEncoder.statusEncodingOffset());
         assertEquals(123, CommandOutcomeEncoder.reasonEncodingOffset());
@@ -182,7 +182,7 @@ public class MeJournalSchemaLayoutTest {
             final UnsafeBuffer buf = new UnsafeBuffer(frames.get(k));
             final MessageHeaderDecoder h = new MessageHeaderDecoder().wrap(buf, 0);
             assertEquals(4, h.schemaId());
-            assertEquals(1, h.version());
+            assertEquals(2, h.version());
             assertEquals(k + 1, h.templateId());
             assertEquals(lengths[k], frames.get(k).length);
         }

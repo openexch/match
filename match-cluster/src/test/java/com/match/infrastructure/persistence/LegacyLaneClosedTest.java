@@ -34,7 +34,9 @@ public class LegacyLaneClosedTest {
                 assertTrue("template " + (i + 1) + ": no journal", r.send(legacy[i]).isEmpty());
                 assertEquals("template " + (i + 1) + ": counted", i + 1, DurableLedgerProbe.legacyLaneRejects(r.r.demuxer));
             }
-            assertArrayEquals("books, omsMap, ledger and generators unchanged", before, r.r.snapshot());
+            // the refused frames are log entries: they move the log time and nothing else
+            assertArrayEquals("books, omsMap, ledger and generators unchanged",
+                    LaunchModeServices.stateWithoutLogTime(before), LaunchModeServices.stateWithoutLogTime(r.r.snapshot()));
             assertEquals(gen, r.engine().getOrderIdGenerator());
             assertEquals("the durable leg still rests", 1, resting(r.engine()));
             assertEquals(0, r.r.demuxer.decodeRejectCount());
@@ -48,7 +50,7 @@ public class LegacyLaneClosedTest {
         final SbeDemuxer demuxer = new SbeDemuxer(engine);
         demuxer.setEngineConfigHandler(sm::onEngineConfig);
         long position = 64;
-        for (byte[] f : List.of(engineConfig(1, 2, G, 12, 1_000), create(78, 0, 100, 0, 59_000, 1))) {
+        for (byte[] f : List.of(engineConfig(1, 2, G, 13, 1_000), create(78, 0, 100, 0, 59_000, 1))) {
             engine.setCurrentLogPosition(position += 128);
             demuxer.dispatchTrusted(new UnsafeBuffer(f), 0, f.length, position);
         }
@@ -89,7 +91,9 @@ public class LegacyLaneClosedTest {
                 assertEquals("class " + c, 3, DurableLedgerProbe.legacyLaneRejects(r.r.demuxer));
                 assertEquals("class " + c + ": the lane refusal, not the class rows", 0,
                         r.r.demuxer.unauthorizedRejectCount());
-                assertArrayEquals(before, r.r.snapshot());
+                // the refused frames are log entries: they move the log time and nothing else
+                assertArrayEquals(LaunchModeServices.stateWithoutLogTime(before),
+                        LaunchModeServices.stateWithoutLogTime(r.r.snapshot()));
             }
             try (Replica one = new Replica()) {
                 MeSessionAuthorityTest.applyAs(one, MeSessionAuthorityTest.ADMIN,

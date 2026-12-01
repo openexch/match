@@ -9,8 +9,8 @@ public final class DurableOrderCommandEncoder
     public static final int BLOCK_LENGTH = 80;
     public static final int TEMPLATE_ID = 9;
     public static final int SCHEMA_ID = 1;
-    public static final int SCHEMA_VERSION = 12;
-    public static final String SEMANTIC_VERSION = "5.3";
+    public static final int SCHEMA_VERSION = 13;
+    public static final String SEMANTIC_VERSION = "5.4";
     public static final java.nio.ByteOrder BYTE_ORDER = java.nio.ByteOrder.LITTLE_ENDIAN;
 
     private final DurableOrderCommandEncoder parentMessage = this;

@@ -249,7 +249,7 @@ public class EmbeddedFreshClusterConfigTest {
                     .aeronDirectoryName(clientDriver.aeronDirectoryName()));
 
             final byte[] fresh = BehaviourTwoLog.engineConfig(1, 2,
-                    com.match.application.engine.BehaviourTwoHarness.G, 12, 50_000);
+                    com.match.application.engine.BehaviourTwoHarness.G, 13, 50_000);
             final long deadline = System.currentTimeMillis() + 5000;
             while (b2Client.offer(new UnsafeBuffer(fresh), 0, fresh.length) < 0) {
                 b2Client.pollEgress();

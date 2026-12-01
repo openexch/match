@@ -52,7 +52,7 @@ public final class ScenarioRunner {
 
     private Engine engine;
     private final RecordingEventSink sink = new RecordingEventSink();
-    private final LogicalClock clock = new LogicalClock();
+    private final LogicalClock clock;
     private int market = Engine.MARKET_BTC_USD;
     private long timerCorrelationId = 0L;
     // Matching implementation to use; null = the flag-resolved default (production behavior).
@@ -61,8 +61,9 @@ public final class ScenarioRunner {
     private boolean genesis;
     private int lines;
 
-    private ScenarioRunner(String impl) {
+    private ScenarioRunner(String impl, long clockStart) {
         this.impl = impl;
+        this.clock = new LogicalClock(clockStart);
         this.engine = newEngine();
         engine.setEventPublisher(sink);
     }
@@ -105,7 +106,7 @@ public final class ScenarioRunner {
                 1, direct ? com.match.application.engine.EngineConfigState.IMPL_DIRECT
                         : com.match.application.engine.EngineConfigState.IMPL_ARRAY,
                 direct ? 0 : 4096, cap, direct ? 64 : 0, defs, behaviour, 100_000,
-                0x1234_5678_9ABC_DEF1L, 12);
+                0x1234_5678_9ABC_DEF1L, 13);
         genesis = true;
         sink.recordOutcomes();
         engine = Engine.deferredUntilConfig();
@@ -145,7 +146,7 @@ public final class ScenarioRunner {
         final com.match.domain.commands.DurableOrderIntent intent = new com.match.domain.commands.DurableOrderIntent(
                 oms, (attempt << 2) | kind, reqLong(kv, "u"), oms, old, price, qty, budget, market, kind, typeWire,
                 sideWire, tif, exp);
-        engine.acceptDurableV2(intent, clock.now());
+        engine.acceptDurableV2(intent, logTime());
     }
 
     /** Run a scenario file and return its canonical rendered output (flag-resolved impl). */
@@ -165,7 +166,12 @@ public final class ScenarioRunner {
 
     /** Run a scenario given as raw lines through an explicit matching implementation. */
     public static String runLines(List<String> lines, String impl) {
-        ScenarioRunner runner = new ScenarioRunner(impl);
+        return runLines(lines, impl, LogicalClock.DEFAULT_START);
+    }
+
+    /** {@link #runLines(List, String)} with the logical clock starting at {@code clockStart} (before any CLOCK). */
+    public static String runLines(List<String> lines, String impl, long clockStart) {
+        ScenarioRunner runner = new ScenarioRunner(impl, clockStart);
         int lineNo = 0;
         for (String raw : lines) {
             lineNo++;
@@ -209,13 +215,13 @@ public final class ScenarioRunner {
                 clock.set(Long.parseLong(tokens[1]));
                 break;
             case "CREATE":
-                engine.acceptOrder(market, Engine.CMD_CREATE, buildCreate(kv), clock.now());
+                engine.acceptOrder(market, Engine.CMD_CREATE, buildCreate(kv), logTime());
                 break;
             case "CANCEL":
-                engine.acceptOrder(market, Engine.CMD_CANCEL, buildCancel(kv), clock.now());
+                engine.acceptOrder(market, Engine.CMD_CANCEL, buildCancel(kv), logTime());
                 break;
             case "UPDATE":
-                engine.acceptOrder(market, Engine.CMD_UPDATE, buildUpdate(kv), clock.now());
+                engine.acceptOrder(market, Engine.CMD_UPDATE, buildUpdate(kv), logTime());
                 break;
             case "SNAPSHOT":
                 snapshotRoundTrip();
@@ -223,6 +229,11 @@ public final class ScenarioRunner {
             default:
                 throw new IllegalArgumentException("unknown verb '" + verb + "'");
         }
+    }
+
+    /** The command's time as the service hands it: the engine's monotone log time after this entry's timestamp. */
+    private long logTime() {
+        return engine.advanceLogTime(clock.now());
     }
 
     private CreateOrderCommand buildCreate(Map<String, String> kv) {

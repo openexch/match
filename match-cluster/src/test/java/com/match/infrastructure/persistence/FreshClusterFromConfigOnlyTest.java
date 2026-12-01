@@ -52,7 +52,9 @@ public class FreshClusterFromConfigOnlyTest {
     private static byte[] engineBytes(final MeClusterHarness.Member m) {
         final ExpandableArrayBuffer b = new ExpandableArrayBuffer();
         final int len = SnapshotCodec.serialize(m.engine(), 0L, b);
-        return Arrays.copyOf(b.byteArray(), len);
+        // live members sampled a few flush timer entries apart hold different log times; the snapshot series below
+        // compares whole images at one log position
+        return LaunchModeServices.stateWithoutLogTime(Arrays.copyOf(b.byteArray(), len));
     }
 
     private static String sha256(final byte[] bytes) throws Exception {
@@ -93,7 +95,7 @@ public class FreshClusterFromConfigOnlyTest {
                 for (final MeClusterHarness.Member m : h.members) {
                     assertFalse("member " + m.id + " has no engines before the config", m.engine().hasEngines());
                 }
-                assertTrue(MeClusterHarness.offer(admin, engineConfig(1, 2, G, 12, 1_000), 10_000) > 0);
+                assertTrue(MeClusterHarness.offer(admin, engineConfig(1, 2, G, 13, 1_000), 10_000) > 0);
                 assertTrue(MeClusterHarness.await(admin,
                         () -> h.engineConfigRecords.get() >= MeClusterHarness.MEMBERS, 20_000));
                 // record 5 carries the FRESH position: one copy in the union means one position on every member

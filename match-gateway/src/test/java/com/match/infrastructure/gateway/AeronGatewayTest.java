@@ -278,7 +278,7 @@ public class AeronGatewayTest {
         BookSnapshotEncoder encoder = new BookSnapshotEncoder();
         encoder.wrapAndApplyHeader(buffer, 0, headerEnc);
         encoder.marketId(marketId);
-        encoder.timestamp(timestamp);
+        encoder.sentAtMs(timestamp);
         encoder.bidVersion(1);
         encoder.askVersion(1);
         encoder.bidsCount(0);
@@ -292,7 +292,7 @@ public class AeronGatewayTest {
         TradesBatchEncoder encoder = new TradesBatchEncoder();
         encoder.wrapAndApplyHeader(buffer, 0, headerEnc);
         encoder.marketId(marketId);
-        encoder.timestamp(timestamp);
+        encoder.sentAtMs(timestamp);
         encoder.tradesCount(0);
         return buffer;
     }
@@ -303,7 +303,7 @@ public class AeronGatewayTest {
         BookDeltaEncoder encoder = new BookDeltaEncoder();
         encoder.wrapAndApplyHeader(buffer, 0, headerEnc);
         encoder.marketId(marketId);
-        encoder.timestamp(timestamp);
+        encoder.sentAtMs(timestamp);
         encoder.bidVersion(1);
         encoder.askVersion(1);
         encoder.changesCount(0);
@@ -316,7 +316,7 @@ public class AeronGatewayTest {
         OrderStatusBatchEncoder encoder = new OrderStatusBatchEncoder();
         encoder.wrapAndApplyHeader(buffer, 0, headerEnc);
         encoder.marketId(marketId);
-        encoder.timestamp(timestamp);
+        encoder.sentAtMs(timestamp);
         encoder.ordersCount(0);
         return buffer;
     }

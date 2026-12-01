@@ -108,8 +108,8 @@ public final class MeJournalArchiveReader {
     static Frame frame(final long recordingId, final byte[] bytes) {
         final UnsafeBuffer b = new UnsafeBuffer(bytes);
         final MessageHeaderDecoder h = new MessageHeaderDecoder().wrap(b, 0);
-        if (h.schemaId() != 4 || h.version() != 1) {
-            throw new IllegalStateException("journal frame is not schema 4 v1: schemaId=" + h.schemaId()
+        if (h.schemaId() != 4 || h.version() != 2) {
+            throw new IllegalStateException("journal frame is not schema 4 v2: schemaId=" + h.schemaId()
                     + " version=" + h.version());
         }
         final int head = MessageHeaderDecoder.ENCODED_LENGTH;

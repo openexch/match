@@ -126,6 +126,112 @@ public class AppClusteredService implements ClusteredService {
         Runtime.getRuntime().halt(com.openexchange.cluster.EngineLifecycle.EXIT_CONFIG);
     }
 
+    // ==================== cluster time unit ====================
+
+    // The configured unit (CLUSTER_TIME_UNIT), set by ClusterConfig.create before launch. It picked the consensus
+    // module's clock and is only cross-checked here; null in tests that build the service without ClusterConfig.
+    private volatile com.openexchange.cluster.time.ClusterTimeUnitSetting clusterTimeUnit;
+    // The unit the LOG reports, bound at onStart after a snapshot load or at the first term event, before any
+    // session message or timer is applied; never from the environment. Service thread only.
+    private com.openexchange.cluster.time.ClusterTime clusterTime;
+    // What bound it: "snapshot" or the term event (for /ready readers and tests); null before the bind.
+    private volatile String clusterTimeSource;
+    // MARKET_DATA_FLUSH_INTERVAL_MS in cluster units, converted once at the bind.
+    private long marketDataFlushInterval;
+
+    // Control seam for MatchLogTimeMonotoneTest: false hands the raw entry timestamp on (the defect the clamp fixes).
+    boolean logTimeClamp = true;
+    // Control seam for the scaling test (ScalingInvarianceCorpusTest): false adds MARKET_DATA_FLUSH_INTERVAL_MS to
+    // cluster time unconverted (the site before ClusterTime), which is wrong on any unit but milliseconds.
+    boolean flushIntervalInClusterUnits = true;
+
+    /** Set by {@code ClusterConfig.create} before launch: the configured cluster time unit, cross-checked at the bind. */
+    void clusterTimeUnit(final com.openexchange.cluster.time.ClusterTimeUnitSetting setting) {
+        this.clusterTimeUnit = setting;
+    }
+
+    /** The bound cluster time (null before the bind). */
+    com.openexchange.cluster.time.ClusterTime clusterTime() {
+        return clusterTime;
+    }
+
+    /** What bound the cluster time ({@code snapshot} or {@code term N event}); null before the bind. */
+    String clusterTimeSource() {
+        return clusterTimeSource;
+    }
+
+    /**
+     * Bind the unit the log reports ({@code cluster.timeUnit()} after a snapshot load, or a term event's unit), and
+     * re-check it at every later term event. A unit other than the configured one, or than the one already bound,
+     * halts this member FATAL (exit 1) with the {@code [CLUSTER-TIME]} text; nothing after it is applied.
+     */
+    void bindClusterTime(final java.util.concurrent.TimeUnit reported, final String source) {
+        if (clusterTimeUnit != null) {
+            final String mismatch = clusterTimeUnit.mismatch(reported);
+            if (mismatch != null) {
+                haltClusterTime(mismatch + " (" + source + ")");
+            }
+        }
+        if (clusterTime != null) {
+            if (clusterTime.unit() != reported) {
+                haltClusterTime("[CLUSTER-TIME] log unit " + reported + " != bound " + clusterTime.unit() + " ("
+                        + source + ")");
+            }
+            return;
+        }
+        final com.openexchange.cluster.time.ClusterTime bound;
+        try {
+            bound = com.openexchange.cluster.time.ClusterTime.of(reported);
+        } catch (final IllegalArgumentException unsupported) {
+            haltClusterTime("[CLUSTER-TIME] " + unsupported.getMessage() + " (" + source + ")");
+            return;
+        }
+        marketDataFlushInterval = flushIntervalInClusterUnits ? bound.millis(MARKET_DATA_FLUSH_INTERVAL_MS)
+                : MARKET_DATA_FLUSH_INTERVAL_MS;
+        clusterTime = bound;
+        clusterTimeSource = source;
+        System.out.println("[CLUSTER-TIME] bound " + reported + " from the " + source);
+    }
+
+    /** A session message or a timer before the bind: impossible on Aeron (the unit comes first), halted by name. */
+    private void requireClusterTime(final String entry) {
+        if (clusterTime == null) {
+            haltClusterTime("[CLUSTER-TIME] " + entry + " before the cluster time unit was bound (no snapshot and no"
+                    + " term event)");
+        }
+    }
+
+    /** Log the text, mark the node not ready, run the FATAL seam (exit 1); throws so the caller latches the fault. */
+    private void haltClusterTime(final String text) {
+        System.err.println("FATAL " + text);
+        namedHaltReason = "cluster-time-unit";
+        readiness.unavailable(namedHaltReason);
+        failFast.run();
+        throw new ClusterTimeHalt(text);
+    }
+
+    /** A {@code [CLUSTER-TIME]} halt: already logged and already ran the FATAL seam (the callback only latches it). */
+    static final class ClusterTimeHalt extends IllegalStateException {
+        private static final long serialVersionUID = 1L;
+
+        ClusterTimeHalt(final String text) {
+            super(text);
+        }
+    }
+
+    /**
+     * The entry's time: {@code max(logTime, timestamp)} through the engine (the control seam passes it raw). The
+     * clamp is recorded for {@code match_log_time_clamped_total} and {@code match_log_time_clamp_lag}.
+     */
+    private long logTime(final long timestamp) {
+        if (!logTimeClamp) {
+            return timestamp;
+        }
+        final long logTime = engine.advanceLogTime(timestamp);
+        nodeMetrics.recordLogTimeClamp(logTime - timestamp);
+        return logTime;
+    }
+
     /**
      * The member version this node runs (S4): the one {@code ClusterConfig} gave the validator, so
      * {@code compat=} on /ready is the validator's own value. Set before onStart.
@@ -685,8 +791,10 @@ public class AppClusteredService implements ClusteredService {
         // Load snapshot if available. cluster.logPosition() is the snapshot's position here (see
         // startDurability), the P of the restored-book republish.
         if (snapshotImage != null) {
+            // The container read the unit from the snapshot before onStart and the restore step binds it; without
+            // a snapshot the first term event, which precedes every session message and timer, binds it.
             restoreSnapshot(com.openexchange.cluster.SnapshotImageReader.of(snapshotImage), cluster.idleStrategy(),
-                    cluster.logPosition());
+                    cluster.logPosition(), cluster.timeUnit());
         }
 
         // The container restored the sessions open at the snapshot before onStart,
@@ -1389,8 +1497,8 @@ public class AppClusteredService implements ClusteredService {
 
     private void scheduleMarketDataFlush() {
         // Cluster time, not wall clock: the deadline is a replicated input of the timer.
-        final long deadline = cluster.time()
-                + cluster.timeUnit().convert(MARKET_DATA_FLUSH_INTERVAL_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
+        requireClusterTime("flush timer schedule");
+        final long deadline = clusterTime.plus(cluster.time(), marketDataFlushInterval);
         final long id = currentFlushTimerId();
         // Schedule the flush timer DIRECTLY (not via the TimerManager counter/runnable map, whose
         // un-snapshotted runnable map is exactly what desynced across switchovers). Rescheduling the same
@@ -1416,7 +1524,8 @@ public class AppClusteredService implements ClusteredService {
         ensureApplicationHealthy();
         applicationCallbackDepth++;
         try {
-            applyOnNewLeadershipTermEvent(leadershipTermId, timestamp);
+            bindClusterTime(timeUnit, "term " + leadershipTermId + " event");
+            applyOnNewLeadershipTermEvent(leadershipTermId, logTime(timestamp));
         } catch (RuntimeException | Error failure) {
             failApplicationCallback();
             throw failure;
@@ -1655,7 +1764,8 @@ public class AppClusteredService implements ClusteredService {
      * by omsOrderId and releases its hold — the silent-drop alternative leaves the hold stuck
      * forever (the oms#21 failure class).
      *
-     * <p>Encoded with the CLUSTER timestamp (message-level and per-entry), so the bytes are
+     * <p>Encoded with the CLUSTER time (message-level {@code sentAtMs} too, unlike every other batch, and the
+     * entry's {@code clusterTimeMs}), so the bytes are
      * identical on every replica; statusSeq=0 because no per-market publisher (the statusSeq
      * domain) exists yet — real sequences start at 1 once the config lands. Emitted through
      * {@code broadcastReliable} on every node exactly like publisher status egress: the leader
@@ -1668,7 +1778,7 @@ public class AppClusteredService implements ClusteredService {
         preConfigRejectEncoder.wrapAndApplyHeader(preConfigRejectBuffer, 0, preConfigRejectHeaderEncoder);
         preConfigRejectEncoder
                 .marketId(marketId)
-                .timestamp(timestamp);
+                .sentAtMs(timestamp);
         final com.match.infrastructure.generated.OrderStatusBatchEncoder.OrdersEncoder group =
                 preConfigRejectEncoder.ordersCount(1);
         group.next()
@@ -1684,7 +1794,7 @@ public class AppClusteredService implements ClusteredService {
                 .statusSeq(0L)
                 .rejectReason((short) com.match.application.orderbook.OrderRejectReason.ENGINE_NOT_CONFIGURED)
                 .egressSeq(engine.getCurrentLogPosition())
-                .clusterTimestamp(timestamp);
+                .clusterTimeMs(timestamp);
         final int length = MessageHeaderEncoder.ENCODED_LENGTH + preConfigRejectEncoder.encodedLength();
         aeronBroadcaster.broadcastReliable(preConfigRejectBuffer, 0, length);
     }
@@ -1783,25 +1893,28 @@ public class AppClusteredService implements ClusteredService {
     }
 
     /**
-     * The onStart restore step: {@link #loadSnapshot}, then every configured
-     * market's book version is raised to {@code snapshotPosition} and its top of book published past the
-     * dirty gate. Without the republish a restored node publishes book version 0 and, on the array engine,
-     * an empty top for every market without a command since the restore, so its resnapshots send nothing
-     * for a quiet market. Egress only: no replicated state, no snapshot bytes, no log entry. Not reached at
-     * genesis (no snapshot: every version derives from commands). Package-private for the restore tests.
+     * The onStart restore step: {@link #loadSnapshot} (which restores every market's book version and book time
+     * from the image), the bind of the cluster time unit the container read from the snapshot (a mismatch halts
+     * here, R1.6), then every configured market's top of book is published past the dirty gate. Without the
+     * republish a restored array engine publishes an empty top for every market without a command since the
+     * restore, so its resnapshots send nothing for a quiet market. Egress only: no replicated state, no snapshot
+     * bytes, no log entry. Not reached at genesis (no snapshot). Package-private for the restore tests.
      *
      * <p>A verified load stamps {@code snapshotPosition} and the image's state hash: the bytes some member wrote
      * at that position, so a restarted member keeps reporting the pair its peers report. The snapshot age is
      * not stamped; this member took no snapshot.</p>
      */
     void restoreSnapshot(final com.openexchange.cluster.SnapshotImageReader.Source snapshotImage,
-                         final org.agrona.concurrent.IdleStrategy idleStrategy, final long snapshotPosition) {
+                         final org.agrona.concurrent.IdleStrategy idleStrategy, final long snapshotPosition,
+                         final java.util.concurrent.TimeUnit snapshotTimeUnit) {
         final long stateHash = loadSnapshot(snapshotImage, idleStrategy);
+        // The unit the container read from the snapshot: bound (or the member halts) before anything else runs.
+        bindClusterTime(snapshotTimeUnit, "snapshot");
         nodeMetrics.stampSnapshotState(snapshotPosition, stateHash);
         if (restoreRepublish) {
-            final int markets = engine.republishRestoredBooks(snapshotPosition);
+            final int markets = engine.republishRestoredBooks();
             System.out.println("[SNAPSHOT] republished the restored top of book of " + markets
-                    + " market(s) at bookVersion >= " + snapshotPosition);
+                    + " market(s) with the book versions and times of the image at " + snapshotPosition);
         }
     }
 
@@ -1878,8 +1991,12 @@ public class AppClusteredService implements ClusteredService {
 
     private void failApplicationCallback() {
         applicationCallbackFailed = true;
-        readiness.unavailable("application-callback-failed");
+        // A named halt keeps its own reason: NodeReadiness keeps only the last one it was given.
+        readiness.unavailable(namedHaltReason != null ? namedHaltReason : "application-callback-failed");
     }
+
+    // The readiness reason of a named halt (cluster-time-unit) that the callback failure must not overwrite.
+    private volatile String namedHaltReason;
 
     @Override
     public void onSessionOpen(final ClientSession session, final long timestamp) {
@@ -1896,7 +2013,8 @@ public class AppClusteredService implements ClusteredService {
     }
 
     private void applyOnSessionOpen(final ClientSession session, final long timestamp) {
-        context.setClusterTime(timestamp);
+        requireClusterTime("session open");
+        context.setClusterTime(logTime(timestamp));
         // A SessionOpen without a valid principal is history from before authentication (authentication is always on).
         requirePrincipal(session.encodedPrincipal(), "session open", session.id(),
                 cluster == null ? -1L : cluster.logPosition());
@@ -1938,7 +2056,8 @@ public class AppClusteredService implements ClusteredService {
     }
 
     private void applyOnSessionClose(final ClientSession session, final long timestamp, final CloseReason closeReason) {
-        context.setClusterTime(timestamp);
+        requireClusterTime("session close");
+        context.setClusterTime(logTime(timestamp));
         clientSessions.removeSession(session);
         epochHelloPending.remove(session.id());
         // match#140: drop this session from per-session egress observability so a normally-closed
@@ -1963,6 +2082,9 @@ public class AppClusteredService implements ClusteredService {
             publishRecorded();
         } catch (final PrincipalLessSessionException halted) {
             throw halted; // R0 already logged, fenced and ran failFast
+        } catch (final ClusterTimeHalt halted) {
+            failApplicationCallback(); // latched; the halt already logged and ran failFast
+            throw halted;
         } catch (RuntimeException | Error failure) {
             failApplicationCallback();
             System.err.println("FATAL command application failure: logPosition="
@@ -1985,7 +2107,10 @@ public class AppClusteredService implements ClusteredService {
         final int length,
         final Header header) {
 
-        context.setSessionContext(session, timestamp);
+        requireClusterTime("session message");
+        // Every use below takes the monotone log time, never the raw entry timestamp.
+        final long logTime = logTime(timestamp);
+        context.setSessionContext(session, logTime);
 
         // Book-version source for market data: the log position of this
         // message (deterministic across replicas, monotonic across leaders).
@@ -2006,7 +2131,7 @@ public class AppClusteredService implements ClusteredService {
 
         // Demuxer drops malformed wire input before application. Every escaping failure
         // is unexpected and must reach onSessionMessage's readiness/exit fence.
-        sbeDemuxer.dispatch(classCode, session.id(), buffer, offset, length, timestamp);
+        sbeDemuxer.dispatch(classCode, session.id(), buffer, offset, length, logTime);
         if (sampled) {
             nodeMetrics.recordOrderLatency(System.nanoTime() - t0);
         }
@@ -2140,7 +2265,7 @@ public class AppClusteredService implements ClusteredService {
             // v8: nodeId is uint8 on the wire (member ids are 0-2); SBE's Java codec
             // takes uint8 as short.
             .nodeId((short) memberId)
-            .timestamp(nowMs)
+            .sentAtMs(nowMs)
             .meEpoch(engine.meIdentity().meEpoch());
         return MessageHeaderEncoder.ENCODED_LENGTH + keepWarmEncoder.encodedLength();
     }
@@ -2160,7 +2285,9 @@ public class AppClusteredService implements ClusteredService {
     }
 
     private void applyOnTimerEvent(final long correlationId, final long timestamp) {
-        context.setClusterTime(timestamp);
+        requireClusterTime("timer event");
+        final long logTime = logTime(timestamp);
+        context.setClusterTime(logTime);
         // Timer entries grow the log too: keep the live position gauge on the log, not only on commands.
         if (recordLogPosition && cluster != null) {
             nodeMetrics.recordLogPosition(cluster.logPosition());
@@ -2174,7 +2301,7 @@ public class AppClusteredService implements ClusteredService {
             onFlushTimer();
             return;
         }
-        timerManager.onTimerEvent(correlationId, timestamp);
+        timerManager.onTimerEvent(correlationId, logTime);
     }
 
     @Override

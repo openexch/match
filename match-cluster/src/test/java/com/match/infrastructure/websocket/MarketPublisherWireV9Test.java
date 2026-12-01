@@ -151,7 +151,7 @@ public class MarketPublisherWireV9Test {
             TradeExecutionBatchDecoder dec = new TradeExecutionBatchDecoder()
                     .wrap(buf, header.encodedLength(), header.blockLength(), header.version());
             for (TradeExecutionBatchDecoder.TradesDecoder t : dec.trades()) {
-                out.add(new long[]{t.tradeId(), t.clusterTimestamp()});
+                out.add(new long[]{t.tradeId(), t.clusterTimeMs()});
             }
         }
         return out;
@@ -166,7 +166,7 @@ public class MarketPublisherWireV9Test {
             OrderStatusBatchDecoder dec = new OrderStatusBatchDecoder()
                     .wrap(buf, header.encodedLength(), header.blockLength(), header.version());
             for (OrderStatusBatchDecoder.OrdersDecoder o : dec.orders()) {
-                out.add(new long[]{o.orderId(), o.clusterTimestamp()});
+                out.add(new long[]{o.orderId(), o.clusterTimeMs()});
             }
         }
         return out;

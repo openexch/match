@@ -66,6 +66,7 @@ make update-goldens    # regenerate determinism goldens after an intentional out
 ```bash
 CLUSTER_NODE=0 \
 CLUSTER_ADDRESSES=host0,host1,host2 \
+CLUSTER_TIME_UNIT=ms \
 BASE_DIR=/var/lib/match/node0 \
 ME_AUTH_KEYS='<keyId>:<CLASS>:<secretHex>::users=*;...' \
 java -jar match-cluster/target/match-cluster.jar
@@ -83,6 +84,7 @@ All knobs are environment variables (most also accept a system property). The fu
 |---|---|---|
 | `CLUSTER_NODE` | `0` | Member id |
 | `CLUSTER_ADDRESSES` | `localhost` | Comma-separated member hosts |
+| `CLUSTER_TIME_UNIT` | none, required | The cluster time unit: exactly `ms` (this build; `us` and any other spelling, or an unset value, refuse the boot with exit 78). It selects the consensus module's clock; the engine binds the unit the log reports (the snapshot, or the first term event) and a mismatch halts the member (exit 1, `[CLUSTER-TIME] log unit X != configured Y`). Same value on every member; it changes only with a clean genesis. `-Daeron.cluster.clock` must not be set |
 | `CLUSTER_PORT_BASE` | `9000` | Base port; per-member offsets come from cluster-kit `ClusterPorts` |
 | `BASE_DIR` | `<cwd>/node<N>` | Cluster data directory |
 | `METRICS_PORT` | computed: `CLUSTER_PORT_BASE + nodeId x CLUSTER_PORT_STRIDE + 6` | `/health`, `/ready`, Prometheus `/metrics`: the same on every host at stride 0. Optional; a value that disagrees with the computed port refuses the boot |
