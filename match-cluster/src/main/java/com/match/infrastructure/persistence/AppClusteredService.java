@@ -237,6 +237,8 @@ public class AppClusteredService implements ClusteredService {
     private final com.match.infrastructure.metrics.NodeMetrics nodeMetrics =
             new com.match.infrastructure.metrics.NodeMetrics();
     private com.match.infrastructure.metrics.NodeMetricsServer metricsServer;
+    /** The archive boot of this member (its /metrics series and loss flags); null in a rig without one. */
+    private volatile MatchArchiveBoot archiveBoot;
     /** The kit's duty-cycle and snapshot-duration series; null when the sampler did not start. */
     private volatile com.openexchange.cluster.StallMetrics stallMetrics;
     /**
@@ -820,7 +822,8 @@ public class AppClusteredService implements ClusteredService {
      * rendered by the kit agent (its reader label values are the files registered on this member).
      */
     String renderMetrics() {
-        final String registry = metricsServer.render() + renderStallMetrics();
+        final MatchArchiveBoot boot = archiveBoot;
+        final String registry = metricsServer.render() + renderStallMetrics() + (boot == null ? "" : boot.metrics());
         final com.openexchange.cluster.journal.JournalRetentionAgent retention = journalRetention;
         if (retention != null) {
             return registry + retention.renderMetrics("match");
@@ -866,8 +869,23 @@ public class AppClusteredService implements ClusteredService {
         final com.openexchange.cluster.NodeReadiness.Probe base = readiness.probe();
         final com.openexchange.cluster.journal.JournalRetentionAgent retention = journalRetention;
         final String error = retention == null ? journalRetentionStartFailure : retention.lastError();
-        return error == null ? base : new com.openexchange.cluster.NodeReadiness.Probe(base.live(), base.ready(),
-                base.detail() + " journal-retention: " + error);
+        final MatchArchiveBoot boot = archiveBoot;
+        // a pending host-restart loss flag: a degraded marker, never a readiness gate (the member is ready once caught
+        // up), read from the flag file on every probe so an acknowledgement clears it without a restart
+        final String loss = boot == null ? null : boot.healthText();
+        if (error == null && loss == null) {
+            return base;
+        }
+        return new com.openexchange.cluster.NodeReadiness.Probe(base.live(), base.ready(), base.detail()
+                + (error == null ? "" : " journal-retention: " + error) + (loss == null ? "" : " " + loss));
+    }
+
+    /**
+     * Set by the launcher before launch: the archive boot of this member, whose counters and loss flags /metrics and
+     * /health carry. Null in a rig that launches no archive through it.
+     */
+    void archiveBoot(final MatchArchiveBoot boot) {
+        this.archiveBoot = boot;
     }
 
     /** This member's off-box watermark: engine match, its cluster id, and the genesis id the service thread publishes. */

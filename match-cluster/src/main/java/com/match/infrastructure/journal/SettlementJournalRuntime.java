@@ -62,6 +62,11 @@ public final class SettlementJournalRuntime implements AutoCloseable {
 
     private Archive journalArchive;
     private AgentRunner writerRunner;
+    /** The journal archive's context, built at {@link #prepareArchive}; {@link #start} adds the driver. */
+    private Archive.Context archiveContext;
+    /** The archive boot of the journal archive; holds the archive's lock until {@link #close}. */
+    private com.openexchange.cluster.ArchiveBoot.TailReport archiveBoot;
+    private com.openexchange.cluster.ArchiveDurability durability;
 
     private SettlementJournalRuntime(final int nodeId, final int portBase, final Path journalDir, final int ringBytes) {
         this.nodeId = nodeId;
@@ -131,32 +136,40 @@ public final class SettlementJournalRuntime implements AutoCloseable {
         return bind == null || bind.isBlank() ? "localhost" : bind.trim();
     }
 
+    /** The directory of the journal archive. */
+    public File archiveDir() {
+        return new File(journalDir.toFile(), "archive");
+    }
+
     /**
-     * Launch the journal Archive (a client of the node's media driver) and the writer thread.
-     * Call once the media driver at {@code aeronDirectoryName} is up. Idempotence not needed:
-     * bootstrap calls this exactly once per process.
+     * The archive boot of the journal archive (before anything is launched): record checksums, the profile's file
+     * sync level, never below 1 (this archive is the money journal), the tail repair after a hard stop and the host
+     * restart check. A cut of the journal after a host restart needs the journal's continuity shown, which no test
+     * shows yet: such a cut is refused ({@code HOST_RESTART_CUT_UNSUPPORTED_KIND}) instead of made.
+     *
+     * @throws com.openexchange.cluster.ArchiveBoot.Refused a named refusal (exit 78); nothing on disk was changed
      */
-    public SettlementJournalRuntime start(final String aeronDirectoryName, final ErrorHandler errorHandler) {
+    public com.openexchange.cluster.ArchiveBoot.TailReport prepareArchive(
+            final com.openexchange.cluster.ArchiveDurability durability, final com.openexchange.cluster.BuildInfo build,
+            final java.util.function.Consumer<String> log, final java.util.Set<String> continuityProven) {
+        if (archiveBoot != null) {
+            throw new IllegalStateException("the settlement journal archive of node " + nodeId + " is prepared");
+        }
         // SETTLEMENT_JOURNAL_ARCHIVE_BIND widens the archive's listen address so an OFF-HOST
         // bridge can replay the journal (multi-host deployments; the settlement bridge is the
         // journal's consumer). Default stays localhost: on a single box nothing changes, and
         // the money journal is never exposed beyond the host unless explicitly asked for.
-        // In-process clients (writer agent, journal retention) still connect via localhost when the
-        // bind is 0.0.0.0 (a wildcard is a valid listen address but not a valid destination).
         final String bindHost = archiveBindHost();
-        final String connectHost = "0.0.0.0".equals(bindHost) ? "localhost" : bindHost;
         final String listenChannel = "aeron:udp?endpoint=" + bindHost + ":" + controlPort;
-        final String controlChannel = "aeron:udp?endpoint=" + connectHost + ":" + controlPort;
 
         // Second Archive on the SAME media driver as the consensus archive: distinct control
         // port AND distinct control/local-control stream ids (the local-control IPC channel is
         // shared driver-wide — identical stream ids would collide with the consensus archive).
-        // fileSyncLevel(1): fsync on commit — this archive is the money journal; its write rate
-        // (trades + terminals, ~100 bytes each) is trivial next to the consensus log, so SHARED
-        // threading + backoff idle keeps it off the busy cores.
-        final Archive.Context ctx = new Archive.Context()
-                .aeronDirectoryName(aeronDirectoryName)
-                .archiveDir(new File(journalDir.toFile(), "archive"))
+        // The file sync level comes from the profile, never below 1 for this archive (the archive boot applies
+        // max(level, 1)): it is the money journal, and its write rate (trades + terminals, ~100 bytes each) is
+        // trivial next to the consensus log, so SHARED threading + backoff idle keeps it off the busy cores.
+        archiveContext = new Archive.Context()
+                .archiveDir(archiveDir())
                 .controlChannel(listenChannel)
                 .controlStreamId(InfrastructureConstants.JOURNAL_ARCHIVE_CONTROL_STREAM_ID)
                 .localControlChannel("aeron:ipc?term-length=1m")
@@ -165,12 +178,39 @@ public final class SettlementJournalRuntime implements AutoCloseable {
                 .recordingEventsEnabled(false)
                 .threadingMode(ArchiveThreadingMode.SHARED)
                 .idleStrategySupplier(BackoffIdleStrategy::new)
-                .fileSyncLevel(1)
-                .catalogFileSyncLevel(1)
-                .segmentFileLength(segmentFileLength)
-                .errorHandler(errorHandler);
+                .segmentFileLength(segmentFileLength);
+        archiveBoot = com.openexchange.cluster.ArchiveBoot.prepare(archiveContext,
+                com.openexchange.cluster.ArchiveRole.MATCH_JOURNAL, durability, "match", build, log,
+                com.openexchange.cluster.ArchiveBoot.Options.defaults()
+                        .withStreamKind(InfrastructureConstants.SETTLEMENT_JOURNAL_STREAM_ID, "settlement_journal")
+                        .withContinuityProven(continuityProven));
+        this.durability = durability;
+        return archiveBoot;
+    }
 
-        journalArchive = Archive.launch(ctx);
+    /**
+     * Launch the journal Archive (a client of the node's media driver) and the writer thread.
+     * Call once the media driver at {@code aeronDirectoryName} is up, after {@link #prepareArchive}.
+     * Idempotence not needed: bootstrap calls this exactly once per process.
+     *
+     * @throws IllegalStateException when the archive was not prepared, or after the launch when the archive does not
+     *                               carry what its boot set (an engine fault, exit 1)
+     */
+    public SettlementJournalRuntime start(final String aeronDirectoryName, final ErrorHandler errorHandler) {
+        if (archiveBoot == null) {
+            throw new IllegalStateException("the settlement journal archive of node " + nodeId
+                    + " was not prepared: prepareArchive runs before start");
+        }
+        // In-process clients (writer agent, journal retention) still connect via localhost when the
+        // bind is 0.0.0.0 (a wildcard is a valid listen address but not a valid destination).
+        final String bindHost = archiveBindHost();
+        final String connectHost = "0.0.0.0".equals(bindHost) ? "localhost" : bindHost;
+        final String controlChannel = "aeron:udp?endpoint=" + connectHost + ":" + controlPort;
+        archiveContext.aeronDirectoryName(aeronDirectoryName).errorHandler(errorHandler);
+
+        journalArchive = Archive.launch(archiveContext);
+        archiveBoot.verifyAfterLaunch(archiveContext,
+                durability.archiveLevel(com.openexchange.cluster.ArchiveRole.MATCH_JOURNAL));
 
         // The writer's archive client owns its Aeron client: it must carry the node's error handler. Without one
         // Aeron installs Aeron.Configuration.DEFAULT_ERROR_HANDLER, which answers a driver timeout with
@@ -201,5 +241,7 @@ public final class SettlementJournalRuntime implements AutoCloseable {
         // then the Archive itself.
         CloseHelper.quietClose(writerRunner);
         CloseHelper.quietClose(journalArchive);
+        // the archive's lock goes last: no other process may take the directory while this archive runs
+        CloseHelper.quietClose(archiveBoot);
     }
 }

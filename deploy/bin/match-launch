@@ -73,6 +73,7 @@ set -- "$java" \
     -XX:+UseNUMA -XX:+PerfDisableSharedMem \
     --add-opens java.base/jdk.internal.misc=ALL-UNNAMED \
     --add-opens java.base/sun.nio.ch=ALL-UNNAMED \
+    --add-opens java.base/java.util.zip=ALL-UNNAMED \
     "-Xms$JAVA_HEAP" "-Xmx$JAVA_HEAP"
 # JAVA_OPTS is split on spaces on purpose: one flag per word.
 # shellcheck disable=SC2086

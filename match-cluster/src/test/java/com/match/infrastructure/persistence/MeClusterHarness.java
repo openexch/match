@@ -134,6 +134,8 @@ final class MeClusterHarness implements AutoCloseable {
         io.aeron.archive.Archive extArchive;
         io.aeron.cluster.ConsensusModule extConsensus;
         ClusteredServiceContainer container;
+        /** The archive boot of this run (the production one, as the launcher runs it); null while closed. */
+        volatile MatchArchiveBoot archiveBoot;
         /** The production journal runtime of this run ({@link #journalArchives}); null otherwise. */
         volatile com.match.infrastructure.journal.SettlementJournalRuntime journalRuntime;
         /** Process runs of this member so far. */
@@ -227,6 +229,12 @@ final class MeClusterHarness implements AutoCloseable {
                             new io.aeron.driver.ext.DebugReceiveChannelEndpoint(channel, dispatcher, status,
                                     context, logLoss(), noLoss()))
                     .mtuLength(8192);
+            // as the production launcher: both archives pass the archive boot before anything is launched
+            archiveBoot = MatchArchiveBoot.prepare(cfg, runtime,
+                    com.openexchange.cluster.ArchiveDurability.fromEnv(),
+                    com.openexchange.cluster.BuildInfo.of(AppClusteredService.class),
+                    line -> System.err.println("[ME3] member " + id + " " + line), null);
+            s.archiveBoot(archiveBoot);
             if (externalDriver) {
                 extDriver = MediaDriver.launch(driverCtx);
                 extArchive = io.aeron.archive.Archive.launch(cfg.archiveContext()
@@ -235,6 +243,7 @@ final class MeClusterHarness implements AutoCloseable {
             } else {
                 driver = ClusteredMediaDriver.launch(driverCtx, cfg.archiveContext(), cfg.consensusModuleContext());
             }
+            archiveBoot.verifyAfterLaunch(cfg);
             if (runtime != null) {
                 // as the production bootstrap: after the driver, before the container
                 runtime.start(driverDir(), onError);
@@ -267,6 +276,8 @@ final class MeClusterHarness implements AutoCloseable {
             extConsensus = null;
             extArchive = null;
             extDriver = null;
+            CloseHelper.quietClose(archiveBoot);
+            archiveBoot = null;
             drainMember(this);
             journal = null;
         }
@@ -498,6 +509,11 @@ final class MeClusterHarness implements AutoCloseable {
         drainer = new Thread(this::drainLoop, "me3-journal-drainer");
         drainer.setDaemon(true);
         drainer.start();
+    }
+
+    /** The directory of this harness's client media driver (a test's own archive clients run on it). */
+    String clientDirectory() {
+        return clientDriver.aeronDirectoryName();
     }
 
     void startAll() {
