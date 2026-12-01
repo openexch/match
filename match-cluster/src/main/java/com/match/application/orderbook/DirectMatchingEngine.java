@@ -516,8 +516,8 @@ public class DirectMatchingEngine implements MatchingEngine {
     }
 
     /**
-     * Empty. The flush thread reads the live book and the live book version here, so the
-     * version fix of the restore (Engine.republishRestoredBooks) is all a restored direct book needs.
+     * Empty. The flush thread reads the live book and the live book version here, so the codec's
+     * restore of the book version and time is all a restored direct book needs.
      */
     @Override
     public void republishTopOfBook() {

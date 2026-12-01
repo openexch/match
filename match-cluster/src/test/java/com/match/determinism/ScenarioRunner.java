@@ -170,7 +170,7 @@ public final class ScenarioRunner {
     }
 
     /** {@link #runLines(List, String)} with the logical clock starting at {@code clockStart} (before any CLOCK). */
-    static String runLines(List<String> lines, String impl, long clockStart) {
+    public static String runLines(List<String> lines, String impl, long clockStart) {
         ScenarioRunner runner = new ScenarioRunner(impl, clockStart);
         int lineNo = 0;
         for (String raw : lines) {

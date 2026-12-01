@@ -277,10 +277,13 @@ final class BehaviourTwoLog {
             demuxer.setPreConfigOrderRejectHandler((m, u, o, b, t) -> { });
         }
 
-        /** Dispatch one entry; return the journal frames it produced. */
+        /**
+         * Dispatch one entry as the service does (its time is the engine's monotone log time after the entry's
+         * timestamp); return the journal frames it produced.
+         */
         List<byte[]> apply(Entry e) {
             h.engine.setCurrentLogPosition(e.position);
-            demuxer.dispatchTrusted(new UnsafeBuffer(e.frame), 0, e.frame.length, e.timestamp);
+            demuxer.dispatchTrusted(new UnsafeBuffer(e.frame), 0, e.frame.length, h.engine.advanceLogTime(e.timestamp));
             return h.drain();
         }
 

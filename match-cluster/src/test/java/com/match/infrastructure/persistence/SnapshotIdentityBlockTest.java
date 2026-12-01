@@ -53,12 +53,12 @@ public class SnapshotIdentityBlockTest {
 
     /**
      * The behaviour-1 body of an envelope-3 image (the payload without its trailing empty
-     * v1 ledger block, which the writer always emits, and the log time): the bytes a behaviour-2 payload starts with.
+     * v1 ledger block, which the writer always emits, and the time trailer): the bytes a behaviour-2 payload starts with.
      */
     static byte[] body1(byte[] image) {
         final UnsafeBuffer b = new UnsafeBuffer(image);
         assertEquals("envelope 3", 3, b.getInt(8));
-        final byte[] p = Arrays.copyOfRange(image, 20, image.length - SnapshotCodec.LOG_TIME_LENGTH);
+        final byte[] p = Arrays.copyOfRange(image, 20, image.length - SnapshotCodec.timeTrailerLength(image));
         final UnsafeBuffer t = new UnsafeBuffer(p);
         assertEquals("the empty v1 ledger block ends the payload", 2, t.getByte(p.length - 9));
         assertEquals(1, t.getInt(p.length - 8));
@@ -88,7 +88,7 @@ public class SnapshotIdentityBlockTest {
 
     private static byte[] payload(byte[] image) {
         assertTrue(enveloped(image));
-        return Arrays.copyOfRange(image, 20, image.length - SnapshotCodec.LOG_TIME_LENGTH);
+        return Arrays.copyOfRange(image, 20, image.length - SnapshotCodec.timeTrailerLength(image));
     }
 
     /** Wrap {@code payload} in the durable envelope 4 (magic and log time taken from {@code magicSource}). */
@@ -98,17 +98,17 @@ public class SnapshotIdentityBlockTest {
 
     /** Wrap {@code payload} in the durable envelope {@code version}. */
     private static byte[] envelope(byte[] magicSource, byte[] payload, int version) {
-        final byte[] out = new byte[payload.length + 20 + SnapshotCodec.LOG_TIME_LENGTH];
+        final int trailer = SnapshotCodec.timeTrailerLength(magicSource);
+        final byte[] out = new byte[payload.length + 20 + trailer];
         final UnsafeBuffer b = new UnsafeBuffer(out);
         b.putLong(0, new UnsafeBuffer(magicSource).getLong(0));
         b.putInt(8, version);
-        b.putInt(12, payload.length + SnapshotCodec.LOG_TIME_LENGTH);
+        b.putInt(12, payload.length + trailer);
         b.putBytes(20, payload);
-        // the log time trailer of the source image ends the payload
-        b.putBytes(20 + payload.length, magicSource, magicSource.length - SnapshotCodec.LOG_TIME_LENGTH,
-                SnapshotCodec.LOG_TIME_LENGTH);
+        // the time trailer of the source image (book clocks, their count, the log time) ends the payload
+        b.putBytes(20 + payload.length, magicSource, magicSource.length - trailer, trailer);
         final java.util.zip.CRC32C crc = new java.util.zip.CRC32C();
-        crc.update(out, 20, payload.length + SnapshotCodec.LOG_TIME_LENGTH);
+        crc.update(out, 20, payload.length + trailer);
         b.putInt(16, (int) crc.getValue());
         return out;
     }

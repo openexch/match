@@ -33,7 +33,8 @@ import static org.junit.Assert.assertTrue;
  * journal, the egress entries). The value rides the snapshot, so a member restored from an image clamps exactly as
  * a member that replayed the whole log; this test restores twice in one run.
  *
- * <p>"Clamped" means the published value equals {@code max(previous, raw)}, asserted on the ME journal bytes.</p>
+ * <p>"Clamped" means the published value equals {@code max(previous, raw)}, asserted on the ME journal bytes: the
+ * restored members' records are compared byte for byte with the replayed member's.</p>
  */
 public class MatchLogTimeMonotoneTest {
 
@@ -49,7 +50,7 @@ public class MatchLogTimeMonotoneTest {
         final LaunchModeServices.Service svc = new LaunchModeServices.Service(true);
         final SettlementJournal journal = new SettlementJournal(1 << 20);
         final List<byte[]> frames = new ArrayList<>();
-        private int termOffset;
+        int termOffset; // the log position of the next entry, as Aeron's header carries it
 
         Member(final boolean clamp) {
             svc.service.logTimeClamp = clamp;
@@ -132,24 +133,104 @@ public class MatchLogTimeMonotoneTest {
         try (Member m = beforeTheFailover(true)) {
             final byte[] image = m.snapshot();
             final int atSnapshot = m.frames.size();
+            final int positionAtSnapshot = m.termOffset;
             afterTheFailover(m, 3, T0 + 400);
             afterTheFailover(m, 4, T0 + 450);
             replayed = new ArrayList<>(m.frames.subList(atSnapshot, m.frames.size()));
 
             try (Member once = new Member(true).restoredFrom(image)) {
+                once.termOffset = positionAtSnapshot; // the log goes on from the image's position
                 afterTheFailover(once, 3, T0 + 400);
                 final byte[] second = once.snapshot();
                 try (Member twice = new Member(true).restoredFrom(second)) {
+                    twice.termOffset = once.termOffset;
                     afterTheFailover(twice, 4, T0 + 450);
                     final List<byte[]> restored = new ArrayList<>(once.frames);
                     restored.addAll(twice.frames);
-                    assertEquals("the restored members journal what the replayed member journals",
-                            render(replayed), render(restored));
+                    assertEquals("the restored members journal the replayed member's records (" + render(replayed)
+                            + ")", render(replayed), render(restored));
+                    BehaviourTwoLog.assertFramesEqual("the restored members journal the replayed member's bytes",
+                            replayed, restored);
                     final List<Long> trades = times(restored, TradeDecoder.TEMPLATE_ID);
                     assertEquals(List.of(T0 + 500, T0 + 500), trades);
                 }
             }
         }
+    }
+
+    /**
+     * The four entries that carry no command advance the log time too: a term event, a timer, a session open and a
+     * session close, each stamped above the current maximum, raise it to their own time, and a command stamped
+     * behind the last of them journals that time. Each step is asserted on its own, so a path that hands the raw
+     * timestamp on, or skips the clamp, fails by name.
+     */
+    @Test
+    public void termTimerSessionOpenAndCloseEachAdvanceTheLogTime() {
+        try (Member m = beforeTheFailover(true)) {
+            assertAdvances(m, "term event", T0 + 1_000, () -> m.term(5, T0 + 1_000));
+            assertAdvances(m, "timer", T0 + 1_100, () -> m.svc.service.onTimerEvent(1L, T0 + 1_100));
+            final io.aeron.cluster.service.ClientSession session = TestAuth.session(9, ClusterSessionClass.FORWARDER);
+            assertAdvances(m, "session open", T0 + 1_200, () -> m.svc.service.onSessionOpen(session, T0 + 1_200));
+            assertAdvances(m, "session close", T0 + 1_300, () -> m.svc.service.onSessionClose(session, T0 + 1_300,
+                    io.aeron.cluster.codecs.CloseReason.CLIENT_ACTION));
+            // a command stamped behind the session close journals the session close's time
+            m.apply(ClusterSessionClass.FORWARDER, T0 + 1_250, durableCreate(3, 103, 3, BID, 60_000, 1));
+            assertEquals(List.of(T0 + 500, T0 + 1_300), times(m.frames, TradeDecoder.TEMPLATE_ID));
+            assertNonDecreasing(m.frames);
+        }
+    }
+
+    private static void assertAdvances(final Member m, final String entry, final long timestamp, final Runnable apply) {
+        final long before = m.svc.engine().logTime();
+        assertTrue(entry + " is stamped above the current log time " + before, timestamp > before);
+        apply.run();
+        assertEquals("the " + entry + " did not fault", 0, m.svc.failFast.get());
+        assertEquals("the " + entry + " advanced the log time to its own timestamp", timestamp,
+                m.svc.engine().logTime());
+    }
+
+    /**
+     * {@code match_log_time_clamped_total} counts the clamped entries and {@code match_log_time_clamp_lag} shows how far
+     * behind the last entry's raw time was, on /metrics: a new leader whose clock is behind the old one is visible
+     * to an alert, and the gauge returns to 0 once its stamps pass the log time.
+     */
+    @Test
+    public void theClampIsExportedOnMetrics() throws Exception {
+        try (Member m = beforeTheFailover(true)) {
+            final com.match.infrastructure.metrics.NodeMetricsServer server =
+                    new com.match.infrastructure.metrics.NodeMetricsServer(nodeMetrics(m));
+            final String before = server.render();
+            assertTrue(before, before.contains("# TYPE match_log_time_clamped_total counter\n"));
+            assertTrue(before, before.contains("# TYPE match_log_time_clamp_lag gauge\n"));
+            assertEquals("no entry was clamped before the failover", "0", series(before, "match_log_time_clamped_total"));
+            assertEquals("0", series(before, "match_log_time_clamp_lag"));
+
+            afterTheFailover(m, 3, T0 + 400); // the term event at T0 + 300 and the bid at T0 + 400, log time T0 + 500
+            final String behind = server.render();
+            assertEquals("the term event and the bid were clamped", "2", series(behind, "match_log_time_clamped_total"));
+            assertEquals("the last entry was 100 ms behind the log time", "100", series(behind, "match_log_time_clamp_lag"));
+
+            m.apply(ClusterSessionClass.FORWARDER, T0 + 900, durableCreate(4, 104, 4, BID, 60_000, 1));
+            final String caughtUp = server.render();
+            assertEquals("2", series(caughtUp, "match_log_time_clamped_total"));
+            assertEquals("the lag returns to 0 once the stamps pass the log time", "0",
+                    series(caughtUp, "match_log_time_clamp_lag"));
+        }
+    }
+
+    private static com.match.infrastructure.metrics.NodeMetrics nodeMetrics(final Member m) throws Exception {
+        final java.lang.reflect.Field f = AppClusteredService.class.getDeclaredField("nodeMetrics");
+        f.setAccessible(true);
+        return (com.match.infrastructure.metrics.NodeMetrics) f.get(m.svc.service);
+    }
+
+    private static String series(final String body, final String name) {
+        for (final String line : body.split("\n")) {
+            if (line.startsWith(name + " ")) {
+                return line.substring(name.length() + 1);
+            }
+        }
+        throw new AssertionError("no " + name + " series in:\n" + body);
     }
 
     @Test

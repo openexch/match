@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-package com.match.determinism;
+package com.match.infrastructure.persistence;
 
+import com.match.determinism.LogicalClock;
+import com.match.determinism.ScenarioRunner;
+import io.aeron.cluster.service.Cluster;
 import org.junit.Test;
 
 import java.io.IOException;
@@ -9,6 +12,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -20,19 +24,96 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 /**
- * The matching engine is invariant to the scale of cluster time: every corpus scenario runs as written (cluster time
- * in milliseconds) and again with every {@code CLOCK} value and the starting clock times 1000 (the same instants in
- * microseconds). The two runs must produce the same events, decisions, journal outcomes and snapshot round trips, line
- * for line, except that every time field ({@code ts=}, the only one the corpus renders) is times 1000. A duration added
- * to cluster time without {@code com.openexchange.cluster.time.ClusterTime} would make a decision differ by scale, and a
- * field outside the time list that differs fails, naming the scenario, the line and both values.
+ * Match on a cluster time of another scale. What can depend on the unit is a duration added to or compared with
+ * cluster time, and match has exactly one: the market-data flush interval, added to {@code cluster.time()} for the
+ * flush timer's deadline (AppClusteredService). The matching engine takes no {@code ClusterTime} (a deviation from
+ * the contract's R2.3: there is nothing in it to bind) and does no time arithmetic; it passes the entry's time
+ * through to its events and journal records. So:
+ * <ul>
+ *   <li>{@link #theFlushIntervalSiteScalesWithTheBoundUnit}: the service bound to MICROSECONDS (the unit a term
+ *       event reports) arms the flush timer 250 000 units ahead, bound to MILLISECONDS 250; its control switches the
+ *       production site back to the unconverted interval and the check fails by name;</li>
+ *   <li>{@link #clusterTimeIsReadAtOneSiteAndTheEngineHasNoUnit}: a structural check that keeps that list complete:
+ *       {@code cluster.time()} is read at one line of the main sources (that deadline) and the engine's package
+ *       names no {@code TimeUnit} and no {@code ClusterTime}; a new duration site fails here until it is covered
+ *       above;</li>
+ *   <li>{@link #everyScenarioIsInvariantToTheScaleOfClusterTime}: every corpus scenario as written and with every
+ *       {@code CLOCK} value times 1000 yields the same events, decisions, journal outcomes and snapshot round trips
+ *       with every {@code ts=} times 1000. It runs the engine alone (no unit is bound in it), so it proves the
+ *       pass-through, not a conversion.</li>
+ * </ul>
  */
 public class ScalingInvarianceCorpusTest {
 
     private static final Path DIR = Path.of("src", "test", "resources", "determinism");
+    private static final Path MAIN = Path.of("src", "main", "java");
     private static final long SCALE = 1_000L;
     private static final Pattern CLOCK = Pattern.compile("^(\\s*CLOCK\\s+)(\\d+)(.*)$", Pattern.CASE_INSENSITIVE);
     private static final Pattern TS = Pattern.compile("\\bts=(\\d+)");
+    /** MARKET_DATA_FLUSH_INTERVAL_MS. */
+    private static final long FLUSH_INTERVAL_MS = 250;
+
+    @Test
+    public void theFlushIntervalSiteScalesWithTheBoundUnit() {
+        assertFlushDeadline(TimeUnit.MILLISECONDS, true);
+        assertFlushDeadline(TimeUnit.MICROSECONDS, true);
+    }
+
+    /** Control: the production site with the interval unconverted (the seam) arms 250 µs ahead, and it is named. */
+    @Test
+    public void controlAnUnconvertedFlushIntervalIsNamed() {
+        assertFlushDeadline(TimeUnit.MILLISECONDS, false); // identical on milliseconds: why ms alone cannot catch it
+        final AssertionError e = assertThrows(AssertionError.class,
+                () -> assertFlushDeadline(TimeUnit.MICROSECONDS, false));
+        assertEquals("flush timer on MICROSECONDS: deadline - now = 250, expected 250000 (the interval in cluster"
+                + " units)", e.getMessage());
+    }
+
+    /** A service bound by its stub cluster's unit, a term event at {@code now}: the flush deadline it arms. */
+    private static void assertFlushDeadline(final TimeUnit unit, final boolean converted) {
+        final MeStubCluster cluster = new MeStubCluster();
+        cluster.unit = unit;
+        cluster.role = Cluster.Role.FOLLOWER;
+        cluster.time = unit.convert(1_700_000_000_000L, TimeUnit.MILLISECONDS);
+        final AppClusteredService service = new AppClusteredService();
+        service.flushIntervalInClusterUnits = converted;
+        MeStubCluster.attach(service, cluster); // binds the unit the stub reports, as a term event or snapshot does
+        assertEquals(unit, service.clusterTime().unit());
+        service.onNewLeadershipTermEvent(1, cluster.logPosition, cluster.time, 0, 0, 7, unit, 0);
+        final long[] armed = cluster.schedules.get(cluster.schedules.size() - 1);
+        final long ahead = armed[1] - cluster.time;
+        final long expected = unit.convert(FLUSH_INTERVAL_MS, TimeUnit.MILLISECONDS);
+        if (ahead != expected) {
+            throw new AssertionError("flush timer on " + unit + ": deadline - now = " + ahead + ", expected " + expected
+                    + " (the interval in cluster units)");
+        }
+    }
+
+    @Test
+    public void clusterTimeIsReadAtOneSiteAndTheEngineHasNoUnit() throws IOException {
+        final List<String> reads = new ArrayList<>();
+        final List<String> engineUnits = new ArrayList<>();
+        try (Stream<Path> files = Files.walk(MAIN)) {
+            for (final Path f : files.filter(p -> p.toString().endsWith(".java")).sorted().collect(Collectors.toList())) {
+                final List<String> lines = Files.readAllLines(f, StandardCharsets.UTF_8);
+                final String rel = MAIN.relativize(f).toString().replace('\\', '/');
+                for (int i = 0; i < lines.size(); i++) {
+                    final String code = lines.get(i).replaceFirst("//.*$", "");
+                    if (code.contains("cluster.time()")) {
+                        reads.add(rel + ": " + code.trim());
+                    }
+                    if (rel.startsWith("com/match/application/")
+                            && (code.contains("TimeUnit") || code.contains("ClusterTime"))) {
+                        engineUnits.add(rel + ":" + (i + 1) + ": " + code.trim());
+                    }
+                }
+            }
+        }
+        assertEquals("cluster.time() is read at the flush deadline only; a new read is a new duration site to cover",
+                List.of("com/match/infrastructure/persistence/AppClusteredService.java: final long deadline ="
+                        + " clusterTime.plus(cluster.time(), marketDataFlushInterval);"), reads);
+        assertEquals("the engine names no unit", List.of(), engineUnits);
+    }
 
     @Test
     public void everyScenarioIsInvariantToTheScaleOfClusterTime() throws IOException {

@@ -110,8 +110,11 @@ public class SnapshotCodecEngineConfigTest {
         legacy.setTradeIdGenerator(1L); int len = SnapshotCodec.serialize(legacy, 0L, b);
 
         int body = 8 + 8 + 4 + MarketConfig.ALL_MARKETS.length * (4 + 4 + 4) + 8 + 4;
-        assertEquals("config-less snapshot = v9 body + empty v1 ledger block + log time + envelope", body + 9 + 8 + 20,
-                len);
+        // the time trailer: one book clock per compiled market, their count, the log time
+        final int trailer = MarketConfig.ALL_MARKETS.length * SnapshotCodec.BOOK_CLOCK_LENGTH
+                + SnapshotCodec.TIME_TRAILER_FIXED_LENGTH;
+        assertEquals("config-less snapshot = v9 body + empty v1 ledger block + time trailer + envelope",
+                body + 9 + trailer + 20, len);
         assertEquals("starts with the durable magic", SnapshotCodec.DURABLE_MAGIC, b.getLong(0));
         assertEquals("envelope 3", SnapshotCodec.ENVELOPE_V3, b.getInt(8));
         assertEquals("payload length", body + 9 + 8, b.getInt(12));
@@ -137,8 +140,8 @@ public class SnapshotCodecEngineConfigTest {
         assertFalse(source.engine().hasEngines());
         ExpandableArrayBuffer b = new ExpandableArrayBuffer();
         int len = SnapshotCodec.serialize(source.engine(), 0L, b);
-        assertEquals("pre-genesis image = envelope + 8 + 8 + 4 (numMarkets 0) + 8 + 4 + empty ledger + log time",
-                20 + 8 + 8 + 4 + 8 + 4 + 9 + 8, len);
+        assertEquals("pre-genesis image = envelope + 8 + 8 + 4 (numMarkets 0) + 8 + 4 + empty ledger + time trailer"
+                + " (no book clocks)", 20 + 8 + 8 + 4 + 8 + 4 + 9 + SnapshotCodec.TIME_TRAILER_FIXED_LENGTH, len);
         assertEquals(SnapshotCodec.DURABLE_MAGIC, b.getLong(0));
 
         LaunchModeServices.Service node = new LaunchModeServices.Service(true);
@@ -177,8 +180,10 @@ public class SnapshotCodecEngineConfigTest {
         ExpandableArrayBuffer b = new ExpandableArrayBuffer();
         source.setTradeIdGenerator(1L); int len = SnapshotCodec.serialize(source, 0L, b);
         int body = 8 + 8 + 4 + MarketConfig.ALL_MARKETS.length * (4 + 4 + 4) + 8 + 4;
-        assertEquals("envelope + body + ledger header + one record + log time",
-                20 + body + 9 + com.match.application.engine.DurableCommandLedger.RECORD_BYTES + 8, len);
+        assertEquals("envelope + body + ledger header + one record + time trailer",
+                20 + body + 9 + com.match.application.engine.DurableCommandLedger.RECORD_BYTES
+                        + MarketConfig.ALL_MARKETS.length * SnapshotCodec.BOOK_CLOCK_LENGTH
+                        + SnapshotCodec.TIME_TRAILER_FIXED_LENGTH, len);
         assertEquals(SnapshotCodec.DURABLE_MAGIC, b.getLong(0));
         assertEquals(SnapshotCodec.ENVELOPE_V3, b.getInt(8));
         Engine restored = com.match.application.engine.TestEngines.withCompiledMarkets();

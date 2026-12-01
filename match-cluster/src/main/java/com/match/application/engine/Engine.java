@@ -876,8 +876,7 @@ public class Engine {
         // Stamp the market-data book version BEFORE processing so every state
         // this command publishes carries it. max(current+1, logPosition) is
         // deterministic across replicas (same log) and never regresses across
-        // restarts/failovers even though the version itself is not part of the
-        // engine snapshot (the next command jumps it to the live log position).
+        // restarts/failovers; the version and the time ride the snapshot's time trailer.
         engine.setBookVersion(Math.max(engine.getBookVersion() + 1, currentLogPosition));
         // The book's cluster time rides with its version: the (clamped) time of this command.
         engine.setBookTime(timestamp);
@@ -1608,25 +1607,19 @@ public class Engine {
     }
 
     /**
-     * After a snapshot restore, label every configured market's restored
-     * state with the snapshot position {@code p} and publish it past the dirty gate. Without it a market
-     * with no command since the restore publishes book version 0 (the version is not in the snapshot)
-     * and, on the array engine, an empty top, so every resnapshot of that market sends nothing.
+     * After a snapshot restore, publish every configured market's restored top of book past the dirty gate,
+     * labelled with the book version and book time the image recorded (the snapshot's time trailer). A member
+     * that never restarted holds the same pair for a market without a command since the snapshot, so a restored
+     * leader and a never-restarted one publish a quiet market identically. Without the republish the array
+     * engine's published top stays empty until the market's next command.
      *
-     * <p>Egress only. The book version has no reader other than {@link #acceptOrder}'s
-     * {@code max(current + 1, logPosition)} and the publish path; every command after the restore sits
-     * at a log position above {@code p}, so that {@code max} gives it the command's position on every
-     * replica, restored or not. Neither the version nor the published top is serialised by the
-     * snapshot codec.</p>
+     * <p>Egress only: the version and the time are already restored by the codec; this changes neither.</p>
      *
      * @return the number of market engines republished
      */
-    public int republishRestoredBooks(long p) {
+    public int republishRestoredBooks() {
         int n = 0;
         for (MatchingEngine e : engines.values()) {
-            e.setBookVersion(Math.max(e.getBookVersion(), p));
-            // As the version is the snapshot position, the time is the snapshot's log time.
-            e.setBookTime(Math.max(e.getBookTime(), logTime));
             e.republishTopOfBook();
             n++;
         }

@@ -14,7 +14,7 @@ final class LaunchModeServices {
 
     /**
      * A hand-built v9 body (through the omsMap count) as the current behaviour-1 writer frames it: the empty v1
-     * ledger block, the log time (0), then envelope 3 with its length and CRC32C.
+     * ledger block, the time trailer (no book clocks, log time 0), then envelope 3 with its length and CRC32C.
      */
     static byte[] envelopeV3(final byte[] body) {
         final org.agrona.ExpandableArrayBuffer b = new org.agrona.ExpandableArrayBuffer();
@@ -25,7 +25,9 @@ final class LaunchModeServices {
         b.putInt(p + 1, 1);
         b.putInt(p + 5, 0);
         p += 9;
-        b.putLong(p, 0L); // the log time trailer
+        b.putInt(p, 0); // the time trailer: no book clocks
+        p += 4;
+        b.putLong(p, 0L); // and log time 0
         p += SnapshotCodec.LOG_TIME_LENGTH;
         final byte[] payload = java.util.Arrays.copyOfRange(b.byteArray(), 20, p);
         final java.util.zip.CRC32C crc = new java.util.zip.CRC32C();
@@ -38,13 +40,29 @@ final class LaunchModeServices {
     }
 
     /**
-     * The replicated state of a sealed image without its log time: the payload minus the trailer (the envelope header,
-     * whose CRC covers the trailer, is dropped too). Two members that applied the same commands but not the same
-     * timer or term entries hold equal state and different log times.
+     * The replicated state of a sealed image without its log time: the payload minus its last field (the envelope
+     * header, whose CRC covers it, is dropped too); the book clocks stay. Two members that applied the same commands
+     * but not the same timer or term entries hold equal state and different log times.
      */
     static byte[] stateWithoutLogTime(final byte[] image) {
         return java.util.Arrays.copyOfRange(image, SnapshotCodec.ENVELOPE_HEADER_LENGTH,
                 image.length - SnapshotCodec.LOG_TIME_LENGTH);
+    }
+
+    /** {@code image} with its log time (the last payload field) set to {@code logTime} and its CRC32C resealed. */
+    static byte[] withLogTime(final byte[] image, final long logTime) {
+        final byte[] out = image.clone();
+        final org.agrona.concurrent.UnsafeBuffer b = new org.agrona.concurrent.UnsafeBuffer(out);
+        b.putLong(out.length - SnapshotCodec.LOG_TIME_LENGTH, logTime);
+        final java.util.zip.CRC32C crc = new java.util.zip.CRC32C();
+        crc.update(out, SnapshotCodec.ENVELOPE_HEADER_LENGTH, out.length - SnapshotCodec.ENVELOPE_HEADER_LENGTH);
+        b.putInt(SnapshotCodec.ENVELOPE_CRC_OFFSET, (int) crc.getValue());
+        return out;
+    }
+
+    /** The log time a sealed image recorded (its last payload field). */
+    static long logTimeOf(final byte[] image) {
+        return new org.agrona.concurrent.UnsafeBuffer(image).getLong(image.length - SnapshotCodec.LOG_TIME_LENGTH);
     }
 
     /** Run {@code r} with System.err captured; return what was printed. */

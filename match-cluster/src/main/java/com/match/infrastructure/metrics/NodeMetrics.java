@@ -167,6 +167,34 @@ public final class NodeMetrics {
         return (long) LOG_POSITION.getAcquire(this);
     }
 
+    // The monotone log time clamp. One writer (the service thread); the counter is written only on a clamped
+    // entry and the lag only when it changes, so an unclamped entry costs one plain read.
+    private volatile long logTimeClampedTotal;
+    private volatile long logTimeClampLag;
+
+    /**
+     * Service thread only: the clamp of the entry just applied, {@code logTime - rawTimestamp} (0 when the entry's
+     * own timestamp became the log time; positive when the leader stamped it behind the log time).
+     */
+    public void recordLogTimeClamp(long lag) {
+        if (lag > 0) {
+            logTimeClampedTotal = logTimeClampedTotal + 1;
+        }
+        if (lag != logTimeClampLag) {
+            logTimeClampLag = lag;
+        }
+    }
+
+    /** Entries whose raw cluster timestamp was below the log time and was clamped up to it. */
+    public long logTimeClampedTotal() {
+        return logTimeClampedTotal;
+    }
+
+    /** Log time minus the raw timestamp of the last applied entry, in cluster time units (0 = not clamped). */
+    public long logTimeClampLag() {
+        return logTimeClampLag;
+    }
+
     public void setRole(int roleOrdinal) {
         this.role = roleOrdinal;
     }

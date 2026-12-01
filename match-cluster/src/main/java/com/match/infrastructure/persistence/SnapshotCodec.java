@@ -60,10 +60,19 @@ import java.util.Arrays;
  * <p><b>Note for future tails:</b> every optional block starts with a distinct marker byte:
  * 1 config, 3 identity, 2 ledger v1, 4 ledger v2.</p>
  *
- * <p><b>Log time (envelopes 3 and 4).</b> The payload ends with {@code [logTime : long]}, the engine's monotone
- * log time ({@link Engine#logTime()}), after the ledger block. Envelope 3 is the envelope-1 body plus that trailer
- * (behaviour 1), envelope 4 the envelope-2 body plus that trailer (behaviour 2). Envelopes 1 and 2 are retired (a
- * clean genesis): an image without the log time cannot restore a member that clamps like the others.</p>
+ * <p><b>Time trailer (envelopes 3 and 4).</b> The payload ends, after the ledger block, with</p>
+ * <pre>
+ *   repeat numBookClocks:              // one per market engine, ASCENDING marketId
+ *     [marketId : int][bookVersion : long][bookTime : long]
+ *   [numBookClocks : int]
+ *   [logTime : long]                   // the engine's monotone log time ({@link Engine#logTime()})
+ * </pre>
+ * <p>read from the end backwards ({@link #timeTrailerLength}). A book clock is the market's book version and book
+ * cluster time ({@link MatchingEngine#getBookVersion()}, {@link MatchingEngine#getBookTime()}), so a restored
+ * member publishes a quiet market with the version and time a member that never restarted publishes. Envelope 3
+ * is the envelope-1 body plus the trailer (behaviour 1), envelope 4 the envelope-2 body plus the trailer
+ * (behaviour 2). Envelopes 1 and 2 are retired (a clean genesis): an image without the trailer cannot restore a
+ * member that clamps and labels its books like the others.</p>
  *
  * <p><b>Behaviour 2:</b> at a recorded behaviour >= 2 the image is ALWAYS envelope
  * version 4 and its payload is the positional body (omsMap section included), the config block,
@@ -104,8 +113,12 @@ public final class SnapshotCodec {
     /** Envelope versions this build writes: 3 = the envelope-1 body + log time, 4 = the envelope-2 body + log time. */
     static final int ENVELOPE_V3 = 3;
     static final int ENVELOPE_V4 = 4;
-    /** The log time trailer at the end of an envelope-3 or envelope-4 payload. */
+    /** The log time, the last field of an envelope-3 or envelope-4 payload. */
     static final int LOG_TIME_LENGTH = 8;
+    /** The fixed end of the time trailer: the book clock count and the log time. */
+    static final int TIME_TRAILER_FIXED_LENGTH = 4 + LOG_TIME_LENGTH;
+    /** One book clock: marketId, bookVersion, bookTime. */
+    static final int BOOK_CLOCK_LENGTH = 4 + 8 + 8;
     /** Envelope header: magic (8), version (4), payload length (4), CRC32C (4); the payload follows. */
     static final int ENVELOPE_HEADER_LENGTH = 20;
     /** Offset of the payload length inside the envelope header. */
@@ -168,7 +181,8 @@ public final class SnapshotCodec {
      * allocation.
      *
      * <p>The payload is a function of replicated state only (books, generators, the sorted omsMap, the
-     * normalized config, identity and ledger; no log position, no wall clock, no member id), so two healthy
+     * normalized config, identity, ledger and the time trailer, whose book versions are log positions of
+     * applied commands; not the snapshot's own position, no wall clock, no member id), so two healthy
      * members that snapshot at one log position produce the same value. It is telemetry: 32 bits, so two
      * different states collide with probability 2^-32 per comparison.</p>
      *
@@ -413,7 +427,8 @@ public final class SnapshotCodec {
             // and so is the envelope: a bare image is never written, so the reader can refuse one.
             pos = engine.commandLedger().write(dst, pos);
         }
-        // The log time ends the payload (envelopes 3 and 4).
+        // The time trailer ends the payload (envelopes 3 and 4): the book clocks, their count, the log time.
+        pos = writeBookClocks(engine, dst, pos);
         dst.putLong(pos, engine.logTime());
         pos += LOG_TIME_LENGTH;
         {
@@ -491,14 +506,20 @@ public final class SnapshotCodec {
             if ((int)crc.getValue()!=src.getInt(offset+ENVELOPE_CRC_OFFSET)) throw new IllegalStateException("Corrupt durable snapshot");
             offset+=20; length-=20;
         }
-        if (length < LOG_TIME_LENGTH) {
+        if (length < TIME_TRAILER_FIXED_LENGTH) {
             throw new IllegalStateException("[SNAPSHOT] envelope " + expectedEnvelopeVersion + " payload of " + length
-                    + " bytes has no log time (corrupt snapshot)");
+                    + " bytes has no time trailer (corrupt snapshot)");
         }
-        // The log time trailer; every block before it ends at `end`.
+        // The time trailer, read from the end; every block before it ends at `end`.
         final long logTime = src.getLong(offset + length - LOG_TIME_LENGTH);
+        final int bookClockCount = src.getInt(offset + length - TIME_TRAILER_FIXED_LENGTH);
+        if (bookClockCount < 0
+                || (long) bookClockCount * BOOK_CLOCK_LENGTH > length - TIME_TRAILER_FIXED_LENGTH) {
+            throw new IllegalStateException("[SNAPSHOT] book clock count " + bookClockCount + " out of range"
+                    + " (corrupt snapshot)");
+        }
         int pos = offset;
-        final int end = offset + length - LOG_TIME_LENGTH;
+        final int end = offset + length - TIME_TRAILER_FIXED_LENGTH - bookClockCount * BOOK_CLOCK_LENGTH;
 
         final long orderIdGen = src.getLong(pos);
         pos += 8;
@@ -804,9 +825,81 @@ public final class SnapshotCodec {
             engine.commandLedger().clear();
         }
         if (durableEnvelope && pos!=end) throw new IllegalStateException("Durable snapshot has trailing bytes");
+        restoreBookClocks(src, end, bookClockCount, engine, enginesWereEmpty);
         engine.restoreLogTime(logTime);
         return new Decoded(orderIdGen, tradeIdGen, timerCorrelationId, timerPresent,
-                rejected, pos + LOG_TIME_LENGTH - originalOffset, engineConfigPresent, identityPresent);
+                rejected, offset + length - originalOffset, engineConfigPresent, identityPresent);
+    }
+
+    /** Write one book clock per market engine, ascending marketId, then their count. */
+    private static int writeBookClocks(final Engine engine, final MutableDirectBuffer dst, int pos) {
+        final Int2ObjectHashMap<MatchingEngine> engines = engine.getEngines();
+        final int[] ids = new int[engines.size()];
+        int n = 0;
+        final Int2ObjectHashMap<MatchingEngine>.KeyIterator keys = engines.keySet().iterator();
+        while (keys.hasNext()) {
+            ids[n++] = keys.nextInt();
+        }
+        Arrays.sort(ids);
+        for (final int id : ids) {
+            final MatchingEngine me = engines.get(id);
+            dst.putInt(pos, id);
+            pos += 4;
+            dst.putLong(pos, me.getBookVersion());
+            pos += 8;
+            dst.putLong(pos, me.getBookTime());
+            pos += 8;
+        }
+        dst.putInt(pos, ids.length);
+        return pos + 4;
+    }
+
+    /**
+     * Restore the book clocks once the engines exist. Strictly ascending marketIds; on a config-built engine
+     * set (the production path) the clocks name exactly the engines, anything else is a corrupt image. Around
+     * test-factory engines (the removed legacy mode) a clock of an unknown market is skipped, as its book is.
+     */
+    private static void restoreBookClocks(final DirectBuffer src, int pos, final int count, final Engine engine,
+                                          final boolean enginesWereEmpty) {
+        int previous = Integer.MIN_VALUE;
+        for (int i = 0; i < count; i++) {
+            final int marketId = src.getInt(pos);
+            final long bookVersion = src.getLong(pos + 4);
+            final long bookTime = src.getLong(pos + 12);
+            pos += BOOK_CLOCK_LENGTH;
+            if (i > 0 && marketId <= previous) {
+                throw new IllegalStateException("[SNAPSHOT] book clocks not strictly ascending at " + i
+                        + " (market " + marketId + ") (corrupt snapshot)");
+            }
+            previous = marketId;
+            final MatchingEngine me = engine.getEngine(marketId);
+            if (me == null) {
+                if (enginesWereEmpty) {
+                    throw new IllegalStateException("[SNAPSHOT] book clock for market " + marketId
+                            + " without a market engine (corrupt snapshot)");
+                }
+                continue;
+            }
+            me.setBookVersion(bookVersion);
+            me.setBookTime(bookTime);
+        }
+        if (enginesWereEmpty && count != engine.getEngines().size()) {
+            throw new IllegalStateException("[SNAPSHOT] " + count + " book clock(s) for "
+                    + engine.getEngines().size() + " market engine(s) (corrupt snapshot)");
+        }
+    }
+
+    /**
+     * The length of the time trailer at the end of a sealed image of {@code imageLength} bytes: the book clocks,
+     * their count and the log time. The blocks before it end at {@code imageLength - timeTrailerLength}.
+     */
+    static int timeTrailerLength(final DirectBuffer image, final int imageLength) {
+        return TIME_TRAILER_FIXED_LENGTH + image.getInt(imageLength - TIME_TRAILER_FIXED_LENGTH) * BOOK_CLOCK_LENGTH;
+    }
+
+    /** {@link #timeTrailerLength(DirectBuffer, int)} of a whole image. */
+    static int timeTrailerLength(final byte[] image) {
+        return timeTrailerLength(new org.agrona.concurrent.UnsafeBuffer(image), image.length);
     }
 
     /**

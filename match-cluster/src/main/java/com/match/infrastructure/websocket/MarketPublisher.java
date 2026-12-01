@@ -171,6 +171,9 @@ public class MarketPublisher implements MarketEventHandler {
     // Test seam EMPTY_BOOK_VERSION_GUARD: package-private, never written by main code.
     // Off = an empty book with book version 0 is published too (a BookSnapshot with version 0).
     boolean emptyBookVersionGuard = true;
+    // Test seam BOOK_CLUSTER_TIME: package-private, never written by main code. Off = the book frames' clusterTimeMs
+    // takes the publisher's wall clock (one frame with two clocks of one kind, the defect v13 removes).
+    boolean bookClusterTime = true;
 
     // Diagnostic counters
     private long flushCount = 0;
@@ -731,7 +734,7 @@ public class MarketPublisher implements MarketEventHandler {
         long collectedBidVersion = engine.getCollectedBidVersion();
         long collectedAskVersion = engine.getCollectedAskVersion();
         long collectedBookVersion = engine.getCollectedBookVersion();
-        long collectedBookTime = engine.getCollectedBookTime();
+        long collectedBookTime = bookClusterTime ? engine.getCollectedBookTime() : System.currentTimeMillis();
 
         boolean changed = (collectedBidVersion != lastBidVersion) ||
                           (collectedAskVersion != lastAskVersion);

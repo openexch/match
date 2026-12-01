@@ -34,7 +34,9 @@ public class LegacyLaneClosedTest {
                 assertTrue("template " + (i + 1) + ": no journal", r.send(legacy[i]).isEmpty());
                 assertEquals("template " + (i + 1) + ": counted", i + 1, DurableLedgerProbe.legacyLaneRejects(r.r.demuxer));
             }
-            assertArrayEquals("books, omsMap, ledger and generators unchanged", before, r.r.snapshot());
+            // the refused frames are log entries: they move the log time and nothing else
+            assertArrayEquals("books, omsMap, ledger and generators unchanged",
+                    LaunchModeServices.stateWithoutLogTime(before), LaunchModeServices.stateWithoutLogTime(r.r.snapshot()));
             assertEquals(gen, r.engine().getOrderIdGenerator());
             assertEquals("the durable leg still rests", 1, resting(r.engine()));
             assertEquals(0, r.r.demuxer.decodeRejectCount());

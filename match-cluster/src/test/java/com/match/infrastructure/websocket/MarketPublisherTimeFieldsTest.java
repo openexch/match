@@ -47,14 +47,22 @@ public class MarketPublisherTimeFieldsTest {
         }
     }
 
-    /** A restored book is labelled with the snapshot's log time, as its version is the snapshot position. */
+    /**
+     * A restored book carries the time of its last change, recorded in the image, not the snapshot's log time: a
+     * member that never restarted publishes the same time for it.
+     */
     @Test
-    public void aRestoredBookCarriesTheLogTimeOfItsSnapshot() {
+    public void aRestoredBookCarriesTheTimeOfItsLastChange() {
         for (final String impl : new String[] {"array", "direct"}) {
+            final Engine live = TestEngines.withCompiledMarkets(impl);
+            rest(live, 64, T1, 1, 60_000);
+            live.advanceLogTime(T2); // a later entry moved the log time past the book's last change
+            final org.agrona.ExpandableArrayBuffer image = new org.agrona.ExpandableArrayBuffer();
+            final int length = com.match.infrastructure.persistence.SnapshotCodec.serialize(live, 0L, image);
             final Engine engine = TestEngines.withCompiledMarkets(impl);
-            rest(engine, 64, T1, 1, 60_000);
-            engine.restoreLogTime(T2); // later entries moved the log time past the book's last change
-            engine.republishRestoredBooks(4_096);
+            com.match.infrastructure.persistence.SnapshotCodec.deserialize(image, 0, length, engine);
+            assertEquals(impl + ": the log time rode the image", T2, engine.logTime());
+            engine.republishRestoredBooks();
             final MarketPublisher pub = new MarketPublisher(MARKET, "BTC-USD", null);
             final Capture bc = new Capture();
             pub.setMatchingEngine(engine.getEngine(MARKET));
@@ -64,7 +72,10 @@ public class MarketPublisherTimeFieldsTest {
             final long wall1 = System.currentTimeMillis();
             final List<byte[]> book = bc.of(BookSnapshotDecoder.TEMPLATE_ID);
             assertEquals(impl + ": one snapshot", 1, book.size());
-            assertBookTimes("BookSnapshot", book.get(0), T2, wall0, wall1);
+            assertBookTimes("BookSnapshot", book.get(0), T1, wall0, wall1);
+            final BookSnapshotDecoder d = new BookSnapshotDecoder().wrapAndApplyHeader(new UnsafeBuffer(book.get(0)), 0,
+                    new MessageHeaderDecoder());
+            assertEquals(impl + ": and its version", 64, d.bookVersion());
         }
     }
 
@@ -123,28 +134,34 @@ public class MarketPublisherTimeFieldsTest {
         assertEquals("OrderStatusBatch.orders.clusterTimeMs", T2, st.orders().next().clusterTimeMs());
     }
 
-    /** Control: a book frame whose cluster field holds the wall clock is reported by name. */
+    /**
+     * Control: a publisher that stamps its wall clock into the book frames' cluster field (the BOOK_CLUSTER_TIME seam
+     * off, the defect v13 removes) fails the check by name, on the snapshot and on the delta.
+     */
     @Test
-    public void controlAWallClockInTheClusterFieldIsNamed() {
+    public void controlAPublisherThatStampsTheWallClockIsNamed() {
         final Engine engine = TestEngines.withCompiledMarkets();
         final MarketPublisher pub = new MarketPublisher(MARKET, "BTC-USD", null);
+        pub.bookClusterTime = false;
         final Capture bc = new Capture();
         pub.setMatchingEngine(engine.getEngine(MARKET));
         pub.setBroadcaster(bc);
         final long wall0 = System.currentTimeMillis();
         rest(engine, 64, T1, 1, 60_000);
         pub.flushBuffers();
+        rest(engine, 192, T2, 2, 60_010);
+        pub.flushBuffers();
         final long wall1 = System.currentTimeMillis();
 
-        final byte[] frame = bc.of(BookSnapshotDecoder.TEMPLATE_ID).get(0).clone();
-        final UnsafeBuffer b = new UnsafeBuffer(frame);
-        final MessageHeaderDecoder h = new MessageHeaderDecoder().wrap(b, 0);
-        final int at = h.encodedLength() + BookSnapshotDecoder.clusterTimeMsEncodingOffset();
-        b.putLong(at, wall1);
-        final AssertionError e = assertThrows(AssertionError.class,
-                () -> assertBookTimes("BookSnapshot", frame, T1, wall0, wall1));
-        assertTrue(e.getMessage(), e.getMessage().startsWith(
-                "BookSnapshot.clusterTimeMs is the wall clock (" + wall1 + "), expected the book's cluster time " + T1));
+        final List<byte[]> book = bc.of(BookSnapshotDecoder.TEMPLATE_ID, BookDeltaDecoder.TEMPLATE_ID);
+        assertEquals("a snapshot, then a delta", 2, book.size());
+        final AssertionError snapshot = assertThrows(AssertionError.class,
+                () -> assertBookTimes("BookSnapshot", book.get(0), T1, wall0, wall1));
+        assertTrue(snapshot.getMessage(), snapshot.getMessage().startsWith("BookSnapshot.clusterTimeMs is the wall clock ("));
+        assertTrue(snapshot.getMessage(), snapshot.getMessage().endsWith("expected the book's cluster time " + T1));
+        final AssertionError delta = assertThrows(AssertionError.class,
+                () -> assertBookTimes("BookDelta", book.get(1), T2, wall0, wall1));
+        assertTrue(delta.getMessage(), delta.getMessage().startsWith("BookDelta.clusterTimeMs is the wall clock ("));
     }
 
     // ---------------------------------------------------------------------------------------------- helpers

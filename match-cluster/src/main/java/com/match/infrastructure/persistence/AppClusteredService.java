@@ -141,6 +141,9 @@ public class AppClusteredService implements ClusteredService {
 
     // Control seam for MatchLogTimeMonotoneTest: false hands the raw entry timestamp on (the defect the clamp fixes).
     boolean logTimeClamp = true;
+    // Control seam for the scaling test (ScalingInvarianceCorpusTest): false adds MARKET_DATA_FLUSH_INTERVAL_MS to
+    // cluster time unconverted (the site before ClusterTime), which is wrong on any unit but milliseconds.
+    boolean flushIntervalInClusterUnits = true;
 
     /** Set by {@code ClusterConfig.create} before launch: the configured cluster time unit, cross-checked at the bind. */
     void clusterTimeUnit(final com.openexchange.cluster.time.ClusterTimeUnitSetting setting) {
@@ -183,7 +186,8 @@ public class AppClusteredService implements ClusteredService {
             haltClusterTime("[CLUSTER-TIME] " + unsupported.getMessage() + " (" + source + ")");
             return;
         }
-        marketDataFlushInterval = bound.millis(MARKET_DATA_FLUSH_INTERVAL_MS);
+        marketDataFlushInterval = flushIntervalInClusterUnits ? bound.millis(MARKET_DATA_FLUSH_INTERVAL_MS)
+                : MARKET_DATA_FLUSH_INTERVAL_MS;
         clusterTime = bound;
         clusterTimeSource = source;
         System.out.println("[CLUSTER-TIME] bound " + reported + " from the " + source);
@@ -200,14 +204,32 @@ public class AppClusteredService implements ClusteredService {
     /** Log the text, mark the node not ready, run the FATAL seam (exit 1); throws so the caller latches the fault. */
     private void haltClusterTime(final String text) {
         System.err.println("FATAL " + text);
-        readiness.unavailable("cluster-time-unit");
+        namedHaltReason = "cluster-time-unit";
+        readiness.unavailable(namedHaltReason);
         failFast.run();
-        throw new IllegalStateException(text);
+        throw new ClusterTimeHalt(text);
     }
 
-    /** The entry's time: {@code max(logTime, timestamp)} through the engine (the control seam passes it raw). */
+    /** A {@code [CLUSTER-TIME]} halt: already logged and already ran the FATAL seam (the callback only latches it). */
+    static final class ClusterTimeHalt extends IllegalStateException {
+        private static final long serialVersionUID = 1L;
+
+        ClusterTimeHalt(final String text) {
+            super(text);
+        }
+    }
+
+    /**
+     * The entry's time: {@code max(logTime, timestamp)} through the engine (the control seam passes it raw). The
+     * clamp is recorded for {@code match_log_time_clamped_total} and {@code match_log_time_clamp_lag}.
+     */
     private long logTime(final long timestamp) {
-        return logTimeClamp ? engine.advanceLogTime(timestamp) : timestamp;
+        if (!logTimeClamp) {
+            return timestamp;
+        }
+        final long logTime = engine.advanceLogTime(timestamp);
+        nodeMetrics.recordLogTimeClamp(logTime - timestamp);
+        return logTime;
     }
 
     /**
@@ -769,11 +791,10 @@ public class AppClusteredService implements ClusteredService {
         // Load snapshot if available. cluster.logPosition() is the snapshot's position here (see
         // startDurability), the P of the restored-book republish.
         if (snapshotImage != null) {
+            // The container read the unit from the snapshot before onStart and the restore step binds it; without
+            // a snapshot the first term event, which precedes every session message and timer, binds it.
             restoreSnapshot(com.openexchange.cluster.SnapshotImageReader.of(snapshotImage), cluster.idleStrategy(),
-                    cluster.logPosition());
-            // The container read the unit from the snapshot before onStart; without a snapshot the first term
-            // event, which precedes every session message and timer, binds it.
-            bindClusterTime(cluster.timeUnit(), "snapshot");
+                    cluster.logPosition(), cluster.timeUnit());
         }
 
         // The container restored the sessions open at the snapshot before onStart,
@@ -1872,25 +1893,28 @@ public class AppClusteredService implements ClusteredService {
     }
 
     /**
-     * The onStart restore step: {@link #loadSnapshot}, then every configured
-     * market's book version is raised to {@code snapshotPosition} and its top of book published past the
-     * dirty gate. Without the republish a restored node publishes book version 0 and, on the array engine,
-     * an empty top for every market without a command since the restore, so its resnapshots send nothing
-     * for a quiet market. Egress only: no replicated state, no snapshot bytes, no log entry. Not reached at
-     * genesis (no snapshot: every version derives from commands). Package-private for the restore tests.
+     * The onStart restore step: {@link #loadSnapshot} (which restores every market's book version and book time
+     * from the image), the bind of the cluster time unit the container read from the snapshot (a mismatch halts
+     * here, R1.6), then every configured market's top of book is published past the dirty gate. Without the
+     * republish a restored array engine publishes an empty top for every market without a command since the
+     * restore, so its resnapshots send nothing for a quiet market. Egress only: no replicated state, no snapshot
+     * bytes, no log entry. Not reached at genesis (no snapshot). Package-private for the restore tests.
      *
      * <p>A verified load stamps {@code snapshotPosition} and the image's state hash: the bytes some member wrote
      * at that position, so a restarted member keeps reporting the pair its peers report. The snapshot age is
      * not stamped; this member took no snapshot.</p>
      */
     void restoreSnapshot(final com.openexchange.cluster.SnapshotImageReader.Source snapshotImage,
-                         final org.agrona.concurrent.IdleStrategy idleStrategy, final long snapshotPosition) {
+                         final org.agrona.concurrent.IdleStrategy idleStrategy, final long snapshotPosition,
+                         final java.util.concurrent.TimeUnit snapshotTimeUnit) {
         final long stateHash = loadSnapshot(snapshotImage, idleStrategy);
+        // The unit the container read from the snapshot: bound (or the member halts) before anything else runs.
+        bindClusterTime(snapshotTimeUnit, "snapshot");
         nodeMetrics.stampSnapshotState(snapshotPosition, stateHash);
         if (restoreRepublish) {
-            final int markets = engine.republishRestoredBooks(snapshotPosition);
+            final int markets = engine.republishRestoredBooks();
             System.out.println("[SNAPSHOT] republished the restored top of book of " + markets
-                    + " market(s) at bookVersion >= " + snapshotPosition);
+                    + " market(s) with the book versions and times of the image at " + snapshotPosition);
         }
     }
 
@@ -1967,8 +1991,12 @@ public class AppClusteredService implements ClusteredService {
 
     private void failApplicationCallback() {
         applicationCallbackFailed = true;
-        readiness.unavailable("application-callback-failed");
+        // A named halt keeps its own reason: NodeReadiness keeps only the last one it was given.
+        readiness.unavailable(namedHaltReason != null ? namedHaltReason : "application-callback-failed");
     }
+
+    // The readiness reason of a named halt (cluster-time-unit) that the callback failure must not overwrite.
+    private volatile String namedHaltReason;
 
     @Override
     public void onSessionOpen(final ClientSession session, final long timestamp) {
@@ -2054,6 +2082,9 @@ public class AppClusteredService implements ClusteredService {
             publishRecorded();
         } catch (final PrincipalLessSessionException halted) {
             throw halted; // R0 already logged, fenced and ran failFast
+        } catch (final ClusterTimeHalt halted) {
+            failApplicationCallback(); // latched; the halt already logged and ran failFast
+            throw halted;
         } catch (RuntimeException | Error failure) {
             failApplicationCallback();
             System.err.println("FATAL command application failure: logPosition="

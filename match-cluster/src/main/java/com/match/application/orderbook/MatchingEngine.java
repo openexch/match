@@ -166,10 +166,9 @@ public interface MatchingEngine {
      * for client-side stitching (a client can buffer deltas, fetch a snapshot, and replay the
      * deltas whose {@code fromVersion} continues the snapshot's version).
      *
-     * <p>The version is not in the snapshot. It is deterministic across replicas from the first command
-     * after a restore; until then a restored node labels the restored state with the snapshot position
-     * ({@code Engine.republishRestoredBooks}), a node that ran through the log with the
-     * position of the market's last command, and no version labels two different states.</p>
+     * <p>The version is in the snapshot (the time trailer's book clocks), so a restored node and a node that
+     * ran through the log hold the same version for every market: the log position of the market's last
+     * command (0 for a market never touched).</p>
      */
     void setBookVersion(long version);
 
@@ -181,9 +180,9 @@ public interface MatchingEngine {
 
     /**
      * Writer thread: the cluster time of the book, stamped with its version. It is the engine's clamped log time
-     * of the command that set the version (a restored book: the log time of the snapshot), deterministic across
-     * replicas exactly as the version is, and published with the top of book (BookSnapshot and BookDelta
-     * {@code clusterTimeMs}). Not in the snapshot.
+     * of the command that set the version, deterministic across replicas exactly as the version is, and
+     * published with the top of book (BookSnapshot and BookDelta {@code clusterTimeMs}). In the snapshot with the
+     * version (the time trailer's book clocks).
      */
     void setBookTime(long clusterTime);
 

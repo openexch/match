@@ -76,7 +76,7 @@ final class EpochHelloNode {
 
     /** Restore through the onStart restore step at the stub cluster's log position (the snapshot position P). */
     EpochHelloNode restoreByOnStartStep(final byte[] image) {
-        s.restoreSnapshot(new OneShotSource(image), NoOpIdleStrategy.INSTANCE, cluster.logPosition);
+        s.restoreSnapshot(new OneShotSource(image), NoOpIdleStrategy.INSTANCE, cluster.logPosition, cluster.timeUnit());
         assertEquals(0, svc.failFast.get());
         return this;
     }
@@ -122,7 +122,10 @@ final class EpochHelloNode {
         s.roleChangeProbe = probe;
     }
 
-    /** One LIMIT CREATE through Engine.acceptOrder at log position {@code position} (ENG:855). */
+    /**
+     * One LIMIT CREATE through Engine.acceptOrder at log position {@code position} (ENG:855), at the cluster time
+     * as the service hands it (the monotone log time after the entry's timestamp).
+     */
     void create(final int market, final long position, final long omsOrderId, final OrderSide side, final double price) {
         final Engine e = svc.engine();
         e.setCurrentLogPosition(position);
@@ -134,7 +137,7 @@ final class EpochHelloNode {
         cmd.setTotalPrice(0L);
         cmd.setOrderSide(side);
         cmd.setOrderType(OrderType.LIMIT);
-        e.acceptOrder(market, Engine.CMD_CREATE, cmd, cluster.time);
+        e.acceptOrder(market, Engine.CMD_CREATE, cmd, e.advanceLogTime(cluster.time));
     }
 
     long bookVersion(final int market) {

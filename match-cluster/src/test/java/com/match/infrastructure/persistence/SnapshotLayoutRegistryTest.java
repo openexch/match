@@ -41,7 +41,7 @@ import static org.junit.Assert.assertTrue;
 
 /**
  * Snapshot layouts across builds. Committed images of both layouts this build carries (envelope 3 at behaviour 1,
- * envelope 4 at behaviour 2, each with the log time) are the fixtures: each equals a replay of its log, restores under this build, and the
+ * envelope 4 at behaviour 2, each with a non-zero time trailer: book clocks and log time) are the fixtures: each equals a replay of its log, restores under this build, and the
  * restored state is the state a replay reaches. The envelope-4 image also restores under a build that already knows
  * a next layout. The layout a build writes follows the recorded behaviour version, so two builds on one cluster
  * write the same bytes. A layout older than the previous one and an unknown envelope version are refused by name.
@@ -191,6 +191,48 @@ public class SnapshotLayoutRegistryTest {
                     () -> assertSameImage("envelope 4 moved", drifted, image2));
             assertTrue(drift.getMessage(), drift.getMessage().contains("envelope 4 moved: first difference at byte 40"));
         }
+    }
+
+    /**
+     * The committed images carry a non-zero time trailer: the log time of their last entry and a book clock (version,
+     * time) per market, the ones the replay holds; a restore puts every one of them back into the engine.
+     */
+    @Test
+    public void theCommittedImagesCarryANonZeroTimeTrailer() throws IOException {
+        try (Run two = behaviourTwo(); Run one = behaviourOne()) {
+            assertTimeTrailer("envelope 4", Files.readAllBytes(GOLDEN_2), two);
+            assertTimeTrailer("envelope 3", Files.readAllBytes(GOLDEN_1), one);
+        }
+    }
+
+    private static void assertTimeTrailer(final String what, final byte[] golden, final Run replayed) {
+        final UnsafeBuffer b = new UnsafeBuffer(golden);
+        final long logTime = b.getLong(golden.length - SnapshotCodec.LOG_TIME_LENGTH);
+        final int clocks = b.getInt(golden.length - SnapshotCodec.TIME_TRAILER_FIXED_LENGTH);
+        assertEquals(what + ": the log time of the last entry", replayed.timestamp - 1, logTime);
+        assertEquals(what + ": the replay's log time", replayed.engine().logTime(), logTime);
+        assertEquals(what + ": one book clock per market", replayed.engine().getEngines().size(), clocks);
+        assertTrue(what + ": markets", clocks >= 1);
+        int at = golden.length - SnapshotCodec.timeTrailerLength(golden);
+        int moved = 0;
+        try (Replica restored = restored(SnapshotCodec.LAYOUTS, golden)) {
+            assertEquals(what + ": restored log time", logTime, restored.h.engine.logTime());
+            for (int i = 0; i < clocks; i++) {
+                final int market = b.getInt(at);
+                final long version = b.getLong(at + 4);
+                final long time = b.getLong(at + 12);
+                at += SnapshotCodec.BOOK_CLOCK_LENGTH;
+                final com.match.application.orderbook.MatchingEngine live = replayed.engine().getEngine(market);
+                assertEquals(what + ": market " + market + " version", live.getBookVersion(), version);
+                assertEquals(what + ": market " + market + " time", live.getBookTime(), time);
+                assertEquals(what + ": restored version", version, restored.h.engine.getEngine(market).getBookVersion());
+                assertEquals(what + ": restored time", time, restored.h.engine.getEngine(market).getBookTime());
+                if (version > 0 && time > 0) {
+                    moved++;
+                }
+            }
+        }
+        assertTrue(what + ": a market with a non-zero book clock", moved >= 1);
     }
 
     @Test
