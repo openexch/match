@@ -2,6 +2,10 @@
 package com.match.infrastructure.persistence;
 
 import com.match.application.engine.BehaviourTwoHarness;
+import com.match.infrastructure.mejournal.generated.CommandOutcomeDecoder;
+import com.match.infrastructure.mejournal.generated.MessageHeaderDecoder;
+import com.match.infrastructure.mejournal.generated.TerminalDecoder;
+import com.match.infrastructure.mejournal.generated.TradeDecoder;
 import com.openexchange.cluster.auth.ClusterSessionClass;
 import io.aeron.cluster.client.AeronCluster;
 import org.agrona.CloseHelper;
@@ -48,16 +52,31 @@ import static com.match.infrastructure.persistence.TifFrames.market;
  * restart therefore maps to STOP, RECORDING. The one non-ME frame (a schema 3 v1 JournalTrade, scenario
  * {@code schema3_record}) is appended to member 0's last recording before its STOP and named in the MANIFEST.</p>
  *
- * <p>Harness runs are not byte-reproducible (cluster time, log positions), so the corpus is a recording, not a regenerated
- * fixture: {@code MeJournalCorpusCaptureTest} checks the SUMS and the MANIFEST's structural claims, never byte equality
- * with a fresh capture. Usage: {@code MeJournalCorpusCaptureTest#capture} with {@code -Dme.e1.capture.dir=<dir>} and
- * optionally {@code -Dme.e1.capture.scenarios=a,b} (a subset per JVM).</p>
+ * <p>The capture is byte-reproducible. A harness run varies in three things only, and the tool pins each: which member
+ * the election makes leader (so which member a scenario darkens or restarts), pinned by appointing member 0 leader;
+ * the market data flush timer, whose fires are log entries at wall-clock moments that shift every later log position,
+ * kept out of the capture by a flush period ({@link #FLUSH_INTERVAL_MS}) longer than any capture;
+ * and the cluster time of each log entry (wall clock), which the tool replaces in every Trade, Terminal and
+ * CommandOutcome with its canonical value: the k-th distinct cluster time of the scenario (ascending, over every
+ * member and epoch) becomes {@link #CANONICAL_TIME_BASE_US} + k * {@link #CANONICAL_TIME_STEP_US}. The map keeps
+ * order and equality, so the copies of one record stay byte-equal across members and the time never goes back on a
+ * stream; the MANIFEST states the rule. Log positions (egressSeq, appliedPosition) are a function of the scenario's
+ * command sequence and are kept as the ME wrote them.</p>
+ *
+ * <p>Usage: {@code MeJournalCorpusCaptureTest#capture} with {@code -Dme.e1.capture.dir=<dir>}, optionally
+ * {@code -Dme.e1.capture.scenarios=a,b} (a subset per JVM) and {@code -Dme.e1.capture.portBase=<port>} (default
+ * 27000; scenario i uses portBase + 300 (i + 1)). Two captures of the same commit are byte-identical.</p>
  */
 final class MeJournalCorpusCapture {
 
     static final long G = BehaviourTwoHarness.G;
     static final long G2 = 0x2234_5678_9ABC_DEF2L;
-    static final String MATCH_BASE_COMMIT = "421226c";
+    /** 2026-01-01T00:00:00.000123Z in epoch microseconds: not a whole millisecond, so a millisecond reader shows. */
+    static final long CANONICAL_TIME_BASE_US = 1_767_225_600_000_123L;
+    static final long CANONICAL_TIME_STEP_US = 1_000L;
+    static final int ME_JOURNAL_SCHEMA_VERSION = 2;
+    /** The market data flush period of a capture: one hour, longer than any capture runs. */
+    static final long FLUSH_INTERVAL_MS = 3_600_000L;
     static final List<String> SCENARIOS = List.of("plain_fill", "partial_cancel", "iceberg_slices", "replace", "ioc", "fok",
             "stop_child", "market_budget", "release", "fresh_config", "dark_node_hole", "regenesis", "schema3_record",
             "maker_sweep", "restart_rejournal");
@@ -81,6 +100,11 @@ final class MeJournalCorpusCapture {
 
         Run(final int portBase, final String name) throws InterruptedException {
             h = new MeClusterHarness(portBase, "e1-" + name);
+            // a fixed leader: the member a scenario darkens or restarts (the first live follower) is then always member 1
+            h.afterConfig = m -> m.cfg.consensusModuleContext().appointedLeaderId(0);
+            // no flush timer fires within a capture: a TimerEvent lands in the log at a wall-clock moment and would
+            // move every later log position (egressSeq, appliedPosition) by its 64 bytes
+            h.beforeLaunch = (m, s) -> s.marketDataFlushIntervalMs = FLUSH_INTERVAL_MS;
             for (int i = 0; i < logs.length; i++) {
                 logs[i] = new MemberLog();
             }
@@ -348,7 +372,7 @@ final class MeJournalCorpusCapture {
 
     // ------------------------------------------------------------------ output
 
-    static byte[] fjc(final MeClusterHarness.Member m, final MemberLog log) {
+    static byte[] fjc(final MeClusterHarness.Member m, final MemberLog log, final Map<Long, Long> canonicalTime) {
         final ByteArrayOutputStream out = new ByteArrayOutputStream();
         out.writeBytes(new byte[] {0x46, 0x4A, 0x43, 0x31});
         long ordinal = 0;
@@ -357,7 +381,7 @@ final class MeJournalCorpusCapture {
             out.write(1);
             i64(out, ordinal++);
             for (int f = rec[0]; f < rec[1]; f++) {
-                frame(out, m.frames.get(f));
+                frame(out, canonicalTime(m.frames.get(f), canonicalTime));
             }
             if (i == log.recordings.size() - 1) {
                 for (final byte[] extra : log.appended) {
@@ -367,6 +391,54 @@ final class MeJournalCorpusCapture {
             out.write(3);
         }
         return out.toByteArray();
+    }
+
+    /** The absolute offset of a record's cluster time, or -1 when the record carries none (or is not schema 4). */
+    static int clusterTimeOffset(final byte[] f) {
+        if (schema(f) != 4) {
+            return -1;
+        }
+        return switch (template(f)) {
+            case TradeDecoder.TEMPLATE_ID -> MessageHeaderDecoder.ENCODED_LENGTH + TradeDecoder.clusterTimeUsEncodingOffset();
+            case TerminalDecoder.TEMPLATE_ID -> MessageHeaderDecoder.ENCODED_LENGTH + TerminalDecoder.clusterTimeUsEncodingOffset();
+            case CommandOutcomeDecoder.TEMPLATE_ID ->
+                    MessageHeaderDecoder.ENCODED_LENGTH + CommandOutcomeDecoder.clusterTimeUsEncodingOffset();
+            default -> -1;
+        };
+    }
+
+    static long clusterTimeUs(final byte[] f) {
+        return new UnsafeBuffer(f).getLong(clusterTimeOffset(f), ByteOrder.LITTLE_ENDIAN);
+    }
+
+    /** Cluster time -> canonical time over every record of a scenario's members (see the class comment). */
+    static Map<Long, Long> canonicalTimes(final MeClusterHarness h) {
+        final TreeSet<Long> times = new TreeSet<>();
+        for (final MeClusterHarness.Member m : h.members) {
+            synchronized (m.frames) {
+                for (final byte[] f : m.frames) {
+                    if (clusterTimeOffset(f) >= 0) {
+                        times.add(clusterTimeUs(f));
+                    }
+                }
+            }
+        }
+        final Map<Long, Long> out = new TreeMap<>();
+        long k = 0;
+        for (final long t : times) {
+            out.put(t, CANONICAL_TIME_BASE_US + k++ * CANONICAL_TIME_STEP_US);
+        }
+        return out;
+    }
+
+    static byte[] canonicalTime(final byte[] f, final Map<Long, Long> canonicalTime) {
+        final int at = clusterTimeOffset(f);
+        if (at < 0) {
+            return f;
+        }
+        final byte[] copy = f.clone();
+        new UnsafeBuffer(copy).putLong(at, canonicalTime.get(clusterTimeUs(f)), ByteOrder.LITTLE_ENDIAN);
+        return copy;
     }
 
     private static void frame(final ByteArrayOutputStream out, final byte[] f) {
@@ -386,9 +458,15 @@ final class MeJournalCorpusCapture {
     static String manifest(final String name, final List<List<List<byte[]>>> members, final List<String> notes) {
         final StringBuilder sb = new StringBuilder();
         sb.append("scenario=").append(name).append('\n');
-        sb.append("match_commit=").append(MATCH_BASE_COMMIT).append(" (capture tool uncommitted on this base)\n");
+        sb.append("me_journal_schema=4 version=").append(ME_JOURNAL_SCHEMA_VERSION).append('\n');
+        sb.append("cluster_time_rule=the k-th distinct cluster time of the scenario (ascending, all members and epochs) is ")
+                .append(CANONICAL_TIME_BASE_US).append(" + k * ").append(CANONICAL_TIME_STEP_US)
+                .append(" epoch microseconds; log positions as the ME wrote them\n");
+        sb.append("leader_rule=member 0 appointed leader; the darkened or restarted follower is member 1\n");
+        sb.append("timer_rule=market data flush period ").append(FLUSH_INTERVAL_MS)
+                .append(" ms: no TimerEvent in the captured log\n");
         sb.append("boundary_rule=RECORDING at every member start, STOP at every member close (MeClusterHarness drains rings,"
-                + " not archives; review N-6)\n");
+                + " not archives)\n");
         sb.append(structure(members));
         for (final String n : notes) {
             sb.append("note=").append(n).append('\n');
@@ -559,7 +637,7 @@ final class MeJournalCorpusCapture {
      * three-member clusters); the SUMS is complete once every scenario is there.
      */
     static void capture(final Path out, final List<String> scenarios) throws Exception {
-        int port = 27_000;
+        int port = Integer.getInteger("me.e1.capture.portBase", 27_000);
         for (final String name : SCENARIOS) {
             port += 300;
             if (!scenarios.contains(name)) {
@@ -575,8 +653,9 @@ final class MeJournalCorpusCapture {
                     notes = r.notes;
                 }
                 r.close(); // stops every member (the STOP markers); idempotent with try-with-resources
+                final Map<Long, Long> canonicalTime = canonicalTimes(r.h);
                 for (int k = 0; k < MeClusterHarness.MEMBERS; k++) {
-                    fjcs.add(fjc(r.h.members[k], r.logs[k]));
+                    fjcs.add(fjc(r.h.members[k], r.logs[k], canonicalTime));
                 }
             }
             final List<List<List<byte[]>>> members = new ArrayList<>();

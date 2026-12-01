@@ -144,6 +144,10 @@ public class AppClusteredService implements ClusteredService {
     // Control seam for the scaling test (ScalingInvarianceCorpusTest): false adds MARKET_DATA_FLUSH_INTERVAL_MS to
     // cluster time unconverted (the site before ClusterTime), which is wrong on any unit but milliseconds.
     boolean flushIntervalInClusterUnits = true;
+    // Control seam for the E1 corpus capture (MeJournalCorpusCapture): the flush period in milliseconds, read at the
+    // bind. The flush timer's fires are log entries at wall-clock moments; a period longer than the capture keeps them
+    // out of its log, so the capture's log positions are a function of its commands.
+    long marketDataFlushIntervalMs = MARKET_DATA_FLUSH_INTERVAL_MS;
 
     /** Set by {@code ClusterConfig.create} before launch: the configured cluster time unit, cross-checked at the bind. */
     void clusterTimeUnit(final com.openexchange.cluster.time.ClusterTimeUnitSetting setting) {
@@ -186,8 +190,8 @@ public class AppClusteredService implements ClusteredService {
             haltClusterTime("[CLUSTER-TIME] " + unsupported.getMessage() + " (" + source + ")");
             return;
         }
-        marketDataFlushInterval = flushIntervalInClusterUnits ? bound.millis(MARKET_DATA_FLUSH_INTERVAL_MS)
-                : MARKET_DATA_FLUSH_INTERVAL_MS;
+        marketDataFlushInterval = flushIntervalInClusterUnits ? bound.millis(marketDataFlushIntervalMs)
+                : marketDataFlushIntervalMs;
         clusterTime = bound;
         clusterTimeSource = source;
         System.out.println("[CLUSTER-TIME] bound " + reported + " from the " + source);
