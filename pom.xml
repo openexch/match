@@ -32,9 +32,9 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <maven.compiler.source>21</maven.compiler.source>
         <maven.compiler.target>21</maven.compiler.target>
-        <cluster-kit.version>0.1.39-runtime.20261127.observability.gbf6bcd7</cluster-kit.version>
-        <aeron.version>1.53.1</aeron.version>
-        <agrona.version>2.6.0</agrona.version>
+        <cluster-kit.version>0.1.41-runtime.20261201.archiveboot.g3adec48</cluster-kit.version>
+        <aeron.version>1.54.3</aeron.version>
+        <agrona.version>2.7.2</agrona.version>
         <sbe.version>1.40.1</sbe.version>
         <disruptor.version>4.0.0</disruptor.version>
         <netty.version>4.2.18.Final</netty.version>

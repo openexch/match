@@ -439,7 +439,9 @@ final class MeClusterHarness implements AutoCloseable {
             }
             final org.agrona.concurrent.status.CountersReader counters =
                     cfg.consensusModuleContext().aeron().countersReader();
-            final int id = io.aeron.archive.status.RecordingPos.findCounterIdByRecording(counters, recordingId);
+            // since Aeron 1.54 the lookup takes this member's archive id (the counter names the archive it belongs to)
+            final int id = io.aeron.archive.status.RecordingPos.findCounterIdByRecording(counters, recordingId,
+                    cfg.archiveContext().archiveId());
             return new long[]{id < 0 ? -1 : counters.getCounterValue(id),
                     cfg.consensusModuleContext().commitPositionCounter().get()};
         }
