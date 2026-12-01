@@ -34,7 +34,7 @@ public class SnapshotCodecTest {
         ExpandableArrayBuffer buf = new ExpandableArrayBuffer();
         orig.setTradeIdGenerator(TRADE_ID_IN); int len = SnapshotCodec.serialize(orig, TIMER_ID_IN, buf);
 
-        Engine restored = com.match.application.engine.TestEngines.withCompiledMarkets();
+        Engine restored = Engine.deferredUntilConfig();
         SnapshotCodec.Decoded d = SnapshotCodec.deserialize(buf, 0, len, restored);
 
         assertEquals("orderId generator", orig.getOrderIdGenerator(), restored.getOrderIdGenerator());
@@ -75,12 +75,12 @@ public class SnapshotCodecTest {
         ExpandableArrayBuffer buf = new ExpandableArrayBuffer();
         orig.setTradeIdGenerator(TRADE_ID_IN); int len = SnapshotCodec.serialize(orig, TIMER_ID_IN, buf);
 
-        Engine e1 = com.match.application.engine.TestEngines.withCompiledMarkets();
+        Engine e1 = Engine.deferredUntilConfig();
         SnapshotCodec.Decoded d1 = SnapshotCodec.deserialize(buf, 0, len, e1);
         ExpandableArrayBuffer r1 = new ExpandableArrayBuffer();
         int lr1 = SnapshotCodec.serialize(e1, d1.timerCorrelationId, r1);
 
-        Engine e2 = com.match.application.engine.TestEngines.withCompiledMarkets();
+        Engine e2 = Engine.deferredUntilConfig();
         SnapshotCodec.Decoded d2 = SnapshotCodec.deserialize(r1, 0, lr1, e2);
         ExpandableArrayBuffer r2 = new ExpandableArrayBuffer();
         int lr2 = SnapshotCodec.serialize(e2, d2.timerCorrelationId, r2);
@@ -113,35 +113,6 @@ public class SnapshotCodecTest {
         assertEquals("nothing applied from the refused image", before, e.getOrderIdGenerator());
     }
 
-    /** An order that can't be restored (out-of-range price) must be reported — state loss is never silent. */
-    @Test
-    public void geometryMismatchIsLoud() {
-        ExpandableArrayBuffer bad = new ExpandableArrayBuffer();
-        int p = 0;
-        bad.putLong(p, 5);  p += 8;   // orderIdGen
-        bad.putLong(p, 1);  p += 8;   // tradeIdGen
-        bad.putInt(p, 1);   p += 4;   // numMarkets
-        bad.putInt(p, Engine.MARKET_BTC_USD); p += 4;
-        bad.putInt(p, 1);   p += 4;   // numBidOrders = 1
-        bad.putLong(p, 1);  p += 8;   // orderId
-        bad.putLong(p, 1);  p += 8;   // userId
-        bad.putLong(p, FixedPoint.fromDouble(200_000.0)); p += 8; // price ABOVE the $150k BTC ceiling
-        bad.putLong(p, FixedPoint.fromDouble(1.0)); p += 8;       // qty
-        bad.putInt(p, 0);   p += 4;   // numAskOrders = 0
-        bad.putLong(p, 0);  p += 8;   // timerCorrelationId
-        bad.putInt(p, 0);   p += 4;   // omsMapCount = 0
-        // Framed as the current writer frames it (empty v1 ledger, log time, envelope 3).
-        final byte[] image = LaunchModeServices.envelopeV3(Arrays.copyOf(bad.byteArray(), p));
-
-        Engine e = com.match.application.engine.TestEngines.withCompiledMarkets();
-        SnapshotCodec.Decoded d = SnapshotCodec.deserialize(new org.agrona.concurrent.UnsafeBuffer(image), 0,
-                image.length, e);
-
-        assertTrue("out-of-range order must be counted as a dropped order (loud state loss)",
-                d.rejectedOrders >= 1);
-        assertTrue("the dropped order must NOT be on the book", e.getEngine(Engine.MARKET_BTC_USD).isBidEmpty());
-    }
-
     /**
      * A pre-match#25 snapshot without the trailing timer counter used to decode; it is a
      * bare image and is refused like every other magic-less one (no current writer produces it).
@@ -167,15 +138,16 @@ public class SnapshotCodecTest {
         Engine orig = varied();
         // v9 added this map to the snapshot. Populate it with entries whose natural hash-map
         // iteration order is NOT ascending, so the round-trip proves both fidelity and the sort.
-        long[][] pairs = {{17, 1700}, {3, 300}, {42, 4200}, {8, 800}, {25, 2500}, {1, 100}};
+        // The keys are the six resting legs (R11: keys and resting legs in bijection); the values are re-set.
+        long[][] pairs = {{6, 1700}, {3, 300}, {5, 4200}, {2, 800}, {4, 2500}, {1, 100}};
         for (long[] p : pairs) {
-            orig.getOrderIdToOmsOrderId().put(p[0], p[1]);
+            orig.legIndex().put(p[0], p[1]);
         }
 
         ExpandableArrayBuffer buf = new ExpandableArrayBuffer();
         orig.setTradeIdGenerator(TRADE_ID_IN); int len = SnapshotCodec.serialize(orig, TIMER_ID_IN, buf);
 
-        Engine restored = com.match.application.engine.TestEngines.withCompiledMarkets();
+        Engine restored = Engine.deferredUntilConfig();
         SnapshotCodec.deserialize(buf, 0, len, restored);
 
         Long2LongHashMap rm = restored.getOrderIdToOmsOrderId();
@@ -258,7 +230,7 @@ public class SnapshotCodecTest {
         c.setPrice(FixedPoint.fromDouble(px));
         c.setQuantity(FixedPoint.fromDouble(qty));
         c.setTotalPrice(0);
-        e.acceptOrder(market, Engine.CMD_CREATE, c, 1000L);
+        com.match.application.engine.TestEngines.accept(e, market, Engine.CMD_CREATE, c, 1000L);
     }
 
     private static byte[] bytes(ExpandableArrayBuffer b, int len) {

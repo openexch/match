@@ -95,8 +95,8 @@ public class MatchLimitCapTest {
         for (int i = 1; i <= 4; i++) e.addOrderNoMatch(i, 700, false, p1, ONE);
         for (int i = 5; i <= 8; i++) e.addOrderNoMatch(i, 700, false, p2, ONE);
 
-        // Budget for far more than 8 units — so a stop can only be the cap, never the money.
-        int m = e.processMarketOrder(999, 42, true, 0, FixedPoint.fromDouble(5000.0));
+        // Budget and quantity bound for far more than 8 units — so a stop can only be the cap.
+        int m = e.processMarketOrder(999, 42, true, FixedPoint.fromDouble(100.0), FixedPoint.fromDouble(5000.0));
 
         assertEquals(4, m);
         assertTrue("cap must flag the truncation", e.wasMatchLimitReached());
@@ -209,11 +209,11 @@ public class MatchLimitCapTest {
         RecordingEventSink sink = new RecordingEventSink();
         Engine engine = engineWithSmallCapEth(kind, sink);
 
-        for (int i = 0; i < 4; i++) engine.acceptOrder(ETH, Engine.CMD_CREATE, limit(500, OrderSide.ASK, 2000.0, 1.0), 1000L);
-        for (int i = 0; i < 4; i++) engine.acceptOrder(ETH, Engine.CMD_CREATE, limit(500, OrderSide.ASK, 2000.5, 1.0), 1000L);
+        for (int i = 0; i < 4; i++) com.match.application.engine.TestEngines.accept(engine, ETH, Engine.CMD_CREATE, limit(500, OrderSide.ASK, 2000.0, 1.0), 1000L);
+        for (int i = 0; i < 4; i++) com.match.application.engine.TestEngines.accept(engine, ETH, Engine.CMD_CREATE, limit(500, OrderSide.ASK, 2000.5, 1.0), 1000L);
 
         long takerId = engine.getOrderIdGenerator();
-        engine.acceptOrder(ETH, Engine.CMD_CREATE, limit(999, OrderSide.BID, 2001.0, 8.0), 1000L);
+        com.match.application.engine.TestEngines.accept(engine, ETH, Engine.CMD_CREATE, limit(999, OrderSide.BID, 2001.0, 8.0), 1000L);
 
         assertEquals("cap bounds the trade tape to exactly the cap", 4, countTrades(sink));
         EngineEvent.Status last = lastStatus(sink);
@@ -240,11 +240,11 @@ public class MatchLimitCapTest {
         RecordingEventSink sink = new RecordingEventSink();
         Engine engine = engineWithSmallCapEth(kind, sink);
 
-        for (int i = 0; i < 4; i++) engine.acceptOrder(ETH, Engine.CMD_CREATE, limit(500, OrderSide.ASK, 2000.0, 1.0), 1000L);
-        for (int i = 0; i < 4; i++) engine.acceptOrder(ETH, Engine.CMD_CREATE, limit(500, OrderSide.ASK, 2000.5, 1.0), 1000L);
+        for (int i = 0; i < 4; i++) com.match.application.engine.TestEngines.accept(engine, ETH, Engine.CMD_CREATE, limit(500, OrderSide.ASK, 2000.0, 1.0), 1000L);
+        for (int i = 0; i < 4; i++) com.match.application.engine.TestEngines.accept(engine, ETH, Engine.CMD_CREATE, limit(500, OrderSide.ASK, 2000.5, 1.0), 1000L);
 
         long takerId = engine.getOrderIdGenerator();
-        engine.acceptOrder(ETH, Engine.CMD_CREATE, marketBuy(999, 100000.0), 1000L); // budget >> needed
+        com.match.application.engine.TestEngines.accept(engine, ETH, Engine.CMD_CREATE, marketBuy(999, 8.0, 100000.0), 1000L); // bound and budget >> what the cap lets fill
 
         assertEquals(4, countTrades(sink));
         EngineEvent.Status last = lastStatus(sink);
@@ -259,11 +259,11 @@ public class MatchLimitCapTest {
         RecordingEventSink sink = new RecordingEventSink();
         Engine engine = engineWithSmallCapEth(kind, sink);
 
-        for (int i = 0; i < 4; i++) engine.acceptOrder(ETH, Engine.CMD_CREATE, limit(500, OrderSide.BID, 2000.0, 1.0), 1000L);
-        for (int i = 0; i < 4; i++) engine.acceptOrder(ETH, Engine.CMD_CREATE, limit(500, OrderSide.BID, 1999.5, 1.0), 1000L);
+        for (int i = 0; i < 4; i++) com.match.application.engine.TestEngines.accept(engine, ETH, Engine.CMD_CREATE, limit(500, OrderSide.BID, 2000.0, 1.0), 1000L);
+        for (int i = 0; i < 4; i++) com.match.application.engine.TestEngines.accept(engine, ETH, Engine.CMD_CREATE, limit(500, OrderSide.BID, 1999.5, 1.0), 1000L);
 
         long takerId = engine.getOrderIdGenerator();
-        engine.acceptOrder(ETH, Engine.CMD_CREATE, marketSell(999, 8.0), 1000L);
+        com.match.application.engine.TestEngines.accept(engine, ETH, Engine.CMD_CREATE, marketSell(999, 8.0), 1000L);
 
         assertEquals(4, countTrades(sink));
         EngineEvent.Status last = lastStatus(sink);
@@ -285,10 +285,10 @@ public class MatchLimitCapTest {
         RecordingEventSink sink = new RecordingEventSink();
         Engine engine = engineWithSmallCapEth(kind, sink);
 
-        for (int i = 0; i < 4; i++) engine.acceptOrder(ETH, Engine.CMD_CREATE, limit(500, OrderSide.ASK, 2000.0, 1.0), 1000L);
+        for (int i = 0; i < 4; i++) com.match.application.engine.TestEngines.accept(engine, ETH, Engine.CMD_CREATE, limit(500, OrderSide.ASK, 2000.0, 1.0), 1000L);
 
         long takerId = engine.getOrderIdGenerator();
-        engine.acceptOrder(ETH, Engine.CMD_CREATE, limit(999, OrderSide.BID, 2000.0, 4.0), 1000L);
+        com.match.application.engine.TestEngines.accept(engine, ETH, Engine.CMD_CREATE, limit(999, OrderSide.BID, 2000.0, 4.0), 1000L);
 
         assertEquals(4, countTrades(sink));
         EngineEvent.Status last = lastStatus(sink);
@@ -341,13 +341,13 @@ public class MatchLimitCapTest {
         return cmd;
     }
 
-    private static CreateOrderCommand marketBuy(long userId, double totalPrice) {
+    private static CreateOrderCommand marketBuy(long userId, double quantity, double totalPrice) {
         CreateOrderCommand cmd = new CreateOrderCommand();
         cmd.setUserId(userId);
         cmd.setOrderSide(OrderSide.BID);
         cmd.setOrderType(OrderType.MARKET);
         cmd.setPrice(0);
-        cmd.setQuantity(0);
+        cmd.setQuantity(FixedPoint.fromDouble(quantity));
         cmd.setTotalPrice(FixedPoint.fromDouble(totalPrice));
         return cmd;
     }

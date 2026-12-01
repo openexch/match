@@ -21,9 +21,9 @@ import static com.match.application.engine.BehaviourTwoHarness.config;
 import static org.junit.Assert.*;
 
 /**
- * The node-local checks (a) supported behaviour, (b) wire ceiling
- * within the jar, (c) legacy-mode creation values, (d) launch mode vs the record. A failure
- * halts the node and never rejects; record 5 is not written by a node that failed the check.
+ * The node-local checks (a) supported behaviour, (b) wire ceiling within the jar ((c) and (d) went
+ * with the launch mode). A failure halts the node and never rejects; record 5 is not written by a
+ * node that failed the check. A genesis at a behaviour this jar does not run is INVALID instead.
  */
 public class EngineConfigCrossCheckTest {
 
@@ -34,6 +34,23 @@ public class EngineConfigCrossCheckTest {
             final int len = SnapshotCodec.serialize(h.engine, 0L, buf);
             return Arrays.copyOf(buf.byteArray(), len);
         }
+    }
+
+    /**
+     * {@code image} (an empty-ledger image) with the identity block naming {@code behaviour}, resealed: what a jar
+     * that runs that behaviour wrote (this jar refuses such a genesis, so it cannot write the image itself).
+     */
+    private static byte[] withRecordedBehaviour(final byte[] image, final long behaviour) {
+        final byte[] out = image.clone();
+        final org.agrona.concurrent.UnsafeBuffer b = new org.agrona.concurrent.UnsafeBuffer(out);
+        final int identity = out.length - SnapshotCodec.timeTrailerLength(out) - 21 - 41;
+        assertEquals("the identity block", 3, out[identity]);
+        assertEquals("the empty ledger v2 block", 4, out[identity + 41]);
+        b.putInt(identity + 5, (int) behaviour);
+        final java.util.zip.CRC32C crc = new java.util.zip.CRC32C();
+        crc.update(out, SnapshotCodec.ENVELOPE_HEADER_LENGTH, out.length - SnapshotCodec.ENVELOPE_HEADER_LENGTH);
+        b.putInt(SnapshotCodec.ENVELOPE_CRC_OFFSET, (int) crc.getValue());
+        return out;
     }
 
     /** Run {@code r} with System.err captured; return what was printed. */
@@ -50,13 +67,12 @@ public class EngineConfigCrossCheckTest {
     }
 
     @Test
-    public void freshAtUnsupportedBehaviourHalts() {
+    public void freshAtUnsupportedBehaviourIsInvalidAndHaltsNothing() {
         try (BehaviourTwoHarness h = BehaviourTwoHarness.configMode()) {
-            assertEquals(Decision.FRESH, h.apply(config(1, 3, G, 13, 50_000), 64L));
-            assertEquals("recorded on the replica", 3L, h.engine.getEngineConfig().behaviorVersion);
-            assertTrue("identity bound on the replica", h.engine.meIdentity().isBound());
-            assertEquals(G, h.engine.meIdentity().meEpoch());
-            assertEquals(1, h.failFast.get());
+            assertEquals(Decision.REJECTED_INVALID, h.apply(config(1, 3, G, 13, 50_000), 64L));
+            assertNull("nothing recorded", h.engine.getEngineConfig());
+            assertFalse("no identity", h.engine.meIdentity().isBound());
+            assertEquals("a deterministic refusal, not a node-local halt", 0, h.failFast.get());
             assertTrue("record 5 NOT written", h.drain().isEmpty());
         }
     }
@@ -80,16 +96,14 @@ public class EngineConfigCrossCheckTest {
 
     @Test
     public void restoreOfUnsupportedBehaviourOrCeilingHaltsWithExit78() {
-        final byte[] behaviourThree = imageAt(config(1, 3, G, 13, 50_000));
+        final byte[] behaviourThree = withRecordedBehaviour(imageAt(config(1, 2, G, 13, 50_000)), 3);
         final byte[] ceilingThirteen = imageAt(config(1, 2, G, 14, 50_000));
-        // the production engine and a test-factory engine with compiled markets: the same checks (a) and (b)
-        for (boolean deferred : new boolean[]{true, false}) {
-            for (byte[] img : new byte[][]{behaviourThree, ceilingThirteen}) {
-                final LaunchModeServices.Service svc = new LaunchModeServices.Service(deferred);
-                svc.restore(img);
-                assertEquals("deferred=" + deferred, 1, svc.failFast.get());
-                assertEquals("the exit-78 seam (a restart cannot fix the jar)", 1, svc.failFastIncompatible.get());
-            }
+        // (a restore runs into a fresh engine only: the production engine)
+        for (byte[] img : new byte[][]{behaviourThree, ceilingThirteen}) {
+            final LaunchModeServices.Service svc = new LaunchModeServices.Service(true);
+            svc.restore(img);
+            assertEquals(1, svc.failFast.get());
+            assertEquals("the exit-78 seam (a restart cannot fix the jar)", 1, svc.failFastIncompatible.get());
         }
         // A behaviour-2 image with supported values is served.
         final LaunchModeServices.Service node = new LaunchModeServices.Service(true);
@@ -99,7 +113,7 @@ public class EngineConfigCrossCheckTest {
 
     @Test
     public void severalFailingChecksHaltOnce() {
-        final byte[] img = imageAt(config(1, 3, G, 14, 50_000)); // (a) and (b)
+        final byte[] img = withRecordedBehaviour(imageAt(config(1, 2, G, 14, 50_000)), 3); // (a) and (b)
         final LaunchModeServices.Service node = new LaunchModeServices.Service(true);
         final String err = stderrOf(() -> node.restore(img));
         assertEquals("fail-fast at most once per entry point", 1, node.failFast.get());
@@ -112,34 +126,47 @@ public class EngineConfigCrossCheckTest {
     }
 
     /**
-     * A restore that dropped an order never serves. An envelope-1 image whose BTC bid sits
-     * above the legacy-mode node's price ceiling (SnapshotCodecTest.geometryMismatchIsLoud's order) restores with
-     * one rejected order: the node refuses the image and fail-fasts once (text not pinned: a V2 image may meet the
-     * R11 bijection check first).
+     * A restore that dropped an order never serves: a behaviour-2 image whose BTC bid sits above the recorded
+     * market's price ceiling restores with one order the book refused, the codec refuses the image (R11) and the
+     * node fail-fasts once.
      */
     @Test
-    public void aRestoreThatDroppedAnOrderIsRefusedOnALegacyNode() {
-        final ExpandableArrayBuffer body = new ExpandableArrayBuffer();
-        int p = 0;
-        body.putLong(p, 5); p += 8;                                   // orderIdGen
-        body.putLong(p, 1); p += 8;                                   // tradeIdGen
-        body.putInt(p, 1); p += 4;                                    // numMarkets
-        body.putInt(p, Engine.MARKET_BTC_USD); p += 4;
-        body.putInt(p, 1); p += 4;                                    // one bid
-        body.putLong(p, 1); p += 8;                                   // orderId
-        body.putLong(p, 1); p += 8;                                   // userId
-        body.putLong(p, com.match.domain.FixedPoint.fromDouble(200_000.0)); p += 8; // above the $150k ceiling
-        body.putLong(p, com.match.domain.FixedPoint.fromDouble(1.0)); p += 8;       // qty
-        body.putInt(p, 0); p += 4;                                    // no asks
-        body.putLong(p, 0); p += 8;                                   // timerCorrelationId
-        body.putInt(p, 0); p += 4;                                    // omsMapCount
-        final byte[] image = LaunchModeServices.envelopeV3(Arrays.copyOf(body.byteArray(), p));
+    public void aRestoreThatDroppedAnOrderIsRefused() {
+        final Engine source = com.match.application.engine.TestEngines.withCompiledMarkets("array");
+        source.getEngine(Engine.MARKET_BTC_USD).addOrderNoMatch(1, 1, true,
+                com.match.domain.FixedPoint.fromDouble(60_000.0), com.match.domain.FixedPoint.fromDouble(1.0));
+        source.legIndex().put(1, 9001);
+        final ExpandableArrayBuffer buf = new ExpandableArrayBuffer();
+        final int len = SnapshotCodec.serialize(source, 0L, buf);
+        final byte[] image = Arrays.copyOf(buf.byteArray(), len);
+        // the bid's price: walk the markets (envelope 20, generators 16, market count 4) to BTC's one bid
+        final org.agrona.concurrent.UnsafeBuffer b = new org.agrona.concurrent.UnsafeBuffer(image);
+        int at = 20 + 16;
+        final int markets = b.getInt(at);
+        at += 4;
+        int price = -1;
+        for (int m = 0; m < markets; m++) {
+            final int id = b.getInt(at);
+            final int bids = b.getInt(at + 4);
+            if (id == Engine.MARKET_BTC_USD) {
+                assertEquals(1, bids);
+                price = at + 8 + 16;
+            }
+            at += 8 + bids * 32;
+            at += 4 + b.getInt(at) * 32;
+        }
+        assertEquals(com.match.domain.FixedPoint.fromDouble(60_000.0), b.getLong(price));
+        b.putLong(price, com.match.domain.FixedPoint.fromDouble(200_000.0)); // above the $150k ceiling
+        final java.util.zip.CRC32C crc = new java.util.zip.CRC32C();
+        crc.update(image, SnapshotCodec.ENVELOPE_HEADER_LENGTH, image.length - SnapshotCodec.ENVELOPE_HEADER_LENGTH);
+        b.putInt(SnapshotCodec.ENVELOPE_CRC_OFFSET, (int) crc.getValue());
 
-        final LaunchModeServices.Service legacy = new LaunchModeServices.Service(false);
+        final LaunchModeServices.Service node = new LaunchModeServices.Service(true);
         final boolean[] served = new boolean[1];
-        final String err = stderrOf(() -> served[0] = legacy.load(image));
+        final String err = stderrOf(() -> served[0] = node.load(image));
         assertFalse("a node that dropped an order never serves: " + err, served[0]);
-        assertEquals("failFast once", 1, legacy.failFast.get());
+        assertEquals("failFast once", 1, node.failFast.get());
         assertTrue(err, err.contains("CRITICAL: snapshot refused:"));
+        assertTrue(err, err.contains("R11"));
     }
 }

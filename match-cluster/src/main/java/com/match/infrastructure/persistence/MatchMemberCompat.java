@@ -17,8 +17,8 @@ import com.openexchange.cluster.MemberCompat;
 public final class MatchMemberCompat {
 
     /**
-     * g2.0: order schema 13, ME journal 2 and snapshot layouts 3 and 4, which carry the monotone log time (a clean
-     * genesis). g1.1 was the first build after the S4 genesis.
+     * g2.0: order schema 13, ME journal 2, behaviour 2 only and snapshot layout 4, which carries the monotone log
+     * time (a clean genesis). g1.1 was the first build after the S4 genesis.
      */
     public static final MemberCompat MEMBER_COMPAT = MemberCompat.of(2, 0);
 

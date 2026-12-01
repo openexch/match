@@ -384,48 +384,6 @@ public class TifNativeTest {
         }
     }
 
-    /** Pin: behaviour 1 ignores tif and the bound; acceptDurable on a dense engine keeps the absolute amend. */
-    @Test
-    public void behaviourOneIgnoresTifAndBound() {
-        if (direct) {
-            return;
-        }
-        try (Run r = freshWith(engineConfig(1, 1, 0, 0, 100_000))) {
-            final MatchingEngine me = book(r);
-            r.send(limit(1, 0, 100, ASK, 60_000, 1, GTC));
-            final CommandOutcomeDecoder ioc = outcome(r.send(limit(2, 0, 200, BID, 60_000, 3, IOC)));
-            assertEquals("IOC rests its remainder", PARTIALLY_FILLED, ioc.status());
-            assertEquals(fp(2), remainingOf(me, ioc.orderId()));
-            r.send(limit(3, 0, 101, ASK, 61_000, 1, GTC));
-            r.send(limit(4, 0, 102, ASK, 61_001, 1, GTC));
-            final List<byte[]> fokF = r.send(limit(5, 0, 201, BID, 61_001, 3, FOK));
-            assertEquals("FOK trades what crosses", 2, of(fokF, 1).size());
-            assertEquals("FOK rests the rest", PARTIALLY_FILLED, outcome(fokF).status());
-            r.send(limit(6, 0, 103, ASK, 62_000, 1, GTC));
-            r.send(limit(7, 0, 104, ASK, 62_001, 1, GTC));
-            // quantity 1 but a budget for 2: behaviour 1 buys by budget, FILLED on a thin book.
-            final List<byte[]> mk = r.send(market(8, 0, 202, BID, 1, 200_000, GTC));
-            assertEquals("budget only", fp(2), tradedQuantity(mk));
-            assertEquals("thin book: FILLED", FILLED, outcome(mk).status());
-        }
-        try (BehaviourTwoHarness h = BehaviourTwoHarness.configMode()) {
-            h.apply(BehaviourTwoHarness.fresh2(), 64L);
-            final Engine e = h.engine;
-            e.setCurrentLogPosition(192L);
-            final long leg = e.acceptDurable(new DurableOrderIntent(1, 0, 100, 1, 0, fp(60_000), fp(10), 0,
-                    BehaviourTwoHarness.MARKET, 0, 0, 1), 1_001L).orderId();
-            e.setCurrentLogPosition(320L);
-            e.acceptDurable(new DurableOrderIntent(2, 0, 200, 2, 0, fp(60_000), fp(3), 0,
-                    BehaviourTwoHarness.MARKET, 0, 0, 0), 1_002L);
-            e.setCurrentLogPosition(448L);
-            final var amended = e.acceptDurable(new DurableOrderIntent(1, (1 << 2) | 2, 100, 1, leg, fp(60_000), fp(8),
-                    0, BehaviourTwoHarness.MARKET, 2, 0, 1, 0, fp(10)), 1_003L);
-            assertEquals(DurableCommandOutcome.APPLIED, amended.result());
-            assertEquals("acceptDurable: the absolute amend (8, not 5)", fp(8),
-                    remainingOf(e.getEngine(BehaviourTwoHarness.MARKET), amended.orderId()));
-        }
-    }
-
     private static long fp(double v) {
         return FixedPoint.fromDouble(v);
     }

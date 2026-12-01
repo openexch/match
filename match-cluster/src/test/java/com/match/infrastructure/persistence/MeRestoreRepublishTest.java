@@ -105,7 +105,7 @@ public class MeRestoreRepublishTest {
             cmd.setTotalPrice(0L);
             cmd.setOrderSide(OrderSide.BID);
             cmd.setOrderType(OrderType.LIMIT);
-            replayed.h.engine.acceptOrder(1, Engine.CMD_CREATE, cmd,
+            com.match.application.engine.TestEngines.accept(replayed.h.engine, 1, Engine.CMD_CREATE, cmd,
                     replayed.h.engine.advanceLogTime(restored.cluster.time));
 
             assertEquals("converged at the next command", replayed.h.engine.getEngine(1).getBookVersion(),

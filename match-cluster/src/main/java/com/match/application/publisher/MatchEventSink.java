@@ -15,28 +15,16 @@ public interface MatchEventSink {
     /**
      * Journal-only side output of a durable command (ME journal record 3). Whether a node
      * journals is node configuration, never replicated state, so the command is applied either
-     * way.
+     * way. The outcome is the engine's single mutable scratch, a view: implementations must not
+     * retain it after the call (a recorder copies).
      *
-     * <p>Compile fence: the earlier {@code (long, DurableCommandOutcome, int)}
-     * form is gone with no bridge, and every implementor carries {@code @Override}, so a sink left
-     * on the old signature fails to compile instead of silently journaling nothing.</p>
+     * <p>Compile fence: the earlier record forms are gone with no bridge, and every implementor
+     * carries {@code @Override}, so a sink left on an old signature fails to compile instead of
+     * silently journaling nothing.</p>
      *
      * @param egressSeq       the entry's log position
-     * @param journalSeq      the engine's allocation for this record (0 under behaviour 1)
-     * @param ledgerSizeAfter the command ledger size after this outcome is recorded (unchanged
-     *                        for a conflict, capacity or invalid outcome); record 3 {@code ledgerSize}
-     */
-    default void publishCommandOutcome(long egressSeq, long journalSeq,
-                                       com.match.domain.commands.DurableCommandOutcome outcome,
-                                       int ledgerSizeAfter) {
-    }
-
-    /**
-     * The behaviour-2 form of record 3. The outcome is the
-     * engine's single mutable scratch, a view: implementations must not retain it after the call (a
-     * recorder copies). Behaviour 1 keeps the record form above.
-     *
-     * @param ledgerSizeAfter the ledger v2 size after this outcome (+1 only for B5-B7)
+     * @param journalSeq      the engine's allocation for this record
+     * @param ledgerSizeAfter the ledger size after this outcome (+1 only for B5-B7); record 3 {@code ledgerSize}
      * @param ledgerCapacity  the recorded commandLedgerCapacity C
      */
     default void publishCommandOutcome(long egressSeq, long journalSeq,
@@ -72,7 +60,7 @@ public interface MatchEventSink {
      * engine owns both ids; the sink holds no counter.
      *
      * @param tradeId    the engine-allocated trade id (1, +1 per trade in match order)
-     * @param journalSeq the engine-allocated journalSeq of record 1 (0 under behaviour 1)
+     * @param journalSeq the engine-allocated journalSeq of record 1
      * @return true if accepted by the sink, false if the market is unknown
      */
     boolean publishTradeExecution(

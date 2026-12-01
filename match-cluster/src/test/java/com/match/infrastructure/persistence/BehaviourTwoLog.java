@@ -173,26 +173,8 @@ final class BehaviourTwoLog {
         return Arrays.copyOf(buffer.byteArray(), MessageHeaderEncoder.ENCODED_LENGTH + encoder.encodedLength());
     }
 
-    /** The legacy template-9 builder: a fixed commandIdHigh 17 (not core-shaped). */
-    static byte[] durableIdHigh17(long idLow, int kind, long userId, long omsOrderId, long oldOrderId, int side,
-                                  double price, double qty, int tif, long expectedOldRemaining) {
-        final UnsafeBuffer buffer = new UnsafeBuffer(new byte[256]);
-        new DurableOrderCommandEncoder().wrapAndApplyHeader(buffer, 0, new MessageHeaderEncoder())
-                .commandIdHigh(17).commandIdLow(idLow).userId(userId).omsOrderId(omsOrderId)
-                .oldOrderId(oldOrderId).price(FixedPoint.fromDouble(price)).quantity(FixedPoint.fromDouble(qty))
-                .budget(0).marketId(BehaviourTwoHarness.MARKET)
-                .commandKind((short) kind).orderType((short) 0).orderSide((short) side)
-                .timeInForce((short) tif).expectedOldRemaining(expectedOldRemaining);
-        return Arrays.copyOf(buffer.byteArray(), MessageHeaderEncoder.ENCODED_LENGTH + DurableOrderCommandEncoder.BLOCK_LENGTH);
-    }
-
     static byte[] durableCreate(long attempt, long userId, long omsOrderId, int side, double price, double qty) {
         return durable(attempt, 0, userId, omsOrderId, 0L, side, price, qty, 0, 0L);
-    }
-
-    /** The legacy CREATE builder (commandIdHigh 17, the caller's idLow): behaviour-1 reference logs. */
-    static byte[] durableCreateIdHigh17(long idLow, long userId, long omsOrderId, int side, double price, double qty) {
-        return durableIdHigh17(idLow, 0, userId, omsOrderId, 0L, side, price, qty, 0, 0L);
     }
 
     /** A legacy-lane CreateOrder (template 1), LIMIT. */
@@ -274,7 +256,6 @@ final class BehaviourTwoLog {
             h = new BehaviourTwoHarness(engine, shape);
             demuxer = new SbeDemuxer(engine, jarVersion);
             demuxer.setEngineConfigHandler(config -> h.decisions.add(h.sm.onEngineConfig(config)));
-            demuxer.setPreConfigOrderRejectHandler((m, u, o, b, t) -> { });
         }
 
         /**

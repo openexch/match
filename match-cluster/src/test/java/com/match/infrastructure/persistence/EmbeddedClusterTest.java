@@ -66,8 +66,12 @@ public class EmbeddedClusterTest {
 
     // SBE encoders (reused)
     private static final MessageHeaderEncoder headerEncoder = new MessageHeaderEncoder();
-    private static final CreateOrderEncoder createOrderEncoder = new CreateOrderEncoder();
-    private static final CancelOrderEncoder cancelOrderEncoder = new CancelOrderEncoder();
+    private static final DurableOrderCommandEncoder durableEncoder = new DurableOrderCommandEncoder();
+    // Durable commands carry core-shaped ids (idHigh = omsOrderId); each create takes the next omsOrderId, and a
+    // cancel names its order's (the users of this class are one per create).
+    private static long nextOms = 5_000;
+    private static final java.util.Map<Long, Long> omsOfUser = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final int DURABLE_LENGTH = MessageHeaderEncoder.ENCODED_LENGTH + DurableOrderCommandEncoder.BLOCK_LENGTH;
 
     // SBE decoders for egress verification
     private static final MessageHeaderDecoder headerDecoder = new MessageHeaderDecoder();
@@ -84,7 +88,8 @@ public class EmbeddedClusterTest {
 
         List<String> hostnames = List.of("localhost");
 
-        // A real AppClusteredService around a test-factory engine with the compiled markets (no EngineConfig is sent)
+        // A real AppClusteredService around a test-factory engine past its behaviour-2 genesis over the compiled
+        // markets (no EngineConfig is sent)
         service = AppClusteredService.withEngine(com.match.application.engine.TestEngines.withCompiledMarkets());
         TestAuth.install(); // The real authenticator over the test key table
 
@@ -178,7 +183,7 @@ public class EmbeddedClusterTest {
         // Connect client to cluster
         client = AeronCluster.connect(
                 new AeronCluster.Context()
-                        .credentialsSupplier(TestAuth.credentials(com.openexchange.cluster.auth.ClusterSessionClass.ADMIN))
+                        .credentialsSupplier(TestAuth.credentials(com.openexchange.cluster.auth.ClusterSessionClass.FORWARDER))
                         .egressListener(egressListener)
                         .egressChannel("aeron:udp?endpoint=localhost:0")
                         .ingressChannel("aeron:udp")
@@ -239,7 +244,7 @@ public class EmbeddedClusterTest {
 
         // Send a limit BID order for BTC
         UnsafeBuffer buffer = encodeCreateOrder(1001L, BTC_MARKET, true, "LIMIT", price, quantity);
-        offerToCluster(buffer, MessageHeaderEncoder.ENCODED_LENGTH + CreateOrderEncoder.BLOCK_LENGTH);
+        offerToCluster(buffer, DURABLE_LENGTH);
 
         // The order flows: SbeDemuxer -> Engine -> EventPublisher -> Disruptor
         // -> MarketPublisher (50ms buffer flush) -> broadcaster queue
@@ -294,7 +299,7 @@ public class EmbeddedClusterTest {
 
         UnsafeBuffer askBuffer = encodeCreateOrder(
                 2001L, ETH_MARKET, false, "LIMIT", askPrice, quantity);
-        offerToCluster(askBuffer, MessageHeaderEncoder.ENCODED_LENGTH + CreateOrderEncoder.BLOCK_LENGTH);
+        offerToCluster(askBuffer, DURABLE_LENGTH);
 
         // The ask order will be placed on the book (no match yet);
         // the cluster flush timer broadcasts the status update
@@ -306,7 +311,7 @@ public class EmbeddedClusterTest {
 
         UnsafeBuffer bidBuffer = encodeCreateOrder(
                 2002L, ETH_MARKET, true, "LIMIT", askPrice, quantity);
-        offerToCluster(bidBuffer, MessageHeaderEncoder.ENCODED_LENGTH + CreateOrderEncoder.BLOCK_LENGTH);
+        offerToCluster(bidBuffer, DURABLE_LENGTH);
 
         // The match happens synchronously in Engine.processCreate; trade events
         // flow through the Disruptor to MarketPublisher and out via the cluster
@@ -369,7 +374,7 @@ public class EmbeddedClusterTest {
 
         UnsafeBuffer createBuffer = encodeCreateOrder(
                 3001L, BTC_MARKET, true, "LIMIT", price, quantity);
-        offerToCluster(createBuffer, MessageHeaderEncoder.ENCODED_LENGTH + CreateOrderEncoder.BLOCK_LENGTH);
+        offerToCluster(createBuffer, DURABLE_LENGTH);
 
         // Wait for the NEW status, then capture the engine-assigned order ID
         assertTrue("Should receive NEW status for the placed order",
@@ -380,7 +385,7 @@ public class EmbeddedClusterTest {
         egressMessages.clear();
 
         UnsafeBuffer cancelBuffer = encodeCancelOrder(3001L, orderId, BTC_MARKET);
-        offerToCluster(cancelBuffer, MessageHeaderEncoder.ENCODED_LENGTH + CancelOrderEncoder.BLOCK_LENGTH);
+        offerToCluster(cancelBuffer, DURABLE_LENGTH);
 
         assertTrue("Should receive CANCELLED OrderStatus after cancel",
                 awaitEgress(() -> findOrderId(BTC_MARKET, 3001L, OrderStatus.CANCELLED) > 0, 5000));
@@ -400,7 +405,7 @@ public class EmbeddedClusterTest {
 
         UnsafeBuffer btcOrder = encodeCreateOrder(
                 4001L, BTC_MARKET, false, "LIMIT", btcPrice, btcQty);
-        offerToCluster(btcOrder, MessageHeaderEncoder.ENCODED_LENGTH + CreateOrderEncoder.BLOCK_LENGTH);
+        offerToCluster(btcOrder, DURABLE_LENGTH);
 
         // Place ASK order in SOL market (market 3)
         long solPrice = FixedPoint.fromDouble(200.0);
@@ -408,7 +413,7 @@ public class EmbeddedClusterTest {
 
         UnsafeBuffer solOrder = encodeCreateOrder(
                 4002L, SOL_MARKET, false, "LIMIT", solPrice, solQty);
-        offerToCluster(solOrder, MessageHeaderEncoder.ENCODED_LENGTH + CreateOrderEncoder.BLOCK_LENGTH);
+        offerToCluster(solOrder, DURABLE_LENGTH);
 
         // Wait for status updates from BOTH markets (content, not counts)
         awaitEgress(() -> findOrderId(BTC_MARKET, 4001L, OrderStatus.NEW) > 0
@@ -446,15 +451,15 @@ public class EmbeddedClusterTest {
         // 1) Encode a VALID CreateOrder, then poke a poison OrderSide byte at its absolute wire
         //    offset (message header 8 bytes + orderSide field offset 29 = 37). 7 is out of range.
         UnsafeBuffer poison = encodeCreateOrder(poisonUser, BTC_MARKET, true, "LIMIT", price, qty);
-        poison.putByte(MessageHeaderEncoder.ENCODED_LENGTH + CreateOrderEncoder.orderSideEncodingOffset(),
+        poison.putByte(MessageHeaderEncoder.ENCODED_LENGTH + DurableOrderCommandEncoder.orderSideEncodingOffset(),
                 (byte) 7);
-        offerToCluster(poison, MessageHeaderEncoder.ENCODED_LENGTH + CreateOrderEncoder.BLOCK_LENGTH);
+        offerToCluster(poison, DURABLE_LENGTH);
 
         // 2) A CLEAN order AFTER the poison. Aeron ingress is FIFO per session, so if this order is
         //    processed the poison frame was already handled without stalling the agent or wedging
         //    the log position.
         UnsafeBuffer clean = encodeCreateOrder(cleanUser, BTC_MARKET, true, "LIMIT", price, qty);
-        offerToCluster(clean, MessageHeaderEncoder.ENCODED_LENGTH + CreateOrderEncoder.BLOCK_LENGTH);
+        offerToCluster(clean, DURABLE_LENGTH);
 
         // (i) The clean order still reaches NEW — the agent survived the poison and advanced.
         assertTrue("Clean order placed AFTER a poison frame must still be processed "
@@ -475,7 +480,7 @@ public class EmbeddedClusterTest {
         long price = FixedPoint.fromDouble(120_000.0);
         long qty = FixedPoint.fromDouble(0.5);
         UnsafeBuffer order = encodeCreateOrder(8001L, BTC_MARKET, false, "LIMIT", price, qty);
-        offerToCluster(order, MessageHeaderEncoder.ENCODED_LENGTH + CreateOrderEncoder.BLOCK_LENGTH);
+        offerToCluster(order, DURABLE_LENGTH);
 
         // Let the resulting delta flush to the existing session first
         pollEgress(1, 3000);
@@ -539,10 +544,10 @@ public class EmbeddedClusterTest {
         assertTrue("Idle client must receive periodic ClusterHeartbeat egress keep-warm "
                         + "(got " + (clusterHeartbeatCount.get() - before) + " in 5s, expected >= 2)",
                 clusterHeartbeatCount.get() >= before + 2);
-        // The keep-warm (v12 added meEpoch) carries meEpoch, encoded 0 at behaviour 1.
+        // The keep-warm (v12 added meEpoch) carries the bound meEpoch: the genesis id.
         assertEquals("keep-warm header version", 13, lastHeartbeatVersion);
         assertEquals("keep-warm root block", ClusterHeartbeatDecoder.BLOCK_LENGTH, lastHeartbeatBlock);
-        assertEquals("keep-warm meEpoch at behaviour 1", 0L, lastHeartbeatMeEpoch);
+        assertEquals("keep-warm meEpoch", com.match.application.engine.TestEngines.GENESIS_ID, lastHeartbeatMeEpoch);
 
         System.out.println("Egress keep-warm test passed: "
                 + (clusterHeartbeatCount.get() - before) + " heartbeats in idle period.");
@@ -550,35 +555,32 @@ public class EmbeddedClusterTest {
 
     // ==================== Helper Methods ====================
 
-    /**
-     * Encode a CreateOrder SBE message.
-     * v8: no totalPrice on the wire — a MARKET buy's budget rides in {@code price}.
-     */
+    /** Encode a durable CREATE (template 9, v12); a MARKET order's budget is {@code price}. */
     private static UnsafeBuffer encodeCreateOrder(long userId, int marketId, boolean isBuy,
                                                    String orderType, long price, long qty) {
+        final long oms = nextOms++;
+        omsOfUser.put(userId, oms);
+        final boolean market = "MARKET".equals(orderType);
         UnsafeBuffer buffer = new UnsafeBuffer(new byte[256]);
-        createOrderEncoder.wrapAndApplyHeader(buffer, 0, headerEncoder);
-        createOrderEncoder.userId(userId);
-        createOrderEncoder.price(price);
-        createOrderEncoder.quantity(qty);
-        createOrderEncoder.marketId(marketId);
-        createOrderEncoder.orderType(
-                "MARKET".equals(orderType) ? OrderType.MARKET :
-                        "LIMIT_MAKER".equals(orderType) ? OrderType.LIMIT_MAKER :
-                                OrderType.LIMIT);
-        createOrderEncoder.orderSide(isBuy ? OrderSide.BID : OrderSide.ASK);
+        durableEncoder.wrapAndApplyHeader(buffer, 0, headerEncoder)
+                .commandIdHigh(oms).commandIdLow(0).userId(userId).omsOrderId(oms).oldOrderId(0)
+                .price(market ? 0 : price).quantity(qty).budget(market ? price : 0).marketId(marketId)
+                .commandKind((short) 0)
+                .orderType((short) (market ? 1 : "LIMIT_MAKER".equals(orderType) ? 2 : 0))
+                .orderSide((short) (isBuy ? 0 : 1))
+                .timeInForce((short) 0).expectedOldRemaining(0);
         return buffer;
     }
 
-    /**
-     * Encode a CancelOrder SBE message.
-     */
+    /** Encode a durable CANCEL of {@code orderId}, the order {@code userId} created. */
     private static UnsafeBuffer encodeCancelOrder(long userId, long orderId, int marketId) {
-        UnsafeBuffer buffer = new UnsafeBuffer(new byte[128]);
-        cancelOrderEncoder.wrapAndApplyHeader(buffer, 0, headerEncoder);
-        cancelOrderEncoder.userId(userId);
-        cancelOrderEncoder.orderId(orderId);
-        cancelOrderEncoder.marketId(marketId);
+        final long oms = omsOfUser.get(userId);
+        UnsafeBuffer buffer = new UnsafeBuffer(new byte[256]);
+        durableEncoder.wrapAndApplyHeader(buffer, 0, headerEncoder)
+                .commandIdHigh(oms).commandIdLow((1 << 2) | 1).userId(userId).omsOrderId(oms).oldOrderId(orderId)
+                .price(0).quantity(0).budget(0).marketId(marketId)
+                .commandKind((short) 1).orderType((short) 0).orderSide((short) 0)
+                .timeInForce((short) 0).expectedOldRemaining(0);
         return buffer;
     }
 

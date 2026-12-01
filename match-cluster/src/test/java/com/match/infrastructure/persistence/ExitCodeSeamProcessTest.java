@@ -41,14 +41,14 @@ public class ExitCodeSeamProcessTest {
             switch (args[0]) {
                 case "behaviour" -> {
                     // a restored config whose behaviour this jar does not run (check a)
-                    engine.setEngineConfig(EngineConfigState.of(1, EngineConfigState.IMPL_ARRAY, 1024, 100, 0,
+                    com.match.application.engine.TestEngines.recordConfig(engine, EngineConfigState.of(1, EngineConfigState.IMPL_ARRAY, 1024, 100, 0,
                             com.match.application.engine.BehaviourTwoHarness.btcMarket(), 63, 50_000,
                             com.match.application.engine.BehaviourTwoHarness.G, 13));
                     machine.checkAfterRestore();
                 }
                 case "ceiling" -> {
                     // a restored behaviour-2 config whose wire ceiling is above this jar (check b)
-                    engine.setEngineConfig(EngineConfigState.of(1, EngineConfigState.IMPL_ARRAY, 1024, 100, 0,
+                    com.match.application.engine.TestEngines.recordConfig(engine, EngineConfigState.of(1, EngineConfigState.IMPL_ARRAY, 1024, 100, 0,
                             com.match.application.engine.BehaviourTwoHarness.btcMarket(), 2, 50_000,
                             com.match.application.engine.BehaviourTwoHarness.G,
                             MatchMemberCompat.WIRE_TOP + 1));

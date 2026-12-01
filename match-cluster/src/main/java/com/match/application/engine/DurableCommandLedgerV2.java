@@ -216,7 +216,7 @@ public final class DurableCommandLedgerV2 {
         return ints[s * INTS + I_RESULT];
     }
 
-    /** A record copy of slot {@code s} (allocates; tests and the behaviour-1-shaped entry only). */
+    /** A record copy of slot {@code s} (allocates; tests and the record-returning test entry only). */
     public DurableCommandOutcome outcomeAt(final int s) {
         final int lb = s * LONGS, ib = s * INTS;
         return new DurableCommandOutcome(new DurableOrderIntent(longs[lb + L_ID_HIGH], longs[lb + L_ID_LOW],

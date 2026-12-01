@@ -42,13 +42,7 @@ public class Engine {
     // /metrics scraper reads it (match_trades_total).
     private final AtomicLong tradeIdGenerator = new AtomicLong(1);
 
-    // True iff the MeIdentity is bound (recorded
-    // behaviour >= 2). A plain field set exactly where the identity is bound (FRESH and the
-    // snapshot restore of the identity block), so the hot path reads no volatile. Gates dense
-    // journalSeq allocation and the equal-intent duplicate suppression.
-    private boolean dense;
-
-    // Equal-intent duplicates of a recorded outcome suppressed under behaviour 2. Not
+    // Equal-intent duplicates of a recorded outcome suppressed by the ledger. Not
     // replicated (never snapshotted); single writer (service thread), volatile for the scraper.
     private volatile long suppressedDuplicateCount;
 
@@ -103,13 +97,9 @@ public class Engine {
     // every put and remove below goes through it, and so does the snapshot restore.
     private final LegIndex legIndex = new LegIndex();
 
-    // P1.1 (match#30): orders rejected at admission because price*quantity does not
-    // fit 64-bit fixed-point. Plain long: written and read on the service thread only;
-    // surfaced on the EGRESS-DIAG line as overflowRej.
-    private final DurableCommandLedger commandLedger = new DurableCommandLedger();
-    // The behaviour-2 ledger. null until a FRESH at behaviour >= 2
-    // installs it with the recorded capacity C, or a snapshot restore installs it from the
-    // marker-4 block. Behaviour 1 never creates it and keeps ledger v1 (commandLedger).
+    // The durable command ledger. null until the genesis (a FRESH EngineConfig) installs it with
+    // the recorded capacity C, or a snapshot restore installs it from the marker-4 block. Non-null
+    // exactly when a config is recorded and the identity is bound.
     private DurableCommandLedgerV2 ledgerV2;
     // The durable command being applied (captureCommandStatus / publishReplaceCancelStatus).
     private boolean applyingDurable;
@@ -117,10 +107,8 @@ public class Engine {
     private long outcomeOrder, expectedNewOrder;
     private int outcomeStatus, outcomeReason;
     private boolean outcomeOldCancelled;
-    // The behaviour-2 apply context. Armed only by acceptDurableV2 (the
-    // demuxer's behaviour-2 entry) immediately before applyDurable, reset in applyDurable's finally.
-    // The TIF, market-bound and amend rules are gated by applyBehaviourTwo, never by `dense`.
-    private boolean applyBehaviourTwo;
+    // The durable apply context: the command's timeInForce and expectedOldRemaining, armed by
+    // applyDurable from the intent and reset in its finally.
     private int applyTif;
     private long applyExpectedOldRemaining;
     /** Order-schema v12 timeInForce values. */
@@ -137,13 +125,13 @@ public class Engine {
     private volatile long amendReducedCount;
     private volatile long amendNoRemainderCount;
     private volatile long amendRemainingMismatchCount;
-    // Pooled command objects of the durable apply (both behaviours; identical outputs).
+    // Pooled command objects of the durable apply.
     private final CreateOrderCommand durableCreate = new CreateOrderCommand();
     private final CancelOrderCommand durableCancel = new CancelOrderCommand();
     private final UpdateOrderCommand durableUpdate = new UpdateOrderCommand();
     // The single mutable outcome scratch handed to the sink as a view.
     private final OutcomeScratch outcome = new OutcomeScratch();
-    // The slot of the prior outcome of the last suppressed duplicate (behaviour 2), else -1.
+    // The slot of the prior outcome of the last suppressed duplicate, else -1.
     private int lastSuppressedSlot = -1;
     // The release apply's preallocated result arrays (record 4 cap 48).
     private final int[] releaseResult = new int[MAX_RELEASE_ENTRIES];
@@ -165,93 +153,35 @@ public class Engine {
     /** The record 4 entry cap, the size of the release scratch. */
     public static final int MAX_RELEASE_ENTRIES = 48;
 
-    public DurableCommandLedger commandLedger() { return commandLedger; }
-
-    /** The behaviour-2 ledger, or null (behaviour 1 / not configured). */
+    /** The durable command ledger, or null before the genesis (no config recorded). */
     public DurableCommandLedgerV2 ledgerV2() { return ledgerV2; }
 
     /** The omsMap owner (read accessors; mutation is the engine's and the restore's). */
     public LegIndex legIndex() { return legIndex; }
 
     /**
-     * The durable command entry that returns the outcome as a record. Behaviour 1: ledger v1,
-     * unchanged. Behaviour 2 (identity bound): delegates to {@link #acceptDurableV2} and copies the
-     * outcome into a record (allocates; tests only, the demuxer calls {@link #acceptDurableV2}).
+     * The durable command entry that returns the outcome as a record: {@link #acceptDurableV2} with every rule,
+     * then the outcome copied into a record (allocates; tests only, the demuxer calls {@link #acceptDurableV2}).
+     * Before the genesis it is refused like the demuxer's entry and returns null.
      */
     public com.match.domain.commands.DurableCommandOutcome acceptDurable(
             com.match.domain.commands.DurableOrderIntent c, long timestamp) {
-        if (dense) {
-            // This test entry never arms the behaviour-2 apply context
-            // and runs only the identity (B1) causes, without the TIF and amend rules, on any engine.
-            acceptDurableV2(c, timestamp, false);
-            return lastSuppressedSlot >= 0 ? ledgerV2.outcomeAt(lastSuppressedSlot) : outcome.toRecord();
+        if (refusedUnconfigured()) {
+            return null;
         }
-        var prior = commandLedger.get(c);
-        if (prior != null) {
-            // Behaviour 1: the 12-field compare. The v12 fields (timeInForce, expectedOldRemaining)
-            // are not in the ledger snapshot, so they can not decide DUPLICATE vs CONFLICT.
-            if (prior.intent().sameCommandBehaviour1(c)) {
-                // Behaviour 1: re-journal the prior outcome at journalSeq 0. The journaled record 3
-                // echoes THIS frame's intent (12 fields equal to the prior's) so its v12 tail is a
-                // function of the log entry, not of whether this node restored the prior from a
-                // snapshot.
-                if (eventPublisher != null) {
-                    eventPublisher.publishCommandOutcome(currentLogPosition, 0L,
-                        prior.intent().equals(c) ? prior : new com.match.domain.commands.DurableCommandOutcome(
-                            c, prior.appliedPosition(), prior.timestamp(), prior.orderId(), prior.status(),
-                            prior.reason(), prior.oldCancelled(), prior.result()),
-                        commandLedger.size());
-                }
-                return prior;
-            }
-            var result = commandRejection(c, timestamp, 2);
-            final long seq = journalSeqFor();
-            if (eventPublisher != null) {
-                eventPublisher.publishCommandOutcome(currentLogPosition, seq, result, commandLedger.size());
-            }
-            return result;
-        }
-        if (commandLedger.size() >= DurableCommandLedger.MAX_ENTRIES) {
-            var result = commandRejection(c, timestamp, 3);
-            final long seq = journalSeqFor();
-            if (eventPublisher != null) {
-                eventPublisher.publishCommandOutcome(currentLogPosition, seq, result, commandLedger.size());
-            }
-            return result;
-        }
-        int reject = 0;
-        if (engines.get(c.marketId()) == null) reject = 6;
-        else if (c.kind() != CMD_CREATE) {
-            var owner = commandLedger.owner(c.oldOrderId());
-            if (owner == null || legIndex.get(c.oldOrderId()) == -1) reject = 4;
-            else if (owner.userId()!=c.userId() || owner.omsOrderId()!=c.omsOrderId()
-                    || owner.marketId()!=c.marketId() || (c.kind()==CMD_UPDATE && owner.side()!=c.side())) reject = 5;
-        }
-        com.match.domain.commands.DurableCommandOutcome result;
-        if (reject != 0) result = commandRejection(c, timestamp, reject);
-        else {
-            applyDurable(c, timestamp);
-            result = new com.match.domain.commands.DurableCommandOutcome(c,currentLogPosition,timestamp,
-                outcomeOrder,outcomeStatus,outcomeReason,outcomeOldCancelled,outcomeStatus==4?1:0);
-        }
-        // Publisher failure is an application failure: service halts, replay restores the whole command.
-        // ledgerSize on record 3 is the size AFTER this outcome is recorded (the next line). The
-        // outcome's journalSeq follows the trades and terminals of the command (ring order).
-        final long seq = journalSeqFor();
-        if (eventPublisher != null) {
-            eventPublisher.publishCommandOutcome(currentLogPosition, seq, result, commandLedger.size() + 1);
-        }
-        commandLedger.record(result);
-        return result;
+        acceptDurableV2(c, timestamp);
+        return lastSuppressedSlot >= 0 ? ledgerV2.outcomeAt(lastSuppressedSlot) : outcome.toRecord();
     }
 
     /**
      * Apply a durable CREATE / CANCEL / UPDATE through the matching path with the pooled command
-     * objects, capturing the command's own status (both behaviours; the outputs are those of the
-     * earlier per-call objects, field for field).
+     * objects, capturing the command's own status. The command's timeInForce and expectedOldRemaining
+     * arm the TIF and amend rules for this apply only.
      */
     private void applyDurable(com.match.domain.commands.DurableIntentView c, long timestamp) {
         applyingDurable = true;
+        applyTif = c.timeInForce();
+        applyExpectedOldRemaining = c.expectedOldRemaining();
         applyingOldOrderId = c.oldOrderId();
         expectedNewOrder = orderIdGenerator.get();
         outcomeOrder = 0; outcomeStatus = -1; outcomeReason = 0; outcomeOldCancelled = false;
@@ -280,41 +210,28 @@ public class Engine {
             if (outcomeStatus < 0) throw new IllegalStateException("Command applied without an outcome");
         } finally {
             applyingDurable = false;
-            applyBehaviourTwo = false;
             applyTif = TIF_GTC;
             applyExpectedOldRemaining = 0L;
         }
     }
 
-    // ==================== behaviour-2 durable path ====================
+    // ==================== durable path ====================
 
     /**
-     * The behaviour-2 durable command entry, rows B1-B7 (B0, the v11 header,
-     * is decided by the demuxer through {@link #journalInvalidWire}). Allocation-free after warm-up.
-     * Returns the outcome's result code (a suppressed duplicate returns the prior's).
-     *
-     * @throws IllegalStateException when no behaviour-2 ledger is installed (programming error)
+     * The durable command entry, rows B1-B7 (B0, the v11 header, is decided by the demuxer through
+     * {@link #journalInvalidWire}). Allocation-free after warm-up. Returns the outcome's result code
+     * (a suppressed duplicate returns the prior's). Before the genesis it changes nothing and returns
+     * {@link #REFUSED_UNCONFIGURED} (the engine belt; the demuxer refuses first).
      */
     public int acceptDurableV2(com.match.domain.commands.DurableIntentView c, long timestamp) {
-        return acceptDurableV2(c, timestamp, true);
-    }
-
-    /**
-     * {@code tifRules}: the demuxer's entry (true) runs the B1 causes with the TIF and amend rules and arms the behaviour-2 apply
-     * context; the {@link #acceptDurable} test entry (false) does neither.
-     */
-    private int acceptDurableV2(com.match.domain.commands.DurableIntentView c, long timestamp, boolean tifRules) {
-        final DurableCommandLedgerV2 ledger = ledgerV2;
-        if (ledger == null) {
-            throw new IllegalStateException("behaviour-2 durable command before the ledger v2 is installed");
+        if (refusedUnconfigured()) {
+            return REFUSED_UNCONFIGURED;
         }
+        final DurableCommandLedgerV2 ledger = ledgerV2;
         lastSuppressedSlot = -1;
-        // B1: behaviour-2 identity rules.
-        final int cause = tifRules
-                ? com.match.domain.commands.DurableOrderIntent.behaviourTwoCause(c.idHigh(), c.idLow(),
-                        c.omsOrderId(), c.kind(), c.type(), c.timeInForce(), c.expectedOldRemaining())
-                : com.match.domain.commands.DurableOrderIntent.behaviourTwoCause(
-                        c.idHigh(), c.idLow(), c.omsOrderId(), c.kind());
+        // B1: the identity, TIF and amend rules.
+        final int cause = com.match.domain.commands.DurableOrderIntent.behaviourTwoCause(c.idHigh(), c.idLow(),
+                c.omsOrderId(), c.kind(), c.type(), c.timeInForce(), c.expectedOldRemaining());
         if (cause != com.match.domain.commands.DurableOrderIntent.B2_OK) {
             if (cause == com.match.domain.commands.DurableOrderIntent.B2_INVALID_SIGN) {
                 invalidSignCount = invalidSignCount + 1;
@@ -364,12 +281,6 @@ public class Engine {
         if (reject != 0) {
             outcome.set(c, currentLogPosition, timestamp, 0L, -1, 0, false, reject);
         } else {
-            if (tifRules) {
-                // Armed here only; applyDurable's finally resets it.
-                applyBehaviourTwo = true;
-                applyTif = c.timeInForce();
-                applyExpectedOldRemaining = c.expectedOldRemaining();
-            }
             applyDurable(c, timestamp);
             outcome.set(c, currentLogPosition, timestamp, outcomeOrder, outcomeStatus, outcomeReason,
                     outcomeOldCancelled, outcomeStatus == OrderStatusType.REJECTED ? 1 : 0);
@@ -410,7 +321,7 @@ public class Engine {
                 : com.match.domain.commands.DurableCommandOutcome.UNKNOWN_LEG;
     }
 
-    /** B0-B4 at behaviour 2: journal the commandRejection shape, record nothing. */
+    /** B0-B4: journal the commandRejection shape, record nothing. */
     private int journalRejectionV2(com.match.domain.commands.DurableIntentView c, long timestamp, int result) {
         outcome.set(c, currentLogPosition, timestamp, 0L, -1, 0, false, result);
         final long seq = journalSeqFor();
@@ -422,12 +333,12 @@ public class Engine {
     }
 
     /**
-     * A behaviour-2 template-9 frame with header version 11 (no tif, no
-     * expectedOldRemaining on the wire; the view carries 0/0). INVALID, not recorded.
+     * A template-9 frame with header version 11 (no tif, no expectedOldRemaining on the wire; the view
+     * carries 0/0). INVALID, not recorded. Refused (nothing journaled) before the genesis.
      */
     public int journalInvalidWire(com.match.domain.commands.DurableIntentView c, long timestamp) {
-        if (ledgerV2 == null) {
-            throw new IllegalStateException("behaviour-2 INVALID before the ledger v2 is installed");
+        if (refusedUnconfigured()) {
+            return REFUSED_UNCONFIGURED;
         }
         invalidWireCount = invalidWireCount + 1;
         return journalRejectionV2(c, timestamp, com.match.domain.commands.DurableCommandOutcome.INVALID);
@@ -438,13 +349,13 @@ public class Engine {
      * demuxer (4.1). Entries in group order, each against the state the previous one left. A frame
      * with an APPLIED or LEG_LIVE entry journals exactly one record 4 (journalSeq consumed whether or
      * not this node journals); an all-NOOP frame (0 entries included) journals nothing and consumes
-     * no journalSeq. Allocation-free.
+     * no journalSeq. Allocation-free. Refused (nothing changes) before the genesis.
      */
     public void applyRelease(long releaseSeq, int count, long[] commandIdHigh, long[] idLowFloor, int[] scope) {
-        final DurableCommandLedgerV2 ledger = ledgerV2;
-        if (ledger == null) {
-            throw new IllegalStateException("ReleaseCommandIds before the ledger v2 is installed");
+        if (refusedUnconfigured()) {
+            return;
         }
+        final DurableCommandLedgerV2 ledger = ledgerV2;
         if (count < 0 || count > releaseResult.length) {
             throw new IllegalStateException("release frame with " + count + " entries reached the engine");
         }
@@ -499,70 +410,83 @@ public class Engine {
      * prefix decoded to a valid intent. Journals record 3 with {@code result 8} (INVALID) in the
      * commandRejection shape: appliedPosition = egressSeq = the entry's log position, the cluster
      * timestamp, orderId 0, status -1, reason 0, oldCancelled false, the frame's intent echoed,
-     * ledgerSize unchanged. Never recorded; no capacity check, no apply, no trade or terminal. Only
-     * reachable at a recorded behaviour >= 2, so through the behaviour-2 ledger (the
-     * record carries the recorded capacity).
+     * ledgerSize unchanged. Never recorded; no capacity check, no apply, no trade or terminal (the
+     * record carries the recorded capacity). Refused (nothing journaled) before the genesis.
      */
     public void journalInvalid(com.match.domain.commands.DurableIntentView c, long timestamp) {
-        if (ledgerV2 != null) {
-            journalRejectionV2(c, timestamp, com.match.domain.commands.DurableCommandOutcome.INVALID);
+        if (refusedUnconfigured()) {
             return;
         }
-        final var result = commandRejection(((com.match.domain.commands.DurableOrderIntent) c), timestamp,
-                com.match.domain.commands.DurableCommandOutcome.INVALID);
-        final long seq = journalSeqFor();
-        if (eventPublisher != null) {
-            eventPublisher.publishCommandOutcome(currentLogPosition, seq, result, commandLedger.size());
-        }
+        journalRejectionV2(c, timestamp, com.match.domain.commands.DurableCommandOutcome.INVALID);
     }
 
     /**
-     * The engine's journalSeq allocation point, called exactly when
-     * the engine decides a record will be journaled, immediately before the sink call that
-     * carries it. Behaviour 2 (identity bound): the next dense seq from the one allocator,
-     * {@link MeIdentity#allocateJournalSeq()}; behaviour 1: 0. Never guarded by the sink, the
-     * ring, the journal or leadership. Record 4 and the B0-B2 records call it too.
+     * The engine's journalSeq allocation point, called exactly when the engine decides a record will
+     * be journaled, immediately before the sink call that carries it: the next dense seq from the one
+     * allocator, {@link MeIdentity#allocateJournalSeq()} (which refuses an unbound identity). Never
+     * guarded by the sink, the ring, the journal or leadership. Record 4 and the B0-B2 records call
+     * it too.
      */
     long journalSeqFor() {
-        return dense ? meIdentity.allocateJournalSeq() : 0L;
+        return meIdentity.allocateJournalSeq();
     }
 
     /**
-     * FRESH at behaviour >= 2 binds the identity and turns dense allocation on. And
-     * installs the empty behaviour-2 ledger with the recorded capacity C.
+     * The genesis (FRESH) binds the identity and installs the empty ledger with the recorded
+     * capacity C.
      */
     void bindFreshIdentity(long genesisId, long recordedBehaviorVersion, long commandLedgerCapacity) {
         meIdentity.bindFresh(genesisId, recordedBehaviorVersion);
         ledgerV2 = new DurableCommandLedgerV2(Math.toIntExact(commandLedgerCapacity));
-        dense = true;
     }
 
     /**
-     * The snapshot restore of the identity block (already range-checked by the codec)
-     * binds the identity and turns dense allocation on, as FRESH did on the original members.
+     * The snapshot restore of the identity block (already range-checked by the codec) binds the
+     * identity, as FRESH did on the original members.
      */
     public void restoreIdentity(long meEpoch, long nextJournalSeq, long behaviorVersion) {
         meIdentity.restore(meEpoch, nextJournalSeq, behaviorVersion);
-        dense = true;
     }
 
-    /** The snapshot restore installs the behaviour-2 ledger read from the marker-4 block. */
+    /** The snapshot restore installs the ledger read from the marker-4 block. */
     public void restoreLedgerV2(DurableCommandLedgerV2 restored) {
-        if (!dense) {
+        if (!meIdentity.isBound()) {
             throw new IllegalStateException("ledger v2 restored without a bound identity");
         }
         this.ledgerV2 = restored;
     }
 
-    /** True once journalSeq allocation is dense; always equals {@code meIdentity().isBound()}. */
-    public boolean isJournalSeqDense() {
-        return dense;
+    /** The result code a refused pre-genesis entry returns (never a wire result). */
+    public static final int REFUSED_UNCONFIGURED = -1;
+
+    // The engine belt: durable entry points reached before the genesis. The demuxer refuses them
+    // first, so this stays 0. Node-local counter, single writer (service thread), volatile for the scraper.
+    private volatile long unconfiguredRefusalCount;
+
+    /** True (and counted, nothing changed) when no config is recorded yet. */
+    private boolean refusedUnconfigured() {
+        if (ledgerV2 != null) {
+            return false;
+        }
+        unconfiguredRefusalCount = unconfiguredRefusalCount + 1;
+        return true;
     }
 
-    private com.match.domain.commands.DurableCommandOutcome commandRejection(
-            com.match.domain.commands.DurableOrderIntent c,long timestamp,int result) {
-        return new com.match.domain.commands.DurableCommandOutcome(c,currentLogPosition,timestamp,0,-1,0,false,result);
+    /** Scrapeable (match_engine_unconfigured_refusals_total): engine entries refused before the genesis. */
+    public long unconfiguredRefusalCount() {
+        return unconfiguredRefusalCount;
     }
+
+    /**
+     * True when this engine holds nothing a genesis could overwrite: no config, no engines, no ledger,
+     * an unbound identity, both id generators at their initial value and an empty omsMap. The log time
+     * may have moved (it moves before the genesis).
+     */
+    public boolean isVirgin() {
+        return engineConfig == null && engines.isEmpty() && ledgerV2 == null && !meIdentity.isBound()
+                && orderIdGenerator.get() == 1L && tradeIdGenerator.get() == 1L && legIndex.size() == 0;
+    }
+
     private void captureCommandStatus(long order,int status,int reason) {
         if (applyingDurable && (order==expectedNewOrder || order==applyingOldOrderId)) {
             outcomeOrder=order; outcomeStatus=status; outcomeReason=reason;
@@ -674,69 +598,36 @@ public class Engine {
     // ---- Slice C (EngineConfig): engine-creation config replicated via the cluster log ----
 
     // The recorded EngineConfig — REPLICATED STATE (arrives only as a logged cluster command or
-    // from a snapshot that recorded it; never from this node's env). null = legacy mode / not yet
-    // configured. Once non-null it is the cluster's declared engine-creation truth and is written
+    // from a snapshot that recorded it; never from this node's env). null = not yet configured
+    // (before the genesis). Once non-null it is the cluster's declared engine-creation truth and is written
     // into every snapshot (SnapshotCodec trailing block).
     private EngineConfigState engineConfig;
 
     // The genesis identity (engine-owned). Unbound at construction; bound by
-    // a FRESH at behaviour >= 2 or filled by a snapshot restore. The journal and the heartbeat
+    // the genesis (FRESH) or filled by a snapshot restore. The journal and the heartbeat
     // hold this reference.
     private final MeIdentity meIdentity = new MeIdentity();
 
-    // The creation values this engine was built from: copied from the accepted config (a test
-    // engine from the compiled table: the impl it was given). null/0 until a config is accepted.
+    // The creation values this engine was built from: copied from the accepted config.
+    // null/0 until a config is accepted.
     private String implName;
     private int effectiveBookCapacity;
 
-    /**
-     * TEST ONLY (package-private, reached through the test factory {@code TestEngines}): engines
-     * built at construction from the compiled market table. Production builds engines only from the
-     * replicated EngineConfig ({@link #deferredUntilConfig()}); no class outside this package can
-     * build an engine any other way, and the compiler enforces it.
-     */
-    Engine() {
-        this(resolveEngineImpl());
-    }
-
-    /** TEST ONLY: as {@link #Engine()} with an explicit implementation ("array" | "direct"). */
-    Engine(String impl) {
-        this.engines = new Int2ObjectHashMap<>();
-
-        logger.info("Engine matching implementation: {}", impl);
-
-        // Initialize all markets from MarketConfig
-        for (MarketConfig config : MarketConfig.ALL_MARKETS) {
-            MatchingEngine engine = createMatchingEngine(impl, config);
-            engines.put(config.marketId, engine);
-            logger.info("Initialized {} engine: {} price levels",
-                config.symbol, config.getPriceLevels());
-        }
-
-        // Reading resolveBookCapacity() again returns exactly what createMatchingEngine used;
-        // for "direct" the capacity knob is unused -> 0.
-        this.implName = impl;
-        this.effectiveBookCapacity = "array".equals(impl) ? resolveBookCapacity() : 0;
-
-        logger.info("Engine started with {} markets.", MarketConfig.ALL_MARKETS.length);
-    }
-
-    // Deferred construction: builds NO engines. Distinct private signature; the boolean is just a
-    // disambiguator from Engine(String).
-    private Engine(boolean deferred) {
+    // Deferred construction: builds NO engines.
+    private Engine() {
         this.engines = new Int2ObjectHashMap<>();
         logger.info("Engine deferred: no engines until an EngineConfig is logged"
-                + " (orders before that are loudly REJECTED, never silently dropped)");
+                + " (order commands before that are refused, nothing changes)");
     }
 
     /**
-     * The only production engine: created EMPTY, with engine creation deferred until an
+     * The only engine: created EMPTY, with engine creation deferred until the genesis
      * {@code EngineConfig} command arrives from the cluster log (or a config-bearing snapshot is
      * restored). The replicated config is the only source of the market set, the implementation
      * and the capacities.
      */
     public static Engine deferredUntilConfig() {
-        return new Engine(true);
+        return new Engine();
     }
 
     /** The engine-owned genesis identity (one instance for the engine's lifetime). */
@@ -749,17 +640,16 @@ public class Engine {
         return !engines.isEmpty();
     }
 
-    /** The recorded replicated engine config, or null in legacy mode / before the first config. */
+    /** The recorded replicated engine config, or null before the genesis. */
     public EngineConfigState getEngineConfig() {
         return engineConfig;
     }
 
     /**
-     * Record the replicated config WITHOUT touching engines — the adopt path (engines already
-     * exist, env/compiled-built) and snapshot restore into a legacy-mode engine. The config
-     * becomes the declared truth; whether this node MATCHES it is the caller's cross-check.
+     * Replace the recorded config WITHOUT touching engines: the BUMP decision (a raised
+     * configVersion and wire ceiling over the same creation values).
      */
-    public void setEngineConfig(EngineConfigState config) {
+    void setEngineConfig(EngineConfigState config) {
         this.engineConfig = config;
     }
 
@@ -807,59 +697,7 @@ public class Engine {
     }
 
     /**
-     * Resolve the matching-engine implementation flag.
-     * Precedence: -Dmatch.engine.impl, then MATCH_ENGINE_IMPL env var, default "array".
-     */
-    private static String resolveEngineImpl() {
-        String p = System.getProperty("match.engine.impl");
-        if (p == null || p.isEmpty()) {
-            p = System.getenv("MATCH_ENGINE_IMPL");
-        }
-        // Default is the array-backed engine (geometry-free, memory ∝ orders, no 64-cap);
-        // set match.engine.impl=direct / MATCH_ENGINE_IMPL=direct to fall back to the
-        // preallocated direct-index engine.
-        return (p == null || p.isEmpty()) ? "array" : p.toLowerCase();
-    }
-
-    /**
-     * Construct the per-market matching engine for the selected implementation.
-     * "array" = array-backed {@link ArrayMatchingEngine} (geometry-free, memory ∝ orders);
-     * "direct" = preallocated {@link DirectMatchingEngine}.
-     */
-    private static MatchingEngine createMatchingEngine(String impl, MarketConfig config) {
-        switch (impl) {
-            case "array":
-                return new ArrayMatchingEngine(config.basePrice, config.maxPrice, config.tickSize,
-                    resolveBookCapacity());
-            case "direct":
-            default:
-                return new DirectMatchingEngine(config.basePrice, config.maxPrice, config.tickSize);
-        }
-    }
-
-    /**
-     * Max simultaneous resting orders per book side for the array-backed engine (its single,
-     * adjustable capacity bound — replaces the direct-index book's per-level 64-cap and
-     * memory-∝-price-range footprint). Override with -Dmatch.engine.book.capacity / env.
-     */
-    private static int resolveBookCapacity() {
-        String p = System.getProperty("match.engine.book.capacity");
-        if (p == null || p.isEmpty()) {
-            p = System.getenv("MATCH_ENGINE_BOOK_CAPACITY");
-        }
-        if (p != null && !p.isEmpty()) {
-            try {
-                int v = Integer.parseInt(p.trim());
-                if (v > 0) return v;
-            } catch (NumberFormatException ignore) {
-                // fall through to default
-            }
-        }
-        return 1 << 17; // 131072
-    }
-
-    /**
-     * Accept an order command with cluster timestamp.
+     * Apply one durable command's order operation (reached only through {@link #applyDurable}).
      * ZERO allocations in hot path.
      *
      * @param marketId    the market ID
@@ -867,7 +705,7 @@ public class Engine {
      * @param command     the command object
      * @param timestamp   the cluster timestamp in nanoseconds
      */
-    public void acceptOrder(int marketId, int commandType, Object command, long timestamp) {
+    private void acceptOrder(int marketId, int commandType, Object command, long timestamp) {
         MatchingEngine engine = engines.get(marketId);
         if (engine == null) {
             return; // Silently ignore unknown markets in hot path
@@ -913,9 +751,7 @@ public class Engine {
         long omsOrderId = cmd.getOmsOrderId();
 
         // Store omsOrderId mapping for maker correlation in trades
-        if (omsOrderId != 0) {
-            legIndex.put(orderId, omsOrderId);
-        }
+        legIndex.put(orderId, omsOrderId);
 
         boolean isBuy = (side == OrderSide.BID);
         int matchCount = 0;
@@ -925,56 +761,30 @@ public class Engine {
             // sell quantity <= 0) can never match. Reject at admission with INVALID_QUANTITY and
             // skip the matching sweep entirely, rather than silently falling through to the
             // no-liquidity REJECTED branch (which would misattribute the cause).
-            // At behaviour 2 a BUY also needs quantity > 0 (its bound).
-            final boolean bounded = applyBehaviourTwo;
+            // A BUY also needs quantity > 0 (its bound).
             long marketSize = isBuy ? totalPrice : quantity;
-            if (marketSize <= 0 || (bounded && isBuy && quantity <= 0)) {
+            if (marketSize <= 0 || (isBuy && quantity <= 0)) {
                 invalidQuantityRejectCount++;
                 if (logger.isWarn()) logger.warn("Market order rejected: market={} userId={} isBuy={} reason={}",
                     marketId, userId, isBuy, OrderRejectReason.describe(OrderRejectReason.INVALID_QUANTITY));
                 publishOrderStatus(marketId, timestamp, orderId, userId, OrderStatusType.REJECTED,
                     0, 0, price, isBuy, omsOrderId, OrderRejectReason.INVALID_QUANTITY);
-                if (omsOrderId != 0) {
-                    legIndex.remove(orderId);
-                }
+                legIndex.remove(orderId);
                 return;
             }
-            // Market order. Behaviour 1 passes 0 as the buy quantity (budget only);
-            // behaviour 2 passes the bound (> 0 by admission above).
+            // Market order: a buy passes its bound (> 0 by admission above) and its budget.
             if (isBuy) {
-                matchCount = engine.processMarketOrder(orderId, userId, true, bounded ? quantity : 0, totalPrice);
+                matchCount = engine.processMarketOrder(orderId, userId, true, quantity, totalPrice);
             } else {
                 matchCount = engine.processMarketOrder(orderId, userId, false, quantity, 0);
             }
             // Publish trades (order book published at 50ms intervals by MarketPublisher)
             publishTradeExecutions(engine, marketId, timestamp, orderId, userId, isBuy, matchCount, omsOrderId);
             long filledQty = calculateFilledQuantity(engine, matchCount);
-            if (bounded) {
-                publishBoundedMarketStatus(engine, marketId, timestamp, orderId, userId, isBuy, price, omsOrderId,
-                        matchCount, quantity, filledQty);
-            } else if (matchCount == 0) {
-                // Market order with no matches — reject (no liquidity)
-                publishOrderStatus(marketId, timestamp, orderId, userId, OrderStatusType.REJECTED,
-                    0, 0, price, isBuy, omsOrderId, OrderRejectReason.NO_LIQUIDITY);
-            } else if (engine.wasMatchLimitReached()) {
-                // match#93: the per-order match cap truncated the sweep while crossing liquidity
-                // remained. This is a genuine PARTIAL, not a full fill — publish CANCELLED with the
-                // TRUE filled quantity so OMS never sees a capped partial mis-reported as FILLED.
-                // Trust the explicit flag, NOT a leftover-budget heuristic (the budget/price-precision
-                // break also leaves budget>0). matchCount==0 with the flag set is impossible (cap>=1).
-                if (logger.isWarn()) logger.warn("Market order capped mid-sweep (match#93): market={} orderId={} userId={} filled={}",
-                    marketId, orderId, userId, filledQty);
-                publishOrderStatus(marketId, timestamp, orderId, userId, OrderStatusType.CANCELLED,
-                    0, filledQty, price, isBuy, omsOrderId, OrderRejectReason.MATCH_LIMIT);
-            } else {
-                // Market orders otherwise fully execute (natural exhaustion — no remaining on book)
-                publishOrderStatus(marketId, timestamp, orderId, userId, OrderStatusType.FILLED,
-                    0, filledQty, price, isBuy, omsOrderId, OrderRejectReason.NONE);
-            }
+            publishBoundedMarketStatus(engine, marketId, timestamp, orderId, userId, isBuy, price, omsOrderId,
+                    matchCount, quantity, filledQty);
             // Clean up mapping for fully consumed market orders
-            if (omsOrderId != 0) {
-                legIndex.remove(orderId);
-            }
+            legIndex.remove(orderId);
         } else if (type == OrderType.LIMIT) {
             // Loud-limits: validate price before matching — reject the whole
             // order upfront rather than partially matching an invalid price
@@ -992,13 +802,11 @@ public class Engine {
                     marketId, userId, price, OrderRejectReason.describe(validity));
                 publishOrderStatus(marketId, timestamp, orderId, userId, OrderStatusType.REJECTED,
                     quantity, 0, price, isBuy, omsOrderId, validity);
-                if (omsOrderId != 0) {
-                    legIndex.remove(orderId);
-                }
+                legIndex.remove(orderId);
                 return;
             }
 
-            if (applyBehaviourTwo && applyTif != TIF_GTC) {
+            if (applyTif != TIF_GTC) {
                 // Native IOC / FOK; the taker never rests.
                 processImmediateLimit(engine, marketId, timestamp, orderId, userId, isBuy, price, quantity, omsOrderId);
                 return;
@@ -1015,9 +823,7 @@ public class Engine {
                 publishOrderStatus(marketId, timestamp, orderId, userId, OrderStatusType.FILLED,
                     0, filledQty, price, isBuy, omsOrderId, OrderRejectReason.NONE);
                 // Clean up mapping for fully filled orders
-                if (omsOrderId != 0) {
-                    legIndex.remove(orderId);
-                }
+                legIndex.remove(orderId);
             } else if (restReason != OrderRejectReason.NONE) {
                 // Remainder could not rest on the book — loud terminal status,
                 // never a phantom NEW/PARTIALLY_FILLED for an order that isn't resting
@@ -1031,9 +837,7 @@ public class Engine {
                     publishOrderStatus(marketId, timestamp, orderId, userId, OrderStatusType.CANCELLED,
                         0, filledQty, price, isBuy, omsOrderId, restReason);
                 }
-                if (omsOrderId != 0) {
-                    legIndex.remove(orderId);
-                }
+                legIndex.remove(orderId);
             } else if (matchCount > 0 && remainingQty > 0) {
                 // Partially filled, rest on book — keep mapping for future maker matches
                 publishOrderStatus(marketId, timestamp, orderId, userId, OrderStatusType.PARTIALLY_FILLED,
@@ -1060,9 +864,7 @@ public class Engine {
                     marketId, userId, price, OrderRejectReason.describe(validity));
                 publishOrderStatus(marketId, timestamp, orderId, userId, OrderStatusType.REJECTED,
                     quantity, 0, price, isBuy, omsOrderId, validity);
-                if (omsOrderId != 0) {
-                    legIndex.remove(orderId);
-                }
+                legIndex.remove(orderId);
                 return;
             }
 
@@ -1078,9 +880,7 @@ public class Engine {
                         marketId, orderId, userId, price, OrderRejectReason.describe(addResult));
                     publishOrderStatus(marketId, timestamp, orderId, userId, OrderStatusType.REJECTED,
                         quantity, 0, price, isBuy, omsOrderId, addResult);
-                    if (omsOrderId != 0) {
-                        legIndex.remove(orderId);
-                    }
+                    legIndex.remove(orderId);
                     return;
                 }
                 // Order added to book — keep mapping for future maker matches
@@ -1090,15 +890,13 @@ public class Engine {
                 // Order would cross spread - rejected (post-only guarantee)
                 publishOrderStatus(marketId, timestamp, orderId, userId, OrderStatusType.REJECTED,
                     0, 0, price, isBuy, omsOrderId, OrderRejectReason.WOULD_CROSS);
-                if (omsOrderId != 0) {
-                    legIndex.remove(orderId);
-                }
+                legIndex.remove(orderId);
             }
         }
     }
 
     /**
-     * A behaviour-2 IOC or FOK LIMIT create after the price,
+     * An IOC or FOK LIMIT create after the price,
      * quantity and overflow validations. One command, atomic on the service thread: the taker is
      * never rested, so its mapping is removed on every path, and no per-order log line is written
      * (an IOC remainder and an infeasible FOK are normal outcomes).
@@ -1141,13 +939,11 @@ public class Engine {
                     0, filledQty, price, isBuy, omsOrderId, reason);
             }
         }
-        if (omsOrderId != 0) {
-            legIndex.remove(orderId);
-        }
+        legIndex.remove(orderId);
     }
 
     /**
-     * The behaviour-2 MARKET status map, rows top to bottom, first
+     * The MARKET status map, rows top to bottom, first
      * match wins. FILLED means the bound filled.
      */
     private void publishBoundedMarketStatus(MatchingEngine engine, int marketId, long timestamp, long orderId,
@@ -1399,11 +1195,11 @@ public class Engine {
             return;
         }
 
-        // The amend correction, behaviour 2 only, after the pre-cancel
-        // validations. The core mints quantity = newQty - F0 and expected = Q - F0; the leg carries
-        // Q - F, so the replacement gets newQty - F whatever fills landed since the mint.
+        // The amend correction, after the pre-cancel validations. The core mints
+        // quantity = newQty - F0 and expected = Q - F0; the leg carries Q - F, so the replacement
+        // gets newQty - F whatever fills landed since the mint.
         long placeQuantity = newQuantity;
-        if (applyBehaviourTwo) {
+        {
             final long actual = engine.restingRemaining(oldOrderId, isBuy);
             final long expected = applyExpectedOldRemaining;
             if (actual > 0) {
@@ -1457,9 +1253,7 @@ public class Engine {
 
         // 2. Place new order with updated price/quantity
         long newOrderId = orderIdGenerator.getAndIncrement();
-        if (omsOrderId != 0) {
-            legIndex.put(newOrderId, omsOrderId);
-        }
+        legIndex.put(newOrderId, omsOrderId);
 
         // match#92: a LIMIT_MAKER replacement rests post-only. We already proved it does not cross
         // (pre-cancel check above), so add it via the NO-MATCH path — never processLimitOrder, which
@@ -1474,9 +1268,7 @@ public class Engine {
                     marketId, newOrderId, userId, newPrice, OrderRejectReason.describe(addResult));
                 publishOrderStatus(marketId, timestamp, newOrderId, userId, OrderStatusType.REJECTED,
                     placeQuantity, 0, newPrice, isBuy, omsOrderId, addResult);
-                if (omsOrderId != 0) {
-                    legIndex.remove(newOrderId);
-                }
+                legIndex.remove(newOrderId);
                 return;
             }
             // Rested post-only — NEW for the full new quantity (nothing filled).
@@ -1495,9 +1287,7 @@ public class Engine {
         if (remainingQty == 0 && matchCount > 0) {
             publishOrderStatus(marketId, timestamp, newOrderId, userId, OrderStatusType.FILLED,
                 0, filledQty, newPrice, isBuy, omsOrderId, OrderRejectReason.NONE);
-            if (omsOrderId != 0) {
-                legIndex.remove(newOrderId);
-            }
+            legIndex.remove(newOrderId);
         } else if (restReason != OrderRejectReason.NONE) {
             // Remainder could not rest — loud terminal status (see processCreate)
             if (logger.isWarn()) logger.warn("Updated order could not rest: market={} orderId={} userId={} price={} reason={}",
@@ -1509,9 +1299,7 @@ public class Engine {
                 publishOrderStatus(marketId, timestamp, newOrderId, userId, OrderStatusType.CANCELLED,
                     0, filledQty, newPrice, isBuy, omsOrderId, restReason);
             }
-            if (omsOrderId != 0) {
-                legIndex.remove(newOrderId);
-            }
+            legIndex.remove(newOrderId);
         } else if (matchCount > 0 && remainingQty > 0) {
             publishOrderStatus(marketId, timestamp, newOrderId, userId, OrderStatusType.PARTIALLY_FILLED,
                 remainingQty, filledQty, newPrice, isBuy, omsOrderId, OrderRejectReason.NONE);
@@ -1534,8 +1322,7 @@ public class Engine {
             int rejectReason) {
         captureCommandStatus(orderId, orderStatus, rejectReason);
         // The terminal journal decision lives here. Every FILLED / CANCELLED / REJECTED of
-        // this path is journaled (the same expression the publisher used before, so behaviour 1
-        // is byte-identical) and consumes one journalSeq; NEW and PARTIALLY_FILLED consume none.
+        // this path is journaled and consumes one journalSeq; NEW and PARTIALLY_FILLED consume none.
         final boolean journalTerminal = orderStatus >= OrderStatusType.FILLED;
         long seq = 0L;
         if (journalTerminal) {
@@ -1671,7 +1458,7 @@ public class Engine {
         tradeIdGenerator.set(value);
     }
 
-    /** Equal-intent duplicates suppressed under behaviour 2 (node-local counter). */
+    /** Equal-intent duplicates suppressed by the ledger (node-local counter). */
     public long suppressedDuplicateCount() {
         return suppressedDuplicateCount;
     }

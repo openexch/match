@@ -22,7 +22,7 @@ public class EngineConfigCanonicalHashTest {
 
     /** Same shape as EngineConfigStateMachineTest.customConfig — markets deliberately unsorted. */
     private static EngineConfigState baseline(long configVersion) {
-        return EngineConfigState.of(configVersion, EngineConfigState.IMPL_ARRAY, 4096, 100, 0,
+        return com.match.application.engine.TestEngines.config(configVersion, EngineConfigState.IMPL_ARRAY, 4096, 100, 0,
                 new EngineConfigState.MarketDef[]{
                         md(42, "ZZZ-USD", 1_000_000_000L, 2_000_000_000L, 1_000_000L),
                         md(7, "AAA-USD", 500_000_000L, 1_500_000_000L, 500_000L),
@@ -60,7 +60,7 @@ public class EngineConfigCanonicalHashTest {
     @Test
     public void marketWireOrderDoesNotAffectHash() {
         // of() normalizes ascending by marketId, so producer wire order is irrelevant.
-        final EngineConfigState reversed = EngineConfigState.of(7, EngineConfigState.IMPL_ARRAY,
+        final EngineConfigState reversed = com.match.application.engine.TestEngines.config(7, EngineConfigState.IMPL_ARRAY,
                 4096, 100, 0,
                 new EngineConfigState.MarketDef[]{
                         md(7, "AAA-USD", 500_000_000L, 1_500_000_000L, 500_000L),
@@ -85,29 +85,29 @@ public class EngineConfigCanonicalHashTest {
         final EngineConfigState.MarketDef m7 = md(7, "AAA-USD", 500_000_000L, 1_500_000_000L, 500_000L);
         final EngineConfigState.MarketDef m42 = md(42, "ZZZ-USD", 1_000_000_000L, 2_000_000_000L, 1_000_000L);
 
-        assertNotEquals("impl", base, EngineConfigState.of(7, EngineConfigState.IMPL_DIRECT,
+        assertNotEquals("impl", base, com.match.application.engine.TestEngines.config(7, EngineConfigState.IMPL_DIRECT,
                 4096, 100, 0, new EngineConfigState.MarketDef[]{m42, m7}).canonicalHash());
-        assertNotEquals("bookCapacity", base, EngineConfigState.of(7, EngineConfigState.IMPL_ARRAY,
+        assertNotEquals("bookCapacity", base, com.match.application.engine.TestEngines.config(7, EngineConfigState.IMPL_ARRAY,
                 8192, 100, 0, new EngineConfigState.MarketDef[]{m42, m7}).canonicalHash());
-        assertNotEquals("maxMatchesPerOrder", base, EngineConfigState.of(7, EngineConfigState.IMPL_ARRAY,
+        assertNotEquals("maxMatchesPerOrder", base, com.match.application.engine.TestEngines.config(7, EngineConfigState.IMPL_ARRAY,
                 4096, 101, 0, new EngineConfigState.MarketDef[]{m42, m7}).canonicalHash());
-        assertNotEquals("maxOrdersPerLevel", base, EngineConfigState.of(7, EngineConfigState.IMPL_ARRAY,
+        assertNotEquals("maxOrdersPerLevel", base, com.match.application.engine.TestEngines.config(7, EngineConfigState.IMPL_ARRAY,
                 4096, 100, 64, new EngineConfigState.MarketDef[]{m42, m7}).canonicalHash());
-        assertNotEquals("market removed", base, EngineConfigState.of(7, EngineConfigState.IMPL_ARRAY,
+        assertNotEquals("market removed", base, com.match.application.engine.TestEngines.config(7, EngineConfigState.IMPL_ARRAY,
                 4096, 100, 0, new EngineConfigState.MarketDef[]{m7}).canonicalHash());
-        assertNotEquals("marketId", base, EngineConfigState.of(7, EngineConfigState.IMPL_ARRAY,
+        assertNotEquals("marketId", base, com.match.application.engine.TestEngines.config(7, EngineConfigState.IMPL_ARRAY,
                 4096, 100, 0, new EngineConfigState.MarketDef[]{m42,
                         md(8, "AAA-USD", 500_000_000L, 1_500_000_000L, 500_000L)}).canonicalHash());
-        assertNotEquals("symbol", base, EngineConfigState.of(7, EngineConfigState.IMPL_ARRAY,
+        assertNotEquals("symbol", base, com.match.application.engine.TestEngines.config(7, EngineConfigState.IMPL_ARRAY,
                 4096, 100, 0, new EngineConfigState.MarketDef[]{m42,
                         md(7, "AAB-USD", 500_000_000L, 1_500_000_000L, 500_000L)}).canonicalHash());
-        assertNotEquals("minPrice", base, EngineConfigState.of(7, EngineConfigState.IMPL_ARRAY,
+        assertNotEquals("minPrice", base, com.match.application.engine.TestEngines.config(7, EngineConfigState.IMPL_ARRAY,
                 4096, 100, 0, new EngineConfigState.MarketDef[]{m42,
                         md(7, "AAA-USD", 500_000_001L, 1_500_000_000L, 500_000L)}).canonicalHash());
-        assertNotEquals("maxPrice", base, EngineConfigState.of(7, EngineConfigState.IMPL_ARRAY,
+        assertNotEquals("maxPrice", base, com.match.application.engine.TestEngines.config(7, EngineConfigState.IMPL_ARRAY,
                 4096, 100, 0, new EngineConfigState.MarketDef[]{m42,
                         md(7, "AAA-USD", 500_000_000L, 1_500_000_001L, 500_000L)}).canonicalHash());
-        assertNotEquals("tickSize", base, EngineConfigState.of(7, EngineConfigState.IMPL_ARRAY,
+        assertNotEquals("tickSize", base, com.match.application.engine.TestEngines.config(7, EngineConfigState.IMPL_ARRAY,
                 4096, 100, 0, new EngineConfigState.MarketDef[]{m42,
                         md(7, "AAA-USD", 500_000_000L, 1_500_000_000L, 500_001L)}).canonicalHash());
     }
@@ -117,7 +117,7 @@ public class EngineConfigCanonicalHashTest {
     @Test
     public void implWireValuesMatchTheSbeEnum() {
         assertEquals(0, baseline(7).implWireValue());
-        assertEquals(1, EngineConfigState.of(7, EngineConfigState.IMPL_DIRECT, 0, 100, 64,
+        assertEquals(1, com.match.application.engine.TestEngines.config(7, EngineConfigState.IMPL_DIRECT, 0, 100, 64,
                 new EngineConfigState.MarketDef[]{
                         md(7, "AAA-USD", 500_000_000L, 1_500_000_000L, 500_000L)}).implWireValue());
     }

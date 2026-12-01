@@ -66,21 +66,25 @@ public class AmendSettlementJournalTest {
         CreateOrderCommand c = new CreateOrderCommand();
         c.setUserId(oms); c.setOmsOrderId(oms); c.setOrderSide(side);
         c.setOrderType(OrderType.LIMIT_MAKER); c.setPrice(price); c.setQuantity(quantity);
-        engine.acceptOrder(MARKET, Engine.CMD_CREATE, c, 1000);
+        com.match.application.engine.TestEngines.accept(engine, MARKET, Engine.CMD_CREATE, c, 1000);
         return id;
     }
 
-    private void amend(long id, OrderSide side, long price, long qty) {
+    /** The durable amend; returns its outcome's result code. */
+    private int amend(long id, OrderSide side, long price, long qty) {
         UpdateOrderCommand c = new UpdateOrderCommand();
         c.setUserId(OMS); c.setOrderId(id); c.setOrderSide(side);
         c.setOrderType(OrderType.LIMIT_MAKER); c.setPrice(price); c.setQuantity(qty);
-        engine.acceptOrder(MARKET, Engine.CMD_UPDATE, c, 2000);
+        return com.match.application.engine.TestEngines.accept(engine, MARKET, Engine.CMD_UPDATE, c, 2000);
     }
 
     private List<Entry> drain() {
         List<Entry> result = new ArrayList<>();
         journal.ringBuffer().read((type, buffer, index, length) -> {
             MessageHeaderDecoder h = new MessageHeaderDecoder().wrap(buffer, index);
+            if (h.templateId() == com.match.infrastructure.mejournal.generated.CommandOutcomeDecoder.TEMPLATE_ID) {
+                return; // the durable lane's record 3: not a settlement record
+            }
             if (h.templateId() == TerminalDecoder.TEMPLATE_ID) {
                 TerminalDecoder d = new TerminalDecoder().wrap(buffer,
                     index + MessageHeaderDecoder.ENCODED_LENGTH, h.blockLength(), h.version());
@@ -101,18 +105,33 @@ public class AmendSettlementJournalTest {
         assertTrue("missing wire response " + expected + " in " + wire, wire.contains(expected));
     }
 
+    /**
+     * @param reason the wire REJECTED reason the amend gets, or -1 when the durable lane refuses the amend before
+     *               it reaches the book (its outcome then carries {@code result}, no wire status)
+     */
     private void rejectedAmendKeepsLiveOrder(long newPrice, long newQty, OrderSide side, int reason) {
+        rejectedAmendKeepsLiveOrder(newPrice, newQty, side, reason, com.match.domain.commands.DurableCommandOutcome.REJECTED);
+    }
+
+    private void rejectedAmendKeepsLiveOrder(long newPrice, long newQty, OrderSide side, int reason, int result) {
         long old = create(OrderSide.BID, PRICE, QTY, OMS);
-        amend(old, side, newPrice, newQty);
+        assertEquals("the amend's outcome", result, amend(old, side, newPrice, newQty));
         assertEquals(PRICE, engine.getEngine(MARKET).getBestBid());
         assertEquals(OMS, engine.getOrderIdToOmsOrderId().get(old));
         // The live order can still fill: its eventual trade must precede any release terminal.
         CreateOrderCommand sell = new CreateOrderCommand();
         sell.setUserId(9002); sell.setOmsOrderId(9002); sell.setOrderSide(OrderSide.ASK);
         sell.setOrderType(OrderType.MARKET); sell.setQuantity(QTY);
-        engine.acceptOrder(MARKET, Engine.CMD_CREATE, sell, 3000);
+        com.match.application.engine.TestEngines.accept(engine, MARKET, Engine.CMD_CREATE, sell, 3000);
         // Production shutdown halts rather than drains; await the actual delivery explicitly.
-        awaitWire(new Status(old, OMS, OrderStatusType.REJECTED, reason));
+        if (reason >= 0) {
+            awaitWire(new Status(old, OMS, OrderStatusType.REJECTED, reason));
+        } else {
+            // the FILLED of the old leg, the last status of this script, arrives after any amend response would
+            awaitWire(new Status(old, OMS, OrderStatusType.FILLED, OrderRejectReason.NONE));
+            assertFalse("a refused amend sends no REJECTED", wire.stream().anyMatch(
+                    w -> w.order() == old && w.status() == OrderStatusType.REJECTED));
+        }
         assertTrue(engine.getEngine(MARKET).isBidEmpty());
         List<Entry> entries = drain();
         assertEquals("amend rejection must not release a still-live order's hold", 3, entries.size());
@@ -136,13 +155,15 @@ public class AmendSettlementJournalTest {
             OrderSide.BID, OrderRejectReason.WOULD_CROSS);
     }
     @Test public void wrongSideAmendDoesNotCloseExistingOrder() {
+        // The leg rests on the other side: the durable lane refuses it WRONG_OWNER before the book.
         rejectedAmendKeepsLiveOrder(PRICE + FixedPoint.fromDouble(100), QTY,
-            OrderSide.ASK, OrderRejectReason.ORDER_NOT_FOUND);
+            OrderSide.ASK, -1, com.match.domain.commands.DurableCommandOutcome.WRONG_OWNER);
     }
     @Test public void unknownAmendIsCommandRejectionWithoutReleaseProof() {
-        amend(999999, OrderSide.BID, PRICE, QTY);
-        awaitWire(new Status(999999, 0, OrderStatusType.REJECTED, OrderRejectReason.ORDER_NOT_FOUND));
+        assertEquals(com.match.domain.commands.DurableCommandOutcome.UNKNOWN_LEG,
+                amend(999999, OrderSide.BID, PRICE, QTY));
         assertTrue("unknown amend must not invent a terminal", drain().isEmpty());
+        assertFalse("nor a wire status", wire.stream().anyMatch(w -> w.order() == 999999));
     }
     @Test public void successfulReplaceReleasesOnlyOnActualCancel() {
         long old = create(OrderSide.BID, PRICE, QTY, OMS);
@@ -151,7 +172,7 @@ public class AmendSettlementJournalTest {
         assertTrue(drain().isEmpty());
         CancelOrderCommand c = new CancelOrderCommand();
         c.setUserId(OMS); c.setOrderId(replacement);
-        engine.acceptOrder(MARKET, Engine.CMD_CANCEL, c, 3000);
+        com.match.application.engine.TestEngines.accept(engine, MARKET, Engine.CMD_CANCEL, c, 3000);
         assertEquals(List.of(new Entry(TerminalDecoder.TEMPLATE_ID,
             replacement, OMS, OrderStatusType.CANCELLED)), drain());
     }

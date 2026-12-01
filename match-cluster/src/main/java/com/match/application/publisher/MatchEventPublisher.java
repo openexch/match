@@ -108,23 +108,7 @@ public class MatchEventPublisher implements MatchEventSink {
     // The command itself was applied like on every other replica; only this node's output is dark.
     private final AtomicLong darkCommandOutcomeCount = new AtomicLong();
 
-    @Override public void publishCommandOutcome(long position, long journalSeq,
-                                                com.match.domain.commands.DurableCommandOutcome outcome,
-                                                int ledgerSizeAfter) {
-        final com.match.infrastructure.journal.SettlementJournal journal = settlementJournal;
-        if (journal == null) {
-            if (darkCommandOutcomeCount.getAndIncrement() == 0) {
-                logger.error("DURABLE COMMAND OUTCOME NOT JOURNALED: settlement journal is off on this node;"
-                        + " counted as match_dark_command_outcomes_total");
-            }
-            return;
-        }
-        // Behaviour 1: the ledger v1 cap is the capacity record 3 reports.
-        journal.appendCommandOutcome(journalSeq, position, outcome, ledgerSizeAfter,
-                com.match.application.engine.DurableCommandLedger.MAX_ENTRIES);
-    }
-
-    /** The behaviour-2 view form; the journal copies the fields into the frame. */
+    /** Record 3; the journal copies the view's fields into the frame. */
     @Override public void publishCommandOutcome(long position, long journalSeq,
                                                 com.match.domain.commands.DurableOutcomeView outcome,
                                                 int ledgerSizeAfter, int ledgerCapacity) {
@@ -489,7 +473,7 @@ public class MatchEventPublisher implements MatchEventSink {
      *
      * @param journalTerminal true iff the engine journals this status (only ever with
      *                        {@code orderStatus >= FILLED}; anything else is a programming error)
-     * @param journalSeq      the engine-allocated journalSeq of record 2 (0 under behaviour 1)
+     * @param journalSeq      the engine-allocated journalSeq of record 2
      */
     @Override
     public boolean publishOrderStatusUpdate(

@@ -24,7 +24,8 @@ import static org.junit.Assert.*;
 
 /**
  * The ME snapshot loader waits for end of stream. Script E (an empty start)
- * and script T (a pause between chunks) restore the whole engine for a behaviour-2 and a behaviour-1 image; a
+ * and script T (a pause between chunks) restore the whole engine for a behaviour-2 image and an image taken before
+ * the genesis; a
  * closed image, a zero-byte image and a codec refusal each fence the service and run failFast.
  */
 public class MeLoaderWaitsForEndOfStreamTest {
@@ -102,15 +103,11 @@ public class MeLoaderWaitsForEndOfStreamTest {
         }
     }
 
-    private static byte[] behaviourOneImage() {
-        try (Replica one = new Replica()) {
-            one.apply(new Entry(engineConfig(1, 1, 0, 0, 100_000), 64L, 1_000L));
-            long p = 192;
-            for (int i = 0; i < 6; i++) {
-                one.apply(new Entry(createOrder(100 + i, 9001 + i, i % 2, 59_000 + (i % 2) * 2_000 + i * 10, 1 + i), p += 128, p));
-            }
-            assertTrue("behaviour-1 image has resting orders", resting(one.h.engine) >= 6);
-            return one.snapshot();
+    /** An image taken before the genesis (the body and the time trailer only). */
+    private static byte[] preGenesisImage() {
+        try (Replica r = new Replica()) {
+            r.h.engine.advanceLogTime(5_000L);
+            return r.snapshot();
         }
     }
 
@@ -155,11 +152,11 @@ public class MeLoaderWaitsForEndOfStreamTest {
     }
 
     @Test
-    public void scriptEAndScriptTRestoreTheWholeEngineAtBothBehaviours() throws Exception {
-        final byte[][] images = {behaviourTwoImage(), behaviourOneImage()};
+    public void scriptEAndScriptTRestoreTheWholeEngineBeforeAndAfterTheGenesis() throws Exception {
+        final byte[][] images = {behaviourTwoImage(), preGenesisImage()};
         for (int k = 0; k < images.length; k++) {
             final byte[] image = images[k];
-            final String b = k == 0 ? " (behaviour 2, enveloped)" : " (behaviour 1)";
+            final String b = k == 0 ? " (behaviour 2)" : " (before the genesis)";
             final int cut = image.length / 2;
             final byte[] c1 = Arrays.copyOfRange(image, 0, cut);
             final byte[] c2 = Arrays.copyOfRange(image, cut, image.length);

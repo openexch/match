@@ -34,7 +34,7 @@ public class EngineTradeIdTest {
         cmd.setTotalPrice(0L);
         cmd.setOrderSide(side);
         cmd.setOrderType(OrderType.LIMIT);
-        engine.acceptOrder(BehaviourTwoHarness.MARKET, Engine.CMD_CREATE, cmd, 1_000L);
+        com.match.application.engine.TestEngines.accept(engine, BehaviourTwoHarness.MARKET, Engine.CMD_CREATE, cmd, 1_000L);
     }
 
     /** Three resting asks, then one bid crossing all three: three trades. */
@@ -48,7 +48,7 @@ public class EngineTradeIdTest {
     private static long tradeIdAtPayloadOffset8(Engine engine) {
         final ExpandableArrayBuffer buf = new ExpandableArrayBuffer();
         final int len = SnapshotCodec.serialize(engine, 0L, buf);
-        final Engine probe = com.match.application.engine.TestEngines.withCompiledMarkets("array");
+        final Engine probe = Engine.deferredUntilConfig();
         try {
             return SnapshotCodec.deserialize(buf, 0, len, probe).tradeIdGenerator;
         } finally {
@@ -93,7 +93,7 @@ public class EngineTradeIdTest {
     @Test
     public void restoreAppliesTheGeneratorInPlace() {
         final Engine source = com.match.application.engine.TestEngines.withCompiledMarkets("array");
-        final Engine restored = com.match.application.engine.TestEngines.withCompiledMarkets("array");
+        final Engine restored = Engine.deferredUntilConfig();
         try {
             threeTrades(source);
             final ExpandableArrayBuffer buf = new ExpandableArrayBuffer();

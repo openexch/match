@@ -118,7 +118,7 @@ public class MeOffBoxRetentionExternalDriverProcessTest {
         awaitMetric(node, "match_retention_offbox_state", "1");
         assertEquals("-1", metric(node, "match_retention_offbox_position_bytes"));
 
-        // a file, and no recorded genesis id yet (no engine config: behaviour 1): UNBOUND
+        // a file, and no recorded genesis id yet (no engine config: before the genesis): UNBOUND
         set(clusterDir, 32);
         awaitMetric(node, "match_retention_offbox_state", "3");
 

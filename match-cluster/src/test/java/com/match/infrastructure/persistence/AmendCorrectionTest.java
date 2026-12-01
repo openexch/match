@@ -196,16 +196,6 @@ public class AmendCorrectionTest {
             assertEquals(1L, OrderBookProbe.invalidAmendType(r.engine()));
             assertArrayEquals("L intact", asks, book(r).getAskOrders());
         }
-        if (direct) {
-            return;
-        }
-        // Pin: at behaviour 1 the same frame is still applied as a LIMIT replace.
-        try (Run r = freshWith(engineConfig(1, 1, 0, 0, 100_000))) {
-            final long l = appliedOrderId(r.send(limit(1, 0, 100, ASK, 60_000, 10, GTC)));
-            final CommandOutcomeDecoder o = outcome(r.send(amendRaw(1, 1, 100, l, ASK, 60_001, 8, MARKET, GTC, fp(10))));
-            assertEquals(DurableCommandOutcome.APPLIED, o.result());
-            assertEquals(fp(8), remainingOf(book(r), o.orderId()));
-        }
     }
 
     @Test

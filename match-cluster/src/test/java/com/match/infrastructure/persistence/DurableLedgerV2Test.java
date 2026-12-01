@@ -591,12 +591,6 @@ public class DurableLedgerV2Test {
             assertEquals(3, again.ledgerSize());
             assertEquals(1, DurableLedgerProbe.capacity(r.engine()));
         }
-        // Behaviour 1 still reports the ledger v1 cap.
-        try (Replica one = new Replica()) {
-            one.apply(new Entry(engineConfig(1, 1, 0, 0, 100_000), 64L, 1_000L));
-            final List<byte[]> f = one.apply(new Entry(create(1, 0, 100, 0, 59_000, 1), 192L, 1_001L));
-            assertEquals(100_000, only3(f).ledgerCapacity());
-        }
     }
 
     /**

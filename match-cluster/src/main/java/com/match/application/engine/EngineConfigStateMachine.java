@@ -8,25 +8,25 @@ import com.match.infrastructure.Logger;
  * EngineConfig command (extended with behaviour versioning and the genesis
  * identity). Runs on the cluster service (agent) thread only, live and during replay alike, and
  * every DECISION reads ONLY the command's fields plus replicated state, so all replicas decide
- * identically. The jar (supported behaviours, wire ceiling) never decides; it feeds the node-local
- * check, which either passes or removes THIS node via fail-fast (exit 78: a restart cannot fix a jar).
- * Engines are created only here, from the replicated config: there is no launch mode.
+ * identically. After the genesis the jar (supported behaviours, wire ceiling) never decides; it feeds
+ * the node-local check, which either passes or removes THIS node via fail-fast (exit 78: a restart
+ * cannot fix a jar). The one exception is the genesis row: a genesis records only a behaviour this jar
+ * runs, so a genesis is run by members of one build. Engines are created only here, from the
+ * replicated config: there is no launch mode.
  *
- * <p><b>Decision table</b> (first match wins after row 0):</p>
+ * <p><b>Decision table</b> (first match wins after row 0). This build runs behaviour 2 only; behaviour 1
+ * is retired (v1.0.0 starts from a clean genesis), and the numbering of the rows is kept:</p>
  * <ol start="0">
- *   <li>structurally invalid (S-a..S-c, {@link EngineConfigState#invalidReason()}), every state:
- *       REJECTED_INVALID.</li>
- *   <li>none recorded, t == 1: FRESH_LEGACY (engines from config, four normalized).</li>
- *   <li>none recorded, t &gt;= 2: FRESH (engines from config, four recorded, identity
- *       bound, journalSeq 1 consumed, record 5 FRESH).</li>
- *   <li>(rows 3 and 4, ADOPT and REJECTED_ADOPT_AT_2, existed only for the removed legacy launch
- *       mode; the numbering of the rows below is kept.)</li>
- *   <li>R at 1, t == 1 and {@code equalsConfig}: DUPLICATE.</li>
- *   <li>R at 1, t &gt;= 2: REJECTED_SWITCH.</li>
- *   <li>R at 1, any other difference: REJECTED_CHANGE.</li>
- *   <li>R at &gt;= 2, {@code sameBehaviourTwoConfig}: DUPLICATE.</li>
- *   <li>R at &gt;= 2, cv &lt;= R.cv: STALE.</li>
- *   <li>R at &gt;= 2, cv &gt; R.cv, t &lt; R.t: REJECTED_DOWNGRADE.</li>
+ *   <li>structurally invalid ({@link EngineConfigState#invalidReason()}, behaviour 1 included), every
+ *       state: REJECTED_INVALID.</li>
+ *   <li>(row 1, FRESH at behaviour 1, is retired.)</li>
+ *   <li>none recorded: FRESH (engines from config, four recorded, identity bound, journalSeq 1
+ *       consumed, record 5 FRESH), only at a behaviour this build runs and only on a virgin
+ *       engine; any other behaviour (3 included) or a non-virgin engine is REJECTED_INVALID.</li>
+ *   <li>(rows 3 to 7, the removed launch mode and a recorded behaviour 1, are retired.)</li>
+ *   <li>R, {@code sameBehaviourTwoConfig}: DUPLICATE.</li>
+ *   <li>R, cv &lt;= R.cv: STALE.</li>
+ *   <li>R, cv &gt; R.cv, t &lt; R.t: REJECTED_DOWNGRADE.</li>
  *   <li>same, t &gt; R.t: REJECTED_SWITCH.</li>
  *   <li>same, genesisId differs: REJECTED_GENESIS.</li>
  *   <li>same, creation values or commandLedgerCapacity differ: REJECTED_CHANGE.</li>
@@ -64,7 +64,7 @@ public final class EngineConfigStateMachine {
 
     /** The returned decision: closed, NOT replicated. */
     public enum Decision {
-        FRESH_LEGACY, FRESH, DUPLICATE, STALE, BUMP,
+        FRESH, DUPLICATE, STALE, BUMP,
         REJECTED_INVALID, REJECTED_SWITCH, REJECTED_CHANGE,
         REJECTED_DOWNGRADE, REJECTED_GENESIS, REJECTED_CEILING_LOWERED
     }
@@ -73,8 +73,8 @@ public final class EngineConfigStateMachine {
     public static final int JOURNAL_DECISION_FRESH = 0;
     public static final int JOURNAL_DECISION_BUMP = 3;
 
-    /** Jar constant: behaviour versions this build runs, as a bitmask (bit v-1): {1, 2} = 3. */
-    public static final long SUPPORTED_BEHAVIOR_VERSIONS_MASK = 0b11L;
+    /** Jar constant: behaviour versions this build runs, as a bitmask (bit v-1): {2} = 2. */
+    public static final long SUPPORTED_BEHAVIOR_VERSIONS_MASK = 0b10L;
 
     /** Jar constant: the highest order-schema version this build decodes (12). */
     public static final int SUPPORTED_MAX_WIRE_VERSION =
@@ -98,6 +98,7 @@ public final class EngineConfigStateMachine {
     private long staleCount;
     private long rejectCount;
     private long bumpCount;
+    private long nonVirginGenesisCount;
 
     public EngineConfigStateMachine(Engine engine, Runnable failFast,
                                     EnginesCreatedListener enginesCreatedListener) {
@@ -129,25 +130,22 @@ public final class EngineConfigStateMachine {
         final long t = incoming.behaviorVersion;
 
         if (recorded == null) {
-            // Rows 1 and 2: the first config creates the engines, on every member at this position.
-            return t == 1 ? freshLegacy(incoming.normalizedForBehaviourOne()) : fresh(incoming);
+            // Row 2: the genesis creates the engines, on every member at this position.
+            if (!supportsBehaviour(t)) {
+                return reject(Decision.REJECTED_INVALID, "genesis at behaviour " + t + ": this build records"
+                        + " only behaviour 2 at a genesis", null, incoming);
+            }
+            if (!engine.isVirgin()) {
+                nonVirginGenesisCount++;
+                return reject(Decision.REJECTED_INVALID, "genesis on a non-virgin engine (" + engine.meIdentity()
+                        + " orderIdGenerator=" + engine.getOrderIdGenerator() + " tradeIdGenerator="
+                        + engine.getTradeIdGenerator() + " omsMap=" + engine.legIndex().size()
+                        + "): a genesis needs an engine that holds nothing; nonVirginGenesis=" + nonVirginGenesisCount,
+                        null, incoming);
+            }
+            return fresh(incoming);
         }
 
-        if (recorded.behaviorVersion == 1) {
-            if (t == 1 && recorded.equalsConfig(incoming)) {
-                return duplicate(recorded);
-            }
-            if (t >= 2) {
-                return reject(Decision.REJECTED_SWITCH,
-                        "no live behaviour 1 -> " + t + " switch: behaviour >= 2 needs a new genesis",
-                        recorded, incoming);
-            }
-            return reject(Decision.REJECTED_CHANGE,
-                    "a config is already recorded and the incoming one differs (runtime reconfig is"
-                            + " not in this slice)", recorded, incoming);
-        }
-
-        // Recorded behaviour >= 2.
         if (recorded.sameBehaviourTwoConfig(incoming)) {
             return duplicate(recorded);
         }
@@ -186,21 +184,6 @@ public final class EngineConfigStateMachine {
                     recorded, incoming);
         }
         return bump(recorded, incoming);
-    }
-
-    // Row 1: behaviour 1 FRESH, bit-identical to the pre-versioning engine (no identity, no journal).
-    private Decision freshLegacy(EngineConfigState normalized) {
-        engine.createEnginesFromConfig(normalized);
-        acceptedCount++;
-        final String msg = "[ENGINE-CONFIG] ACCEPTED (fresh): engines created from replicated"
-                + " config — configVersion=" + normalized.configVersion + " impl=" + normalized.impl
-                + " markets=" + normalized.markets.length + " behaviorVersion=1 accepted=" + acceptedCount;
-        logger.info(msg);
-        System.out.println(msg);
-        if (enginesCreatedListener != null) {
-            enginesCreatedListener.onEnginesCreatedFromConfig(normalized);
-        }
-        return Decision.FRESH_LEGACY;
     }
 
     // Row 2: validate (done), create engines, bind identity (journalSeq 1 consumed), listener,
@@ -300,8 +283,8 @@ public final class EngineConfigStateMachine {
                     + " is not supported by this jar (supported bitmask=" + SUPPORTED_BEHAVIOR_VERSIONS_MASK + ")");
         }
         // (b) a jar below the recorded wire ceiling cannot follow the log.
-        final String jarBelow = recorded.behaviorVersion >= 2 ? com.openexchange.cluster.WireCeiling.jarBelow(
-                recorded.maxWireVersion, SUPPORTED_MAX_WIRE_VERSION, "order-schema") : null;
+        final String jarBelow = com.openexchange.cluster.WireCeiling.jarBelow(
+                recorded.maxWireVersion, SUPPORTED_MAX_WIRE_VERSION, "order-schema");
         if (jarBelow != null) {
             failures.add("(b) " + jarBelow);
         }
@@ -359,12 +342,12 @@ public final class EngineConfigStateMachine {
         return c == null ? 0L : c.canonicalHash();
     }
 
-    /** Configs accepted: FRESH_LEGACY, FRESH, BUMP. */
+    /** Configs accepted: FRESH, BUMP. */
     public long acceptedCount() {
         return acceptedCount;
     }
 
-    /** Scrapeable (match_engine_config_stale_total): behaviour >= 2 frames at cv <= recorded. */
+    /** Scrapeable (match_engine_config_stale_total): frames at cv <= recorded. */
     public long staleCount() {
         return staleCount;
     }
@@ -394,5 +377,14 @@ public final class EngineConfigStateMachine {
     /** Scrapeable (match_engine_config_rejects_total): every REJECTED_* decision, INVALID included. */
     public long rejectCount() {
         return rejectCount;
+    }
+
+    /**
+     * Scrapeable (match_engine_config_genesis_non_virgin_refusals_total): genesis configs refused
+     * because the engine already held state (counted in {@link #rejectCount()} too). Should stay 0:
+     * a restored image without a config must be virgin.
+     */
+    public long nonVirginGenesisCount() {
+        return nonVirginGenesisCount;
     }
 }

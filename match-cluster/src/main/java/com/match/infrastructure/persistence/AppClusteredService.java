@@ -5,7 +5,6 @@ import com.openexchange.cluster.auth.PrincipalGate;
 import com.openexchange.cluster.auth.PrincipalLessSessionException;
 
 import com.match.application.engine.Engine;
-import com.match.application.engine.MarketConfig;
 import com.match.application.publisher.MarketDataBroadcaster;
 import com.match.application.publisher.MatchEventPublisher;
 import com.match.infrastructure.websocket.MarketPublisher;
@@ -46,11 +45,10 @@ public class AppClusteredService implements ClusteredService {
 
     // Engines are created only from the replicated EngineConfig (S4 R-C1): the engine starts EMPTY
     // and the logged EngineConfig (or a config-bearing snapshot) creates the engines on every member
-    // at the same log position; orders before that are loudly REJECTED by the fresh-cluster guard.
+    // at the same log position; order commands before that are refused (nothing changes).
     // There is no launch mode: a node-local switch that decided replicated state is gone, and
-    // ClusterConfig.create refuses the old settings (exit 78). Tests reach an engine built from the
-    // compiled market table only through withEngine() (package-private) and the engine package's
-    // test factory, whose constructors production code cannot call.
+    // ClusterConfig.create refuses the old settings (exit 78). Tests hand in an engine (built by the
+    // engine package's test factory through a genesis config) only through withEngine() (package-private).
     private static final ThreadLocal<Engine> TEST_ENGINE = new ThreadLocal<>();
     private final Engine engine = takeEngine();
 
@@ -60,7 +58,7 @@ public class AppClusteredService implements ClusteredService {
         return e != null ? e : Engine.deferredUntilConfig();
     }
 
-    /** TEST ONLY: a service around a given engine (a test-factory engine with compiled markets). */
+    /** TEST ONLY: a service around a given engine (a test-factory engine past its genesis). */
     static AppClusteredService withEngine(final Engine engine) {
         TEST_ENGINE.set(java.util.Objects.requireNonNull(engine, "engine"));
         try {
@@ -418,15 +416,10 @@ public class AppClusteredService implements ClusteredService {
     private volatile com.openexchange.cluster.SnapshotLogPruner logPruner;
     /**
      * The recorded EngineConfig genesisId (the ME epoch), published by the service thread for the pruner thread:
-     * the identity the off-box watermark file must carry. 0 while no config with a genesis id is recorded
-     * (behaviour 1), which leaves a required off-box watermark unbound and the log held.
+     * the identity the off-box watermark file must carry. 0 while no config is recorded (before the genesis),
+     * which leaves a required off-box watermark unbound and the log held.
      */
     private volatile long publishedGenesisId;
-    /**
-     * Test seam, a negative control only: a non-zero value is published as this member's genesis id whatever is
-     * recorded (a behaviour 1 member that claims a genesis). Always 0 in production.
-     */
-    long genesisIdOverrideForTest;
     /** Test seam: the off-box retention mode of this member instead of the process setting (one JVM, three members). */
     com.openexchange.cluster.OffBoxWatermark.Mode offBoxModeOverride;
 
@@ -809,11 +802,9 @@ public class AppClusteredService implements ClusteredService {
         // P1.2 (match#31): OMS-requested open-order membership snapshot
         sbeDemuxer.setOpenOrdersSnapshotRequestHandler(this::emitOpenOrdersSnapshot);
 
-        // Slice C: EngineConfig commands route to the decision table; a CreateOrder hitting the
-        // fresh-cluster guard (config mode, no engines yet) emits the deterministic REJECTED
-        // egress so the OMS hold releases.
+        // Slice C: EngineConfig commands route to the decision table. Order commands before the
+        // genesis are refused by the demuxer (counted, nothing changes).
         sbeDemuxer.setEngineConfigHandler(engineConfigStateMachine::onEngineConfig);
-        sbeDemuxer.setPreConfigOrderRejectHandler(this::emitPreConfigOrderReject);
 
         startMetricsServer();
         startDurability(cluster);
@@ -863,7 +854,7 @@ public class AppClusteredService implements ClusteredService {
                                         cluster.aeron(), cluster.context()),
                                 () -> isLeader)
                         // The off-box bound: one more minimum on top of the retention floor (RETENTION_OFFBOX,
-                        // default off: no bound). Under required it needs a recorded genesis id, so behaviour 2+.
+                        // default off: no bound). Under required it needs a recorded genesis id (a config).
                         .offBoxWatermark(offBoxWatermark(cluster.context().clusterDir(), clusterId));
                 logPruner.start();
             } else {
@@ -1011,8 +1002,7 @@ public class AppClusteredService implements ClusteredService {
     /** Service thread: publish the recorded genesis id when it changed (a FRESH config, a restore). */
     private void publishGenesisId() {
         final com.match.application.engine.EngineConfigState config = engine.getEngineConfig();
-        final long recorded = genesisIdOverrideForTest != 0L ? genesisIdOverrideForTest
-                : config == null ? 0L : config.genesisId;
+        final long recorded = config == null ? 0L : config.genesisId;
         if (recorded != publishedGenesisId) {
             publishedGenesisId = recorded;
         }
@@ -1059,17 +1049,14 @@ public class AppClusteredService implements ClusteredService {
                     .counter("match_ingress_decode_rejects_total",
                             "Ingress frames rejected before application for invalid frame bounds or body decoding",
                             sbeDemuxer::decodeRejectCount)
-                    .counter("match_ingress_unserved_templates_total",
-                            "Ingress frames of a defined but not yet served template (v12 ReleaseCommandIds 10), counted and never applied",
-                            sbeDemuxer::unservedTemplateCount)
                     .counter("match_ingress_apply_errors_total",
                             "Unexpected application faults that fence this instance and trigger immediate process exit",
                             sbeDemuxer::applyErrorCount)
                     // Slice C: behaviour-versioning surface. The gauge is the constant behavior
-                    // version set this build supports (just 1 for now); the counters are the
-                    // EngineConfig decision table + the fresh-cluster order guard.
+                    // version set this build supports ({2}); the counters are the EngineConfig
+                    // decision table + the refusal before the genesis.
                     .gauge("match_supported_behavior_versions",
-                            "Behavior versions this build supports, as a bitmask (bit v-1): 3 = {1, 2} (the earlier single-behaviour value 1 is the same encoding of {1})",
+                            "Behavior versions this build supports, as a bitmask (bit v-1): 2 = {2}",
                             () -> com.match.application.engine.EngineConfigStateMachine.SUPPORTED_BEHAVIOR_VERSIONS_MASK)
                     .gauge("match_engine_behavior_version",
                             "Recorded behaviour version of the replicated EngineConfig; 0 when none is recorded",
@@ -1087,10 +1074,10 @@ public class AppClusteredService implements ClusteredService {
                             "Highest order-schema version this build decodes",
                             () -> (long) com.match.application.engine.EngineConfigStateMachine.SUPPORTED_MAX_WIRE_VERSION)
                     .gauge("match_engine_max_wire_version",
-                            "Recorded wire ceiling (maxWireVersion) of the replicated EngineConfig; 0 when none or behaviour 1",
+                            "Recorded wire ceiling (maxWireVersion) of the replicated EngineConfig; 0 when none is recorded",
                             engineConfigStateMachine::recordedMaxWireVersion)
                     .gauge("match_engine_me_epoch",
-                            "Recorded ME epoch (the genesisId bound by a FRESH at behaviour >= 2); 0 when unbound. Compare as text (identity, not magnitude)",
+                            "Recorded ME epoch (the genesisId bound by the genesis FRESH); 0 when unbound. Compare as text (identity, not magnitude)",
                             () -> engine.meIdentity().meEpoch())
                     .gauge("match_engine_next_journal_seq",
                             "The next ME journalSeq this engine will allocate (0 while unbound); minus one is the last journalSeq allocated. Input of the core's rollback precheck",
@@ -1102,7 +1089,7 @@ public class AppClusteredService implements ClusteredService {
                                 return j == null ? 0L : j.backpressureEvents();
                             })
                     .counter("match_engine_config_stale_total",
-                            "EngineConfig commands at behaviour >= 2 with configVersion <= the recorded one",
+                            "EngineConfig commands with configVersion <= the recorded one",
                             engineConfigStateMachine::staleCount)
                     .counter("match_engine_config_bumps_total",
                             "EngineConfig BUMP decisions: recorded configVersion and wire ceiling raised",
@@ -1140,9 +1127,15 @@ public class AppClusteredService implements ClusteredService {
                     .counter("match_engine_config_rejects_total",
                             "EngineConfig commands rejected: every REJECTED_* decision of the decision table, structurally invalid included",
                             engineConfigStateMachine::rejectCount)
+                    .counter("match_engine_config_genesis_non_virgin_refusals_total",
+                            "Genesis EngineConfigs refused INVALID because the engine already held state; should stay 0",
+                            engineConfigStateMachine::nonVirginGenesisCount)
                     .counter("match_preconfig_order_rejects_total",
-                            "Order commands (CreateOrder, CancelOrder, UpdateOrder, DurableOrderCommand) rejected by the fresh-cluster guard — arrived before any EngineConfig, no engine existed, nothing applied or journaled; always 0 in legacy mode",
+                            "DurableOrderCommand and ReleaseCommandIds frames refused before the genesis: no config recorded, no engine existed, nothing applied or journaled",
                             sbeDemuxer::preConfigOrderRejectCount)
+                    .counter("match_engine_unconfigured_refusals_total",
+                            "Engine entry points refused before the genesis (the engine belt behind the demuxer's refusal); should stay 0",
+                            engine::unconfiguredRefusalCount)
                     .counter("match_orders_terminal_total", "Terminal order statuses published", eventPublisher::terminalStatusCount)
                     .counter("match_egress_disruptor_exceptions_total",
                             "OMS-lane Disruptor handler exceptions swallowed (event lost pre-statusSeq); should be ~zero",
@@ -1151,16 +1144,15 @@ public class AppClusteredService implements ClusteredService {
                             "Egress frames larger than the session publication's max message length (term length / 8), lost for that session; should stay 0",
                             egressOversizeDrops::get)
                     .counter("match_durable_duplicates_suppressed_total",
-                            "Equal-intent duplicates of a recorded durable command suppressed under behaviour 2: nothing journaled, no journalSeq consumed",
+                            "Equal-intent duplicates of a recorded durable command suppressed: nothing journaled, no journalSeq consumed",
                             engine::suppressedDuplicateCount)
-                    // The behaviour-2 ledger v2 gauges (0 without a v2
-                    // ledger) and one plain series per cause (NodeMetricsServer has no labels).
+                    // The ledger v2 gauges (0 before the genesis) and one plain series per cause (NodeMetricsServer has no labels).
                     // Volatile reads of service-thread writes.
                     .gauge("match_command_ledger_size",
-                            "Inflight entries of the behaviour-2 durable command ledger v2; the size record 3/4 report",
+                            "Inflight entries of the durable command ledger v2; the size record 3/4 report",
                             engine::ledgerSizeGauge)
                     .gauge("match_command_ledger_capacity",
-                            "Recorded commandLedgerCapacity C of the ledger v2; 0 at behaviour 1",
+                            "Recorded commandLedgerCapacity C of the ledger v2; 0 before the genesis",
                             engine::ledgerCapacityGauge)
                     .gauge("match_command_ledger_floors",
                             "UP_TO floors held by the ledger v2",
@@ -1235,7 +1227,7 @@ public class AppClusteredService implements ClusteredService {
                             "Record 4 release frames applied but not journaled because the settlement journal is off on this node",
                             eventPublisher::getDarkCommandReleaseCount)
                     .counter("match_legacy_lane_rejects_total",
-                            "Legacy CreateOrder/CancelOrder/UpdateOrder frames refused at behaviour 2",
+                            "Legacy CreateOrder/CancelOrder/UpdateOrder frames, refused always (their lane closed with behaviour 1)",
                             sbeDemuxer::legacyLaneRejectCount)
                     .counter("match_dark_command_outcomes_total",
                             "Durable command outcomes applied but not journaled because the settlement journal is off on this node; OMS cannot resolve them from this node",
@@ -1613,77 +1605,21 @@ public class AppClusteredService implements ClusteredService {
      * Gateway then relays to WebSocket clients.
      */
     private void initializeEventPublishing() {
-        // Slice C: in config mode the market set comes from the replicated config, not from
-        // MarketConfig.ALL_MARKETS. With no config recorded yet (fresh cluster) there is nothing
-        // to publish for — publishers come up in onEnginesCreatedFromConfig the moment the logged
-        // EngineConfig is accepted. Legacy mode falls through to the exact historical body below.
+        // Slice C: the market set comes from the replicated config. With no config recorded yet
+        // (before the genesis) there is nothing to publish for: publishers come up in
+        // onEnginesCreatedFromConfig the moment the logged EngineConfig is accepted.
         final com.match.application.engine.EngineConfigState recordedConfig = engine.getEngineConfig();
         if (recordedConfig != null) {
             initializeEventPublishingFromConfig(recordedConfig);
             return;
         }
-        if (!engine.hasEngines()) {
-            System.out.println("SERVICE: no EngineConfig recorded yet; egress publishers deferred until the"
-                    + " config arrives (orders until then get a loud REJECTED egress, never a silent drop)");
-            return;
-        }
-        // Reached only by a test-factory engine (compiled markets, no config): production engines
-        // have no markets before the first EngineConfig.
-        try {
-            // Create per-market publisher for all configured markets
-            for (MarketConfig config : MarketConfig.ALL_MARKETS) {
-                MarketPublisher publisher = new MarketPublisher(
-                    config.marketId,
-                    config.symbol,
-                    subscriptionManager
-                );
-
-                // Wire matching engine to publisher for direct order book access
-                // Order book snapshots are fetched every 50ms on publisher thread
-                publisher.setMatchingEngine(engine.getEngine(config.marketId));
-
-                // Use Aeron broadcaster instead of WebSocket
-                // Market data flows: Cluster → Aeron egress → Gateway → WebSocket → UI
-                publisher.setBroadcaster(aeronBroadcaster);
-
-                // Initialize Disruptor ring buffer for this market
-                eventPublisher.initMarket(config.marketId, publisher);
-
-                logger.info("Initialized publisher for {}", config.symbol);
-            }
-
-            // Wire publisher to engine (for trade events only)
-            engine.setEventPublisher(eventPublisher);
-
-            // Start the Disruptor (creates publisher threads)
-            eventPublisher.start();
-
-            logger.info("Event publishing initialized for {} markets with Aeron broadcaster",
-                MarketConfig.ALL_MARKETS.length);
-        } catch (Exception e) {
-            // Fail-fast. An egress-less node keeps matching, but its trades and status never
-            // reach OMS/core, so orders vanish silently, and its tradeId counter forks on a partially
-            // initialized replica. The node exits before joining the cluster instead of serving
-            // blind; the other two nodes keep quorum. If the cause is permanent this becomes a clean
-            // fail-fast loop for the operator to fix, not a silent half-alive node.
-            final String reason = e.getClass().getName() + ": " + e.getMessage();
-            final String critical = "CRITICAL: event publishing failed to initialize (" + reason
-                    + "); an egress-less node loses orders silently (OMS/core never see them). "
-                    + "Exiting so this node never joins the cluster; the other two nodes keep quorum.";
-            logger.error(critical);
-            System.err.println(critical); // visible even if the logger is suppressed
-            e.printStackTrace();
-            // Through the failFast seam (hookless halt), NOT System.exit: this catch runs on the
-            // service thread inside onStart, where exit() deadlocks in shutdown hooks awaiting
-            // this very thread — the #223 zombie. Evidence is already on stderr above.
-            failFast.run();
-        }
+        System.out.println("SERVICE: no EngineConfig recorded yet; egress publishers deferred until the"
+                + " config arrives (order commands until then are refused, nothing changes)");
     }
 
     /**
-     * Slice C: bring up per-market egress publishers for a CONFIG-created engine set — the exact
-     * shape of the legacy loop above, with the market list (id + symbol) taken from the
-     * replicated config instead of MarketConfig.ALL_MARKETS. Two callers, mutually exclusive by
+     * Slice C: bring up per-market egress publishers for the CONFIG-created engine set, with the
+     * market list (id + symbol) taken from the replicated config. Two callers, mutually exclusive by
      * the state machine: onStart after restoring a config-bearing snapshot, and
      * {@link #onEnginesCreatedFromConfig} when a fresh cluster accepts its logged EngineConfig.
      * Failure is the same fail-fast: an egress-less node loses orders silently, so it exits
@@ -1747,56 +1683,6 @@ public class AppClusteredService implements ClusteredService {
     /** The capability tokens /health and /ready carry; null before the node endpoint started. */
     com.openexchange.cluster.MemberCompat.Capabilities capabilities() {
         return capabilities;
-    }
-
-    // ---- Slice C: fresh-cluster guard REJECTED egress ----
-
-    private final MessageHeaderEncoder preConfigRejectHeaderEncoder = new MessageHeaderEncoder();
-    private final com.match.infrastructure.generated.OrderStatusBatchEncoder preConfigRejectEncoder =
-            new com.match.infrastructure.generated.OrderStatusBatchEncoder();
-    private final org.agrona.ExpandableArrayBuffer preConfigRejectBuffer =
-            new org.agrona.ExpandableArrayBuffer(256);
-
-    /**
-     * Slice C fresh-cluster guard: emit the loud deterministic REJECTED OrderStatus for an order
-     * command that arrived BEFORE any EngineConfig (config-mode cluster, no engines yet).
-     * orderId=0 (no engine ever assigned one) + the command's omsOrderId, so the OMS correlates
-     * by omsOrderId and releases its hold — the silent-drop alternative leaves the hold stuck
-     * forever (the oms#21 failure class).
-     *
-     * <p>Encoded with the CLUSTER time (message-level {@code sentAtMs} too, unlike every other batch, and the
-     * entry's {@code clusterTimeMs}), so the bytes are
-     * identical on every replica; statusSeq=0 because no per-market publisher (the statusSeq
-     * domain) exists yet — real sequences start at 1 once the config lands. Emitted through
-     * {@code broadcastReliable} on every node exactly like publisher status egress: the leader
-     * drains it, followers keep it as warm standby. Deliberately journal-exempt: there is no
-     * engine, no trade, and no resting order — the OMS-side release is the recovery path.</p>
-     */
-    private void emitPreConfigOrderReject(final int marketId, final long userId,
-                                          final long omsOrderId, final boolean isBuy,
-                                          final long timestamp) {
-        preConfigRejectEncoder.wrapAndApplyHeader(preConfigRejectBuffer, 0, preConfigRejectHeaderEncoder);
-        preConfigRejectEncoder
-                .marketId(marketId)
-                .sentAtMs(timestamp);
-        final com.match.infrastructure.generated.OrderStatusBatchEncoder.OrdersEncoder group =
-                preConfigRejectEncoder.ordersCount(1);
-        group.next()
-                .orderId(0L)
-                .userId(userId)
-                .status(com.match.infrastructure.generated.OrderStatus.REJECTED)
-                .price(0L)
-                .remainingQty(0L)
-                .filledQty(0L)
-                .side(isBuy ? com.match.infrastructure.generated.OrderSide.BID
-                            : com.match.infrastructure.generated.OrderSide.ASK)
-                .omsOrderId(omsOrderId)
-                .statusSeq(0L)
-                .rejectReason((short) com.match.application.orderbook.OrderRejectReason.ENGINE_NOT_CONFIGURED)
-                .egressSeq(engine.getCurrentLogPosition())
-                .clusterTimeMs(timestamp);
-        final int length = MessageHeaderEncoder.ENCODED_LENGTH + preConfigRejectEncoder.encodedLength();
-        aeronBroadcaster.broadcastReliable(preConfigRejectBuffer, 0, length);
     }
 
     /**

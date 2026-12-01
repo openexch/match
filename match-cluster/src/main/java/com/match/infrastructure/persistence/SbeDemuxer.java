@@ -18,9 +18,6 @@
 package com.match.infrastructure.persistence;
 
 import com.match.application.engine.Engine;
-import com.match.domain.commands.CancelOrderCommand;
-import com.match.domain.commands.CreateOrderCommand;
-import com.match.domain.commands.UpdateOrderCommand;
 import com.match.infrastructure.generated.CancelOrderDecoder;
 import com.match.infrastructure.generated.CreateOrderDecoder;
 import com.match.infrastructure.generated.MessageHeaderDecoder;
@@ -38,18 +35,9 @@ public class SbeDemuxer {
     private final MessageHeaderDecoder headerDecoder = new MessageHeaderDecoder();
     private final UnsafeBuffer frame = new UnsafeBuffer();
 
-    // SBE decoders (reused)
-    private final CancelOrderDecoder cancelOrderDecoder = new CancelOrderDecoder();
-    private final CreateOrderDecoder createOrderDecoder = new CreateOrderDecoder();
-    private final UpdateOrderDecoder updateOrderDecoder = new UpdateOrderDecoder();
-
-    // Pooled command objects (reused, never allocated per message)
-    private final CancelOrderCommand cancelCommand = new CancelOrderCommand();
-    private final CreateOrderCommand createCommand = new CreateOrderCommand();
-    private final UpdateOrderCommand updateCommand = new UpdateOrderCommand();
-
-    // P1.5 diag counter (match#32): CreateOrder commands accepted off ingress.
-    // Plain long: written and read on the cluster service thread only.
+    // P1.5 diag counter (match#32): durable CREATE commands handed to the engine (template 9,
+    // kind CREATE, past every demuxer gate). Plain long: written and read on the cluster service
+    // thread only.
     private long createOrderCount;
 
     // Ingress-reject counters. Plain longs, same discipline as createOrderCount:
@@ -60,23 +48,19 @@ public class SbeDemuxer {
     private long schemaRejectCount;  // header schemaId/version outside this build's supported range
     private long decodeRejectCount;  // a body decode threw (e.g. out-of-range enum byte) — poison input, expected
     private long applyErrorCount;
-    // Frames of a template this build decodes for bounds and class but does not serve yet
-    // (order-schema v12 ReleaseCommandIds 10 before behaviour 2). Counted, never applied. Same
-    // discipline as the reject counters: service thread only, not replicated, not snapshotted.
-    private long unservedTemplateCount;
-    // Frames above the RECORDED wire ceiling (behaviour >= 2 only). A
+    // Frames above the RECORDED wire ceiling (only once a config is recorded). A
     // template 9 whose v12 prefix is a valid intent is journaled INVALID (record 3 result 8);
     // every other template is a counted drop. Same discipline as the reject counters.
     private long aboveCeilingInvalidCount;
     private long aboveCeilingDropCount;
-    // Legacy templates 1/2/3 refused at behaviour 2. Same
+    // Legacy templates 1/2/3, refused always (behaviour 1, their only lane, is retired). Same
     // discipline as the reject counters (service thread only, not replicated).
     private long legacyLaneRejectCount;
     // Frames refused by the session-class rows R1-R4. Same discipline.
     private long unauthorizedRejectCount;
 
     // Pooled template-9 and template-10 decoders, the reusable intent view and
-    // the release entry scratch (record 4 cap 48), so the behaviour-2 durable path allocates nothing.
+    // the release entry scratch (record 4 cap 48), so the durable path allocates nothing.
     private final com.match.infrastructure.generated.DurableOrderCommandDecoder durableDecoder =
             new com.match.infrastructure.generated.DurableOrderCommandDecoder();
     private final com.match.infrastructure.generated.ReleaseCommandIdsDecoder releaseDecoder =
@@ -167,39 +151,23 @@ public class SbeDemuxer {
         this.openOrdersSnapshotRequestHandler = handler;
     }
 
-    // ---- Slice C: EngineConfig ingress + fresh-cluster order guard ----
+    // ---- Slice C: EngineConfig ingress + the refusal before the genesis ----
 
     /** Slice C: receives logged EngineConfig commands, decoded and normalized (markets sorted). */
     public interface EngineConfigHandler {
         void onEngineConfig(com.match.application.engine.EngineConfigState config);
     }
 
-    /**
-     * Slice C fresh-cluster guard: a CreateOrder arrived BEFORE any EngineConfig (config-mode
-     * cluster, no engines yet). The service emits the loud deterministic REJECTED egress —
-     * orderId=0 + the command's omsOrderId so the OMS hold releases.
-     */
-    public interface PreConfigOrderRejectHandler {
-        void onPreConfigOrderReject(int marketId, long userId, long omsOrderId, boolean isBuy,
-                                    long timestamp);
-    }
-
     private final com.match.infrastructure.generated.EngineConfigDecoder engineConfigDecoder =
             new com.match.infrastructure.generated.EngineConfigDecoder();
     private EngineConfigHandler engineConfigHandler;
-    private PreConfigOrderRejectHandler preConfigOrderRejectHandler;
 
-    // Slice C: order commands dropped by the fresh-cluster guard (no engines yet — config-mode
-    // cluster before its EngineConfig). Deterministic: every replica sees the same empty engine
-    // set at the same log position. Legacy mode can never bump this (engines exist from boot).
+    // Order and release commands refused before the genesis (no config recorded, no engines).
+    // Deterministic: every replica sees the same empty engine set at the same log position.
     private long preConfigOrderRejectCount;
 
     public void setEngineConfigHandler(EngineConfigHandler handler) {
         this.engineConfigHandler = handler;
-    }
-
-    public void setPreConfigOrderRejectHandler(PreConfigOrderRejectHandler handler) {
-        this.preConfigOrderRejectHandler = handler;
     }
 
     // The highest header version this jar accepts: EXPECTED_SCHEMA_VERSION in production. A
@@ -276,7 +244,7 @@ public class SbeDemuxer {
         // above this build's ceiling (fields this build cannot decode) is still dropped here.
         final int schemaId = headerDecoder.schemaId();
         final int version = headerDecoder.version();
-        // With a recorded behaviour >= 2 config, a frame above the RECORDED
+        // With a recorded config, a frame above the RECORDED
         // ceiling is decided from the header and the replicated ceiling only, never by this
         // jar's supported version, so every member journals the same record at the same
         // position whatever its jar. It runs ahead of the version drop below: a later jar whose
@@ -373,10 +341,8 @@ public class SbeDemuxer {
             switch (headerDecoder.templateId()) {
                 case com.match.infrastructure.generated.DurableOrderCommandDecoder.TEMPLATE_ID:
                     if (version < 11) { rejectFrameBounds(); break; }
-                    // The fresh-cluster guard covers template 9 like
-                    // the other order commands. Before any EngineConfig (config mode, no engines)
-                    // there is no epoch and no publisher: counted drop on every replica, nothing
-                    // journaled, nothing applied, never an apply failure.
+                    // Before the genesis (no config, no engines) there is no epoch: counted drop
+                    // on every replica, nothing journaled, nothing applied, never an apply failure.
                     if (!engine.hasEngines()) {
                         handlePreConfigDrop("DurableOrderCommand",
                                 "no epoch is bound yet, so nothing is journaled; the core command stays pending");
@@ -405,66 +371,14 @@ public class SbeDemuxer {
                             throw new IllegalArgumentException("expectedOldRemaining " + expectedOldRemaining);
                         }
                     }
-                    if (engine.isJournalSeqDense()) {
-                        dispatchDurableBehaviourTwo(d, version, timeInForce, expectedOldRemaining,
-                                aboveCeiling, timestamp);
-                        break;
-                    }
-                    var intent = new com.match.domain.commands.DurableOrderIntent(d.commandIdHigh(),d.commandIdLow(),
-                        d.userId(),d.omsOrderId(),d.oldOrderId(),d.price(),d.quantity(),d.budget(),d.marketId(),
-                        d.commandKind(),d.orderType(),d.orderSide(),timeInForce,expectedOldRemaining);
-                    applying = true;
-                    if (aboveCeiling) {
-                        // Record 3 result 8: no capacity, no ledger, no apply.
-                        engine.journalInvalid(intent, timestamp);
-                        final long n = ++aboveCeilingInvalidCount;
-                        if (shouldLogReject(n)) {
-                            System.err.println("INGRESS INVALID (above ceiling): DurableOrderCommand version="
-                                    + version + " above the recorded maxWireVersion="
-                                    + engine.getEngineConfig().maxWireVersion
-                                    + " journaled as INVALID; aboveCeilingInvalid=" + n);
-                        }
-                        break;
-                    }
-                    engine.acceptDurable(intent,timestamp);
+                    dispatchDurable(d, version, timeInForce, expectedOldRemaining, aboveCeiling, timestamp);
                     break;
                 case CreateOrderDecoder.TEMPLATE_ID:
-                    // Slice C fresh-cluster guard: no engines yet (config-mode cluster before its
-                    // EngineConfig) -> loud deterministic REJECT, never a silent drop / NPE.
-                    // Legacy mode never takes this branch — its engines exist from boot.
-                    if (!engine.hasEngines()) {
-                        handlePreConfigCreateOrder(frame, 0, timestamp);
-                        break;
-                    }
-                    if (engine.isJournalSeqDense()) {
-                        refuseLegacyLane();
-                        break;
-                    }
-                    handleCreateOrder(frame, 0, timestamp);
-                    break;
-
                 case CancelOrderDecoder.TEMPLATE_ID:
-                    if (!engine.hasEngines()) {
-                        handlePreConfigCancelOrUpdate("CancelOrder");
-                        break;
-                    }
-                    if (engine.isJournalSeqDense()) {
-                        refuseLegacyLane();
-                        break;
-                    }
-                    handleCancelOrder(frame, 0, timestamp);
-                    break;
-
                 case UpdateOrderDecoder.TEMPLATE_ID:
-                    if (!engine.hasEngines()) {
-                        handlePreConfigCancelOrUpdate("UpdateOrder");
-                        break;
-                    }
-                    if (engine.isJournalSeqDense()) {
-                        refuseLegacyLane();
-                        break;
-                    }
-                    handleUpdateOrder(frame, 0, timestamp);
+                    // The legacy lane: refused before and after the genesis (behaviour 1, the only
+                    // behaviour that served it, is retired).
+                    refuseLegacyLane();
                     break;
 
                 case com.match.infrastructure.generated.RequestOpenOrdersSnapshotDecoder.TEMPLATE_ID:
@@ -487,11 +401,9 @@ public class SbeDemuxer {
                     break;
 
                 case com.match.infrastructure.generated.ReleaseCommandIdsDecoder.TEMPLATE_ID:
-                    // Defined and bounds-checked above. Served only
-                    // with engines and a recorded behaviour >= 2 (identity bound); otherwise the
-                    // counted unserved drop (ledger untouched, no egress, no journal).
-                    if (!engine.hasEngines() || !engine.isJournalSeqDense()) {
-                        countUnserved();
+                    // Before the genesis: the counted pre-config drop (no ledger, no journal).
+                    if (!engine.hasEngines()) {
+                        handlePreConfigDrop("ReleaseCommandIds", "no ledger exists yet, nothing to release");
                         break;
                     }
                     dispatchRelease(timestamp);
@@ -531,12 +443,12 @@ public class SbeDemuxer {
     }
 
     /**
-     * A behaviour-2 template-9 frame. The base rules (the record 3
+     * A template-9 frame after the genesis. The base rules (the record 3
      * echo is reader-valid) are checked on the pooled view without building a record; a violation
      * stays the counted decode drop (no normalized echo). Then the
      * above-ceiling INVALID, then B0 (header version 11), then the engine's B1-B7.
      */
-    private void dispatchDurableBehaviourTwo(final com.match.infrastructure.generated.DurableOrderCommandDecoder d,
+    private void dispatchDurable(final com.match.infrastructure.generated.DurableOrderCommandDecoder d,
                                              final int version, final int timeInForce,
                                              final long expectedOldRemaining, final boolean aboveCeiling,
                                              final long timestamp) {
@@ -574,11 +486,14 @@ public class SbeDemuxer {
             engine.journalInvalidWire(durableView, timestamp);
             return;
         }
+        if (kind == Engine.CMD_CREATE) {
+            createOrderCount++;
+        }
         engine.acceptDurableV2(durableView, timestamp);
     }
 
     /**
-     * Template 10 at behaviour 2. All-or-nothing validation before any
+     * Template 10 after the genesis. All-or-nothing validation before any
      * mutation: more than 48 entries is a frame-bounds reject; {@code releaseSeq < 0} or any entry
      * with {@code commandIdHigh < 1}, {@code idLowFloor < 0} or a raw scope outside 0..1 is a
      * counted decode reject (no entry applied, nothing journaled). 0 entries is a legal all-NOOP
@@ -626,7 +541,7 @@ public class SbeDemuxer {
             case CreateOrderDecoder.TEMPLATE_ID:
             case CancelOrderDecoder.TEMPLATE_ID:
             case UpdateOrderDecoder.TEMPLATE_ID:
-                return classCode > 0 && classCode != CLASS_REPLICA; // R1; R5/R7 below
+                return classCode > 0 && classCode != CLASS_REPLICA; // R1; then the legacy-lane refusal
             case com.match.infrastructure.generated.EngineConfigDecoder.TEMPLATE_ID:
                 return classCode == CLASS_ADMIN; // R1, R2: every state
             case com.match.infrastructure.generated.DurableOrderCommandDecoder.TEMPLATE_ID:
@@ -634,12 +549,12 @@ public class SbeDemuxer {
                 if (classCode <= 0 || classCode == CLASS_REPLICA) {
                     return false; // R1
                 }
-                return !engine.isJournalSeqDense() || classCode == CLASS_FORWARDER; // R3
+                return classCode == CLASS_FORWARDER; // R3
             case com.match.infrastructure.generated.RequestOpenOrdersSnapshotDecoder.TEMPLATE_ID:
                 if (classCode <= 0 || classCode == CLASS_REPLICA) {
                     return false; // R1
                 }
-                return !engine.isJournalSeqDense() || classCode == CLASS_FORWARDER || classCode == CLASS_ADMIN; // R4
+                return classCode == CLASS_FORWARDER || classCode == CLASS_ADMIN; // R4
             default:
                 return true; // R6: not served, ignored by the switch, every class
         }
@@ -656,7 +571,7 @@ public class SbeDemuxer {
         if (shouldLogReject(n)) {
             System.err.println("INGRESS UNAUTHORIZED: templateId=" + headerDecoder.templateId()
                     + " sessionClass=" + classCode + " clusterSessionId=" + clusterSessionId
-                    + " behaviour2=" + engine.isJournalSeqDense() + "; unauthorizedRejects=" + n);
+                    + " configured=" + engine.hasEngines() + "; unauthorizedRejects=" + n);
         }
     }
 
@@ -669,12 +584,12 @@ public class SbeDemuxer {
     private void refuseLegacyLane() {
         final long n = ++legacyLaneRejectCount;
         if (shouldLogReject(n)) {
-            System.err.println("INGRESS REFUSED (legacy lane closed at behaviour 2): templateId="
+            System.err.println("INGRESS REFUSED (legacy lane closed): templateId="
                     + headerDecoder.templateId() + "; legacyLaneRejects=" + n);
         }
     }
 
-    /** Scrapeable (match_legacy_lane_rejects_total): legacy templates 1/2/3 refused at behaviour 2. */
+    /** Scrapeable (match_legacy_lane_rejects_total): legacy templates 1/2/3, refused always. */
     public long legacyLaneRejectCount() {
         return legacyLaneRejectCount;
     }
@@ -689,12 +604,12 @@ public class SbeDemuxer {
     }
 
     /**
-     * The ceiling the wire gate reads: the recorded {@code maxWireVersion} of a behaviour >= 2 config, 0 (the rule is
-     * off) when no config is recorded or the recorded behaviour is 1.
+     * The ceiling the wire gate reads: the recorded {@code maxWireVersion}, 0 (the rule is off) when no config is
+     * recorded.
      */
     private long recordedCeiling() {
         final com.match.application.engine.EngineConfigState recorded = engine.getEngineConfig();
-        return recorded != null && recorded.behaviorVersion >= 2 ? recorded.maxWireVersion : 0L;
+        return recorded != null ? recorded.maxWireVersion : 0L;
     }
 
     /** Scrapeable (match_ingress_above_ceiling_invalid_total): template-9 frames above the
@@ -707,20 +622,6 @@ public class SbeDemuxer {
      *  the recorded ceiling, dropped without mutation or journal. */
     public long aboveCeilingDropCount() {
         return aboveCeilingDropCount;
-    }
-
-    private void countUnserved() {
-        final long n = ++unservedTemplateCount;
-        if (shouldLogReject(n)) {
-            System.err.println("INGRESS UNSERVED: templateId=" + headerDecoder.templateId()
-                    + " is defined in this schema but not served by this build; unservedTemplates=" + n);
-        }
-    }
-
-    /** Scrapeable (match_ingress_unserved_templates_total): frames of a defined but not yet served
-     *  template (v12 ReleaseCommandIds 10 before behaviour 2), counted and never applied. */
-    public long unservedTemplateCount() {
-        return unservedTemplateCount;
     }
 
     private void rejectFrameBounds() {
@@ -747,52 +648,13 @@ public class SbeDemuxer {
         return applyErrorCount;
     }
 
-    /** Scrapeable (match_preconfig_order_rejects_total): order commands dropped by the
-     *  fresh-cluster guard — arrived before any EngineConfig, so no engine existed to serve them.
-     *  Always 0 in legacy mode. */
+    /** Scrapeable (match_preconfig_order_rejects_total): order and release commands refused
+     *  before the genesis — arrived before any EngineConfig, so no engine existed to serve them. */
     public long preConfigOrderRejectCount() {
         return preConfigOrderRejectCount;
     }
 
-    /**
-     * Slice C fresh-cluster guard, CreateOrder leg: decode just enough of the command to emit the
-     * deterministic REJECTED egress (orderId=0 + the command's omsOrderId so the OMS hold
-     * releases), count it, log loudly (rate-limited like every ingress drop). The engine is never
-     * touched — there is no engine.
-     */
-    private void handlePreConfigCreateOrder(DirectBuffer buffer, int offset, long timestamp) {
-        createOrderDecoder.wrapAndApplyHeader(buffer, offset, headerDecoder);
-        final int marketId = createOrderDecoder.marketId();
-        final long userId = createOrderDecoder.userId();
-        final long omsOrderId = createOrderDecoder.omsOrderId();
-        final boolean isBuy =
-                createOrderDecoder.orderSide() == com.match.infrastructure.generated.OrderSide.BID;
-
-        final long n = ++preConfigOrderRejectCount;
-        if (shouldLogReject(n)) {
-            System.err.println("INGRESS REJECT (pre-config): CreateOrder before any EngineConfig —"
-                    + " no engine exists yet on this config-mode cluster. REJECTED egress emitted"
-                    + " (orderId=0, omsOrderId=" + omsOrderId + ", marketId=" + marketId
-                    + ", userId=" + userId + "); preConfigOrderRejects=" + n);
-        }
-        if (preConfigOrderRejectHandler != null) {
-            applying = true;
-            preConfigOrderRejectHandler.onPreConfigOrderReject(marketId, userId, omsOrderId, isBuy,
-                    timestamp);
-        }
-    }
-
-    /**
-     * Slice C fresh-cluster guard, Cancel/Update leg: with no engines there is nothing to cancel
-     * or amend and — unlike CreateOrder — the wire carries no omsOrderId, so there is no hold to
-     * release and no meaningful status to address. Count + loud log; deterministic drop.
-     */
-    private void handlePreConfigCancelOrUpdate(String what) {
-        handlePreConfigDrop(what, "nothing to cancel/amend (the wire carries no omsOrderId"
-                + " for this template, so no status egress is addressable)");
-    }
-
-    /** The fresh-cluster guard's counted, logged, deterministic drop (no egress, no journal). */
+    /** The pre-genesis refusal: counted, logged, deterministic drop (no egress, no journal). */
     private void handlePreConfigDrop(String what, String why) {
         final long n = ++preConfigOrderRejectCount;
         if (shouldLogReject(n)) {
@@ -816,17 +678,18 @@ public class SbeDemuxer {
         final long bookCapacity = engineConfigDecoder.bookCapacity();
         final long maxMatchesPerOrder = engineConfigDecoder.maxMatchesPerOrder();
         final long maxOrdersPerLevel = engineConfigDecoder.maxOrdersPerLevel();
-        // v12 root fields, null before range: a pre-12 header maps the
-        // defaults without reading; a v12 header reads them as encoded (no range rule).
+        // v12 root fields, null before range: a pre-12 header carries none of them, so they are
+        // passed as 0 without reading (the state machine refuses it INVALID: a config needs all four);
+        // a v12 header reads them as encoded (no range rule here).
         final long behaviorVersion;
         final long commandLedgerCapacity;
         final long genesisId;
         final long maxWireVersion;
         if (version < V12) {
-            behaviorVersion = com.match.application.engine.EngineConfigState.DEFAULT_BEHAVIOR_VERSION;
-            commandLedgerCapacity = com.match.application.engine.EngineConfigState.DEFAULT_COMMAND_LEDGER_CAPACITY;
-            genesisId = com.match.application.engine.EngineConfigState.DEFAULT_GENESIS_ID;
-            maxWireVersion = com.match.application.engine.EngineConfigState.DEFAULT_MAX_WIRE_VERSION;
+            behaviorVersion = 0L;
+            commandLedgerCapacity = 0L;
+            genesisId = 0L;
+            maxWireVersion = 0L;
         } else {
             behaviorVersion = engineConfigDecoder.behaviorVersion();
             commandLedgerCapacity = engineConfigDecoder.commandLedgerCapacity();
@@ -861,90 +724,6 @@ public class SbeDemuxer {
                 return com.match.application.engine.EngineConfigState.IMPL_DIRECT;
             default:
                 return null;
-        }
-    }
-
-    private void handleCreateOrder(DirectBuffer buffer, int offset, long timestamp) {
-        createOrderCount++;
-        createOrderDecoder.wrapAndApplyHeader(buffer, offset, headerDecoder);
-
-        // Direct primitive access - NO string parsing, NO allocations
-        createCommand.reset();
-        createCommand.setUserId(createOrderDecoder.userId());
-        createCommand.setQuantity(createOrderDecoder.quantity());
-        createCommand.setOrderSide(toDomainOrderSide(createOrderDecoder.orderSide()));
-        final com.match.domain.enums.OrderType orderType = toDomainOrderType(createOrderDecoder.orderType());
-        createCommand.setOrderType(orderType);
-        // SBE v8: the wire has no totalPrice — a MARKET buy's spend budget rides in the
-        // price field. Internally the budget stays on the command's totalPrice field
-        // (Engine reads cmd.getTotalPrice() for MARKET buys), and the command's price
-        // stays 0 for MARKET so status egress publishes price=0 exactly as before v8.
-        final long price = createOrderDecoder.price();
-        if (orderType == com.match.domain.enums.OrderType.MARKET) {
-            createCommand.setPrice(0L);
-            createCommand.setTotalPrice(price);
-        } else {
-            createCommand.setPrice(price);
-            createCommand.setTotalPrice(0L);
-        }
-        createCommand.setOmsOrderId(createOrderDecoder.omsOrderId());
-
-        int marketId = createOrderDecoder.marketId();
-        applying = true;
-        engine.acceptOrder(marketId, Engine.CMD_CREATE, createCommand, timestamp);
-    }
-
-    private void handleCancelOrder(DirectBuffer buffer, int offset, long timestamp) {
-        cancelOrderDecoder.wrapAndApplyHeader(buffer, offset, headerDecoder);
-
-        // Direct primitive access - NO string parsing
-        cancelCommand.reset();
-        cancelCommand.setUserId(cancelOrderDecoder.userId());
-        cancelCommand.setOrderId(cancelOrderDecoder.orderId());
-
-        int marketId = cancelOrderDecoder.marketId();
-        applying = true;
-        engine.acceptOrder(marketId, Engine.CMD_CANCEL, cancelCommand, timestamp);
-    }
-
-    private void handleUpdateOrder(DirectBuffer buffer, int offset, long timestamp) {
-        updateOrderDecoder.wrapAndApplyHeader(buffer, offset, headerDecoder);
-
-        // Direct primitive access - NO string parsing
-        updateCommand.reset();
-        updateCommand.setUserId(updateOrderDecoder.userId());
-        updateCommand.setOrderId(updateOrderDecoder.orderId());
-        updateCommand.setPrice(updateOrderDecoder.price());
-        updateCommand.setQuantity(updateOrderDecoder.quantity());
-        updateCommand.setOrderSide(toDomainOrderSide(updateOrderDecoder.orderSide()));
-        updateCommand.setOrderType(toDomainOrderType(updateOrderDecoder.orderType()));
-
-        int marketId = updateOrderDecoder.marketId();
-        applying = true;
-        engine.acceptOrder(marketId, Engine.CMD_UPDATE, updateCommand, timestamp);
-    }
-
-    private com.match.domain.enums.OrderType toDomainOrderType(com.match.infrastructure.generated.OrderType sbeOrderType) {
-        switch (sbeOrderType) {
-            case LIMIT:
-                return com.match.domain.enums.OrderType.LIMIT;
-            case MARKET:
-                return com.match.domain.enums.OrderType.MARKET;
-            case LIMIT_MAKER:
-                return com.match.domain.enums.OrderType.LIMIT_MAKER;
-            default:
-                return com.match.domain.enums.OrderType.LIMIT;
-        }
-    }
-
-    private com.match.domain.enums.OrderSide toDomainOrderSide(com.match.infrastructure.generated.OrderSide sbeOrderSide) {
-        switch (sbeOrderSide) {
-            case BID:
-                return com.match.domain.enums.OrderSide.BID;
-            case ASK:
-                return com.match.domain.enums.OrderSide.ASK;
-            default:
-                return com.match.domain.enums.OrderSide.BID;
         }
     }
 }

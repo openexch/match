@@ -30,10 +30,10 @@ import static org.junit.Assert.*;
  * Slice C embedded harness: a REAL single-node Aeron cluster started in CONFIG mode
  * ({@code match.engine.from.config=true} — no engines at boot).
  *
- * <p>Scenario (ordered tests): an order sent BEFORE any EngineConfig must come back as a loud
- * deterministic REJECTED egress — orderId=0 + the command's omsOrderId (so the OMS hold
- * releases) + ENGINE_NOT_CONFIGURED — never a silent drop. Then the logged EngineConfig creates
- * the engines, and the SAME order is accepted as NEW.</p>
+ * <p>Scenario (ordered tests): a durable order sent BEFORE any EngineConfig is refused: counted,
+ * nothing applied, journaled or replied (nothing is recorded, so the core resends it after the
+ * genesis). Then the logged behaviour-2 genesis creates the engines, and the SAME order is accepted
+ * as NEW.</p>
  */
 @FixMethodOrder(MethodSorters.NAME_ASCENDING)
 public class EmbeddedFreshClusterConfigTest {
@@ -42,6 +42,8 @@ public class EmbeddedFreshClusterConfigTest {
     private static ClusteredServiceContainer serviceContainer;
     private static MediaDriver clientMediaDriver;
     private static AeronCluster client;
+    // The durable lane's sender (R3: template 9 from the FORWARDER only); its egress lands in the same list.
+    private static AeronCluster forwarder;
     private static File baseDir;
     private static AppClusteredService service;
 
@@ -123,6 +125,15 @@ public class EmbeddedFreshClusterConfigTest {
                         .ingressEndpoints(ClusterConfig.ingressEndpoints(
                                 hostnames, PORT_BASE, ClusterConfig.CLIENT_FACING_PORT_OFFSET))
                         .aeronDirectoryName(clientMediaDriver.aeronDirectoryName()));
+        forwarder = AeronCluster.connect(
+                new AeronCluster.Context()
+                        .credentialsSupplier(TestAuth.credentials(com.openexchange.cluster.auth.ClusterSessionClass.FORWARDER))
+                        .egressListener(egressListener)
+                        .egressChannel("aeron:udp?endpoint=localhost:0")
+                        .ingressChannel("aeron:udp")
+                        .ingressEndpoints(ClusterConfig.ingressEndpoints(
+                                hostnames, PORT_BASE, ClusterConfig.CLIENT_FACING_PORT_OFFSET))
+                        .aeronDirectoryName(clientMediaDriver.aeronDirectoryName()));
 
         Thread.sleep(1000);
     }
@@ -130,7 +141,7 @@ public class EmbeddedFreshClusterConfigTest {
     @AfterClass
     public static void stopCluster() {
         try {
-            CloseHelper.closeAll(client, serviceContainer, clusteredMediaDriver, clientMediaDriver);
+            CloseHelper.closeAll(client, forwarder, serviceContainer, clusteredMediaDriver, clientMediaDriver);
             if (baseDir != null && baseDir.exists()) {
                 IoUtil.delete(baseDir, true);
             }
@@ -143,36 +154,43 @@ public class EmbeddedFreshClusterConfigTest {
     // ==================== Tests (ordered by name) ====================
 
     @Test
-    public void test1_OrderBeforeConfigGetsLoudRejectedEgressWithOmsOrderId() throws Exception {
+    public void test1_OrderBeforeConfigIsRefusedAndChangesNothing() throws Exception {
         egressMessages.clear();
 
-        offerToCluster(encodeCreateOrder(USER, MARKET, OMS_ORDER_ID,
+        offerToCluster(forwarder, encodeCreateOrder(USER, MARKET, OMS_ORDER_ID,
                 FixedPoint.fromDouble(60_000.0), FixedPoint.fromDouble(1.0)));
 
-        assertTrue("An order sent before any EngineConfig must produce a REJECTED egress"
-                        + " (never a silent drop)",
-                awaitEgress(() -> findReject() != null, 5000));
+        final SbeDemuxer demuxer = demuxerOf(service);
+        assertTrue("the order is refused before the genesis (counted)",
+                awaitEgress(() -> demuxer.preConfigOrderRejectCount() == 1, 5000));
+        awaitEgress(() -> false, 500); // what a reply would take to arrive
+        assertNull("no reply: nothing was recorded, the core resends after the genesis", findReject());
+        assertEquals("no status at all", -1L, findOrderId(MARKET, USER, OrderStatus.NEW));
+        assertEquals(0, demuxer.createOrderCount());
 
-        RejectSeen reject = findReject();
-        assertEquals("orderId must be 0 — no engine ever assigned one", 0L, reject.orderId);
-        assertEquals("the command's omsOrderId must ride the reject so the OMS hold releases",
-                OMS_ORDER_ID, reject.omsOrderId);
-        assertEquals("reason must be ENGINE_NOT_CONFIGURED",
-                OrderRejectReason.ENGINE_NOT_CONFIGURED, reject.rejectReason);
-        assertEquals("addressed to the order's market", MARKET, reject.marketId);
+        System.out.println("Pre-config refusal test passed");
+    }
 
-        System.out.println("Pre-config reject test passed: " + reject);
+    private static SbeDemuxer demuxerOf(final AppClusteredService s) throws Exception {
+        final java.lang.reflect.Field f = AppClusteredService.class.getDeclaredField("sbeDemuxer");
+        f.setAccessible(true);
+        return (SbeDemuxer) f.get(s);
     }
 
     @Test
     public void test2_EngineConfigThenSameOrderIsAcceptedAsNew() throws Exception {
         egressMessages.clear();
 
-        // The logged EngineConfig: array impl, one market (id 1) with a BTC-like band.
-        offerToCluster(encodeEngineConfig());
+        // The logged behaviour-2 genesis: array impl, one market (id 1) with a BTC-like band.
+        offerToCluster(client, encodeEngineConfig());
+        // Two sessions have no order between them in the log: wait until the genesis is recorded.
+        final java.lang.reflect.Field f = AppClusteredService.class.getDeclaredField("engine");
+        f.setAccessible(true);
+        final com.match.application.engine.Engine engine = (com.match.application.engine.Engine) f.get(service);
+        assertTrue("the genesis is recorded", awaitEgress(() -> engine.getEngineConfig() != null, 10_000));
 
-        // The SAME order that was rejected in test1 — now it must rest as NEW.
-        offerToCluster(encodeCreateOrder(USER, MARKET, OMS_ORDER_ID,
+        // The SAME order that was refused in test1 (the same id: it was never recorded) — now it rests as NEW.
+        offerToCluster(forwarder, encodeCreateOrder(USER, MARKET, OMS_ORDER_ID,
                 FixedPoint.fromDouble(60_000.0), FixedPoint.fromDouble(1.0)));
 
         assertTrue("After the EngineConfig, the same order must be accepted as NEW",
@@ -188,7 +206,7 @@ public class EmbeddedFreshClusterConfigTest {
      * A journal-enabled config-mode node — a SettlementJournal armed
      * through setSettlementJournal before start, its ring drained here — journals exactly one
      * record 5 with journalSeq 1 for a FRESH at behaviour 2. Runs its OWN single-node cluster
-     * (own aeron dir, ports and state dir): the class cluster above is already FRESH at 1.
+     * (own aeron dir, ports and state dir): the class cluster above has its own genesis.
      */
     @Test
     public void freshAtTwoJournalsOneRecordFive() throws Exception {
@@ -305,19 +323,12 @@ public class EmbeddedFreshClusterConfigTest {
         }
     }
 
+    /** A durable CREATE (template 9, v12), LIMIT BID, core-shaped id (idHigh = omsOrderId, idLow 0). */
     private static Frame encodeCreateOrder(long userId, int marketId, long omsOrderId,
                                            long price, long qty) {
-        UnsafeBuffer buffer = new UnsafeBuffer(new byte[256]);
-        CreateOrderEncoder encoder = new CreateOrderEncoder();
-        encoder.wrapAndApplyHeader(buffer, 0, headerEncoder);
-        encoder.userId(userId);
-        encoder.price(price);
-        encoder.quantity(qty);
-        encoder.marketId(marketId);
-        encoder.orderType(OrderType.LIMIT);
-        encoder.orderSide(OrderSide.BID);
-        encoder.omsOrderId(omsOrderId);
-        return new Frame(buffer, MessageHeaderEncoder.ENCODED_LENGTH + encoder.encodedLength());
+        final byte[] f = BehaviourTwoLog.durableRaw(omsOrderId, 0, 0, userId, omsOrderId, 0, 0, price, qty, 0, 0, 0, 0,
+                marketId);
+        return new Frame(new UnsafeBuffer(f), f.length);
     }
 
     private static Frame encodeEngineConfig() {
@@ -329,8 +340,11 @@ public class EmbeddedFreshClusterConfigTest {
                 .bookCapacity(4096)
                 .maxMatchesPerOrder(100)
                 .maxOrdersPerLevel(0)
-                // v12: an unset behaviorVersion is 0, which behaviour versioning refuses.
-                .behaviorVersion(1);
+                // v12: the behaviour-2 genesis values (an unset behaviorVersion is 0, which is refused).
+                .behaviorVersion(2)
+                .commandLedgerCapacity(1_000)
+                .genesisId(com.match.application.engine.BehaviourTwoHarness.G)
+                .maxWireVersion(13);
         encoder.marketsCount(1).next()
                 .marketId(MARKET)
                 .symbol("BTC-USD")
@@ -342,11 +356,11 @@ public class EmbeddedFreshClusterConfigTest {
         return new Frame(buffer, MessageHeaderEncoder.ENCODED_LENGTH + encoder.encodedLength());
     }
 
-    private static void offerToCluster(Frame frame) {
+    private static void offerToCluster(AeronCluster sender, Frame frame) {
         long deadline = System.currentTimeMillis() + 5000;
-        while (client.offer(frame.buffer, 0, frame.length) < 0) {
+        while (sender.offer(frame.buffer, 0, frame.length) < 0) {
             Thread.yield();
-            client.pollEgress();
+            sender.pollEgress();
             if (System.currentTimeMillis() > deadline) {
                 fail("Timed out offering message to cluster");
             }
@@ -358,6 +372,7 @@ public class EmbeddedFreshClusterConfigTest {
         long deadline = System.currentTimeMillis() + timeoutMs;
         while (!condition.getAsBoolean() && System.currentTimeMillis() < deadline) {
             client.pollEgress();
+            forwarder.pollEgress();
             Thread.sleep(10);
         }
         return condition.getAsBoolean();

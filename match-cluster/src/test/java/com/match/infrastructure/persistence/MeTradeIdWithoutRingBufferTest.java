@@ -105,20 +105,22 @@ public class MeTradeIdWithoutRingBufferTest {
         }
     }
 
-    /** Legacy lane only, no acceptDurable. */
+    /** The demuxer's durable lane on both, no sink on one. */
     @Test
     public void sinklessEngineDropsFilledMakerLikeASinkEngine() {
         final Engine c = com.match.application.engine.TestEngines.withCompiledMarkets("array");
         try (Replica a = new Replica(com.match.application.engine.TestEngines.withCompiledMarkets("array"), Shape.JOURNALED)) {
             final SbeDemuxer dc = new SbeDemuxer(c);
             final List<Entry> log = positioned(List.of(
-                    createOrder(100, 9001, 0, 59_000, 1),     // maker rests with an omsOrderId
-                    createOrder(200, 9002, 1, 59_000, 1)));   // crosses it fully
+                    durableCreate(0, 100, 9001, 0, 59_000, 1),     // maker rests with an omsOrderId
+                    durableCreate(0, 200, 9002, 1, 59_000, 1)));   // crosses it fully
             for (Entry e : log) {
                 a.apply(e);
                 c.setCurrentLogPosition(e.position);
                 dc.dispatchTrusted(new UnsafeBuffer(e.frame), 0, e.frame.length, c.advanceLogTime(e.timestamp));
             }
+            assertEquals("non-vacuous: one trade on A", 2L, a.h.engine.getTradeIdGenerator());
+            assertEquals("and on the sink-less engine", 2L, c.getTradeIdGenerator());
             assertTrue("non-vacuous: A's maker is gone", omsMap(a.h.engine).isEmpty());
             assertEquals("the filled maker is gone on the sink-less engine too", omsMap(a.h.engine), omsMap(c));
             assertArrayEquals("snapshot bytes (omsMap section)", image(a.h.engine), image(c));

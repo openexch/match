@@ -15,8 +15,8 @@ import static org.junit.Assert.assertTrue;
 /**
  * The holds of {@link MeJournalRetentionHoldsClusterTest} can fail through the engine: each row here switches one
  * rule of the kit's retention off on a real three-member engine whose journal is more than three segments long, and
- * the members then cut what the rule held, so the assertion "nothing was purged" fails by name. The last rows are a
- * behaviour 1 cluster, which records no genesis: it stays UNBOUND under {@code readers} and never purges.
+ * the members then cut what the rule held, so the assertion "nothing was purged" fails by name. (The behaviour-1
+ * rows are gone with behaviour 1: a member journals nothing before its genesis, so no journal exists without one.)
  */
 public class MeJournalRetentionControlsClusterTest {
 
@@ -94,58 +94,5 @@ public class MeJournalRetentionControlsClusterTest {
                     s.setAll("oe-marketdata", 0);
                     s.setAll("ct-bridge", head);
                 });
-    }
-
-    // ------------------------------------------------------------------ behaviour 1
-
-    private static final String UNBOUND = "is not UNBOUND";
-
-    /** Readers registered at a cursor far above anything, more than three segments recorded, several passes. */
-    private static void behaviourOne(final int port, final String name, final long publishedGenesis)
-            throws Exception {
-        try (MeRetentionStory s = new MeRetentionStory(port, name, false, "journal.retention.settlement", "readers",
-                "journal.retention.poll.ms", "1000")) {
-            s.h.beforeLaunch = (m, service) -> service.genesisIdOverrideForTest = publishedGenesis;
-            s.bootBehaviourOne();
-            s.ordersBehaviourOne(1_200, 3L * SEG + 1);
-            for (final Member m : s.h.members) {
-                assertEquals("behaviour 1 records no genesis", 0, m.engine().meIdentity().meEpoch());
-                assertEquals("behaviour 1 journals at journalSeq 0", 0, s.recorded(m));
-            }
-            s.setAll("ct-bridge", 1_000);
-            s.setAll("oe-marketdata", 1_000);
-            s.await(() -> s.live().stream().allMatch(m -> s.status(m).report != null), 30_000, s::describe);
-            s.pumpMs(3_500); // three more passes
-            for (final Member m : s.h.members) {
-                // whatever the member says its genesis is, nothing of a behaviour 1 journal is ever cut
-                assertTrue("member " + m.id + " recorded more than three segments", s.active(m).end() > 3L * SEG);
-                assertEquals("member " + m.id + " purged nothing", 0, s.active(m).start());
-                assertEquals(0, s.metric(m, "purged_bytes_total"));
-            }
-            for (final Member m : s.h.members) {
-                if (s.metric(m, "state") != JournalRetention.State.UNBOUND.code()) {
-                    throw new AssertionError("member " + m.id + " " + UNBOUND + ": state " + s.metric(m, "state") + " "
-                            + s.describe());
-                }
-                assertTrue(m.service.probe().detail(), m.service.probe().detail().contains(
-                        "journal retention settlement UNBOUND: this member has no recorded genesis id yet"));
-            }
-            System.out.println("GREEN behaviour 1: UNBOUND, start 0 with " + s.active(s.f).end() + " bytes recorded");
-        }
-    }
-
-    @Test(timeout = 300_000)
-    public void aBehaviourOneMemberStaysUnboundAndNeverPurges() throws Exception {
-        behaviourOne(29_700, "mjr-b1", 0L);
-    }
-
-    /**
-     * The control of the UNBOUND row: a member that publishes a genesis id at behaviour 1 no longer answers UNBOUND,
-     * and the assertion names it. It still purges nothing (asserted before the named failure): the records carry
-     * epoch 0, so the recording is another epoch's, and journalSeq 0 qualifies no boundary.
-     */
-    @Test(timeout = 300_000)
-    public void aBehaviourOneMemberThatClaimsAGenesisIsNoLongerUnbound() throws Exception {
-        MeJournalRetentionClusterTest.nc("MJR behaviour 1", UNBOUND, () -> behaviourOne(30_100, "mjr-b1-nc", GENESIS));
     }
 }

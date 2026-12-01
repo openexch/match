@@ -50,13 +50,20 @@ public class CrossImplSnapshotTest {
         Engine from = com.match.application.engine.TestEngines.withCompiledMarkets(fromImpl);
         seedRestingBooks(from);
 
+        // The image's books are what a snapshot carries for each market (the recorded config decides the impl a
+        // restore builds, so the cross-impl step is the books' own restore into the other implementation).
         ExpandableArrayBuffer buffer = new ExpandableArrayBuffer();
-        from.setTradeIdGenerator(7L); int length = SnapshotCodec.serialize(from, 0L, buffer);
+        int length = SnapshotCodec.serialize(from, 0L, buffer);
+        Engine image = Engine.deferredUntilConfig();
+        assertEquals("the image restores whole", 0, SnapshotCodec.deserialize(buffer, 0, length, image).rejectedOrders);
 
         Engine to = com.match.application.engine.TestEngines.withCompiledMarkets(toImpl);
-        SnapshotCodec.Decoded decoded = SnapshotCodec.deserialize(buffer, 0, length, to);
-
-        assertEquals("no resting order should be dropped across implementations", 0, decoded.rejectedOrders);
+        int rejected = 0;
+        for (int market : MARKETS) {
+            rejected += to.getEngine(market).restoreFromSnapshot(image.getEngine(market).getBidOrders(),
+                    image.getEngine(market).getAskOrders());
+        }
+        assertEquals("no resting order should be dropped across implementations", 0, rejected);
 
         for (int market : MARKETS) {
             MatchingEngine a = from.getEngine(market);
@@ -66,7 +73,7 @@ public class CrossImplSnapshotTest {
             assertArrayEquals("ask book mismatch (" + fromImpl + "->" + toImpl + ") market=" + market,
                     a.getAskOrders(), b.getAskOrders());
         }
-        assertEquals(from.getOrderIdGenerator(), to.getOrderIdGenerator());
+        assertEquals(from.getOrderIdGenerator(), image.getOrderIdGenerator());
     }
 
     // ==================== behaviour-2 TIF and amend history ====================
@@ -174,6 +181,11 @@ public class CrossImplSnapshotTest {
         MatchingEngine doge = e.getEngine(Engine.MARKET_DOGE_USD); // base 0.05, tick 0.0001
         doge.addOrderNoMatch(9, 300, true, fp(0.1000), fp(100.0));
         doge.addOrderNoMatch(10, 301, false, fp(0.2000), fp(50.0));
+        // Every resting leg carries its omsOrderId (R11) and the generator is past the placed ids.
+        for (long id = 1; id <= 10; id++) {
+            e.legIndex().put(id, 9_000 + id);
+        }
+        e.setOrderIdGenerator(11);
     }
 
     private static long fp(double v) {

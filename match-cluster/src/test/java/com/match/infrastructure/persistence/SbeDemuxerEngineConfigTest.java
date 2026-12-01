@@ -16,7 +16,7 @@ import static org.junit.Assert.*;
 
 /**
  * SbeDemuxer's EngineConfig ingress case (non-throwing decode, the #202 pattern) and
- * the fresh-cluster order guard. Real SBE frames through the real dispatch path.
+ * the refusal before the genesis. Real SBE frames through the real dispatch path.
  */
 public class SbeDemuxerEngineConfigTest {
 
@@ -33,8 +33,11 @@ public class SbeDemuxerEngineConfigTest {
                 .bookCapacity(bookCapacity)
                 .maxMatchesPerOrder(maxMatchesPerOrder)
                 .maxOrdersPerLevel(maxOrdersPerLevel)
-                // v12: an unset behaviorVersion is 0, which behaviour versioning refuses.
-                .behaviorVersion(1);
+                // v12: the behaviour-2 genesis values (an unset behaviorVersion is 0, which is refused).
+                .behaviorVersion(2)
+                .commandLedgerCapacity(100_000)
+                .genesisId(com.match.application.engine.BehaviourTwoHarness.G)
+                .maxWireVersion(13);
         EngineConfigEncoder.MarketsEncoder group = encoder.marketsCount(marketNums.length);
         for (int i = 0; i < marketNums.length; i++) {
             group.next()
@@ -45,6 +48,16 @@ public class SbeDemuxerEngineConfigTest {
                     .tickSize(marketNums[i][3]);
         }
         return MessageHeaderEncoder.ENCODED_LENGTH + encoder.encodedLength();
+    }
+
+    /** A durable CREATE (template 9, v12), LIMIT BID, core-shaped id (idHigh = omsOrderId, idLow 0). */
+    private int encodeDurableCreate(long userId, int marketId, long omsOrderId, long price, long qty) {
+        new DurableOrderCommandEncoder().wrapAndApplyHeader(buffer, 0, headerEncoder)
+                .commandIdHigh(omsOrderId).commandIdLow(0).userId(userId).omsOrderId(omsOrderId).oldOrderId(0)
+                .price(price).quantity(qty).budget(0).marketId(marketId)
+                .commandKind((short) 0).orderType((short) 0).orderSide((short) 0)
+                .timeInForce((short) 0).expectedOldRemaining(0);
+        return MessageHeaderEncoder.ENCODED_LENGTH + DurableOrderCommandEncoder.BLOCK_LENGTH;
     }
 
     private int encodeCreateOrder(long userId, int marketId, long omsOrderId, long price, long qty) {
@@ -112,26 +125,27 @@ public class SbeDemuxerEngineConfigTest {
         assertTrue("handler never sees a frame that failed to decode", received.isEmpty());
     }
 
-    // ---- fresh-cluster guard ----
+    // ---- the refusal before the genesis ----
 
     @Test
-    public void createOrderBeforeConfigIsRejectedLoudlyWithOmsOrderId() {
+    public void ordersBeforeConfigAreRefusedAndChangeNothing() {
         Engine engine = Engine.deferredUntilConfig();
         SbeDemuxer demuxer = new SbeDemuxer(engine);
-        List<long[]> rejects = new ArrayList<>(); // {marketId, userId, omsOrderId}
-        demuxer.setPreConfigOrderRejectHandler((marketId, userId, omsOrderId, isBuy, timestamp) ->
-                rejects.add(new long[]{marketId, userId, omsOrderId}));
 
-        int len = encodeCreateOrder(1001L, 1, 555_001L,
+        int len = encodeDurableCreate(1001L, 1, 555_001L,
                 FixedPoint.fromDouble(60_000.0), FixedPoint.fromDouble(1.0));
         demuxer.dispatchTrusted(buffer, 0, len, 1000L);
+        assertEquals("durable create refused before the genesis", 1, demuxer.preConfigOrderRejectCount());
 
-        assertEquals("guard counted", 1, demuxer.preConfigOrderRejectCount());
-        assertEquals("service reject handler invoked exactly once", 1, rejects.size());
-        assertEquals(1L, rejects.get(0)[0]);
-        assertEquals(1001L, rejects.get(0)[1]);
-        assertEquals("the command's omsOrderId reaches the egress emission", 555_001L, rejects.get(0)[2]);
+        len = encodeCreateOrder(1001L, 1, 555_001L, FixedPoint.fromDouble(60_000.0), FixedPoint.fromDouble(1.0));
+        demuxer.dispatchTrusted(buffer, 0, len, 1001L);
+        assertEquals("the legacy lane is closed before the genesis too", 1, demuxer.legacyLaneRejectCount());
+
         assertEquals("the order never counts as submitted", 0, demuxer.createOrderCount());
+        assertEquals(0, demuxer.decodeRejectCount());
+        assertEquals(0, demuxer.applyErrorCount());
+        assertTrue("nothing changed", engine.isVirgin());
+        assertEquals("the engine belt was never reached", 0, engine.unconfiguredRefusalCount());
     }
 
     @Test
@@ -141,7 +155,6 @@ public class SbeDemuxerEngineConfigTest {
         EngineConfigStateMachine sm = new EngineConfigStateMachine(engine,
                 () -> fail("failFast must not fire on the fresh path"), null);
         demuxer.setEngineConfigHandler(sm::onEngineConfig);
-        demuxer.setPreConfigOrderRejectHandler((m, u, o, b, t) -> fail("guard must not fire after config"));
 
         // Config for market 1 with a BTC-like band, then an order into it.
         int lenCfg = encodeEngineConfig(1L, EngineImpl.ARRAY, 4096, 100, 0,
@@ -150,30 +163,15 @@ public class SbeDemuxerEngineConfigTest {
                 new String[]{"BTC-USD"});
         demuxer.dispatchTrusted(buffer, 0, lenCfg, 1000L);
 
-        int lenOrder = encodeCreateOrder(1001L, 1, 555_002L,
+        int lenOrder = encodeDurableCreate(1001L, 1, 555_002L,
                 FixedPoint.fromDouble(60_000.0), FixedPoint.fromDouble(1.0));
         demuxer.dispatchTrusted(buffer, 0, lenOrder, 1001L);
 
         assertEquals("order admitted", 1, demuxer.createOrderCount());
-        assertEquals("guard silent once engines exist", 0, demuxer.preConfigOrderRejectCount());
+        assertEquals("no refusal once engines exist", 0, demuxer.preConfigOrderRejectCount());
         assertFalse("the order rests in the config-created engine", engine.getEngine(1).isBidEmpty());
     }
 
-    @Test
-    public void legacyEngineNeverTakesTheGuardPath() {
-        Engine engine = com.match.application.engine.TestEngines.withCompiledMarkets(); // legacy: engines exist from boot
-        SbeDemuxer demuxer = new SbeDemuxer(engine);
-        demuxer.setPreConfigOrderRejectHandler((m, u, o, b, t) ->
-                fail("legacy mode must never hit the fresh-cluster guard"));
-
-        int len = encodeCreateOrder(1001L, 1, 555_003L,
-                FixedPoint.fromDouble(60_000.0), FixedPoint.fromDouble(1.0));
-        demuxer.dispatchTrusted(buffer, 0, len, 1000L);
-
-        assertEquals(0, demuxer.preConfigOrderRejectCount());
-        assertEquals(1, demuxer.createOrderCount());
-        assertFalse(engine.getEngine(1).isBidEmpty());
-    }
     // ---- order-schema v12 ----
 
     private static final long[][] ONE_MARKET = {{7, 500_000_000L, 1_500_000_000L, 500_000L}};
@@ -194,7 +192,7 @@ public class SbeDemuxerEngineConfigTest {
     }
 
     @Test
-    public void v11EngineConfigFrameMapsTheFourV12FieldsToTheirDefaults() {
+    public void v11EngineConfigFrameCarriesNoneOfTheFourAndIsInvalid() {
         Engine engine = Engine.deferredUntilConfig();
         SbeDemuxer demuxer = new SbeDemuxer(engine);
         List<EngineConfigState> received = new ArrayList<>();
@@ -217,10 +215,15 @@ public class SbeDemuxerEngineConfigTest {
         assertEquals("group found at 8 + 17", 1, config.markets.length);
         assertEquals(7, config.markets[0].marketId);
         assertEquals("AAA-USD", config.markets[0].symbol);
-        assertEquals(1L, config.behaviorVersion);
-        assertEquals(100_000L, config.commandLedgerCapacity);
+        assertEquals("a pre-12 frame carries no behaviour", 0L, config.behaviorVersion);
+        assertEquals(0L, config.commandLedgerCapacity);
         assertEquals(0L, config.genesisId);
         assertEquals(0L, config.maxWireVersion);
+        assertNotNull("no config without the four is valid", config.invalidReason());
+        assertTrue(config.invalidReason(), config.invalidReason().contains("pre-v12"));
+        assertEquals(EngineConfigStateMachine.Decision.REJECTED_INVALID,
+                new EngineConfigStateMachine(Engine.deferredUntilConfig(), () -> fail("no fail-fast"), null)
+                        .onEngineConfig(config));
     }
 
     @Test
@@ -265,7 +268,7 @@ public class SbeDemuxerEngineConfigTest {
     public void theFourV12ValuesDoNotTakePartInConfigEqualityOrTheHash() {
         EngineConfigState.MarketDef[] m = {new EngineConfigState.MarketDef(7, "AAA-USD",
                 500_000_000L, 1_500_000_000L, 500_000L)};
-        EngineConfigState plain = EngineConfigState.of(4L, EngineConfigState.IMPL_ARRAY, 4096, 100, 0, m);
+        EngineConfigState plain = com.match.application.engine.TestEngines.config(4L, EngineConfigState.IMPL_ARRAY, 4096, 100, 0, m);
         EngineConfigState v12 = EngineConfigState.of(4L, EngineConfigState.IMPL_ARRAY, 4096, 100, 0, m,
                 2L, 5L, 99L, 12L);
         assertTrue(plain.equalsConfig(v12));

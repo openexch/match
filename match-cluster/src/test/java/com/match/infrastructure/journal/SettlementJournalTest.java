@@ -176,7 +176,7 @@ public class SettlementJournalTest {
         final DurableOrderIntent intent = new DurableOrderIntent(17L, 99L, 100L, 9001L, 0L,
                 123_000L, 7_000L, 0L, 1, 0, 0, 1, 0, 0L);
         journal.appendCommandOutcome(13L, 1002L, new DurableCommandOutcome(intent, 1002L, 1_700L,
-                56L, 0, 0, false, DurableCommandOutcome.APPLIED), 1);
+                56L, 0, 0, false, DurableCommandOutcome.APPLIED), 1, 100_000);
         journal.appendCommandRelease(14L, 1003L, 5L, 1, 100_000, 0, 1, new long[] {17L}, new long[] {2L},
                 new int[] {0}, new int[] {0}, new int[] {1});
         final Drained drained = drainAll(journal);
@@ -202,7 +202,7 @@ public class SettlementJournalTest {
                 123_000L, 7_000L, 0L, 1, 2 /* UPDATE */, 0, 1, 2 /* FOK */, 5_000L);
         final DurableCommandOutcome outcome = new DurableCommandOutcome(intent, 4_096L, 1_700L,
                 56L, 1, 0, true, DurableCommandOutcome.APPLIED);
-        journal.appendCommandOutcome(0L, 8_192L, outcome, 3);
+        journal.appendCommandOutcome(0L, 8_192L, outcome, 3, 100_000);
 
         final Drained drained = drainAll(journal);
         assertEquals(SettlementJournal.MSG_TYPE_OUTCOME, (int) drained.msgTypes.get(0));
@@ -241,7 +241,8 @@ public class SettlementJournalTest {
         assertEquals(5_000L, o.expectedOldRemaining());
         assertEquals(3, o.ledgerSize());
         assertEquals(100_000, o.ledgerCapacity());
-        assertEquals(1L, o.behaviorVersion());
+        assertEquals("an unbound identity stamps behaviour 0 (no engine journals before its genesis)",
+                0L, o.behaviorVersion());
     }
 
     @Test

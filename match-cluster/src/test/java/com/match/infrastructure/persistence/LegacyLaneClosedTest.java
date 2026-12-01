@@ -15,10 +15,9 @@ import static com.match.infrastructure.persistence.DurableLedgerV2Test.*;
 import static org.junit.Assert.*;
 
 /**
- * At behaviour 2 the legacy templates
- * CreateOrder 1, CancelOrder 2 and UpdateOrder 3 are refused after the header gates, the
- * above-ceiling check and the pre-config guard: counted, no mutation, no egress, no journal.
- * Behaviour 1 keeps serving them.
+ * The legacy templates CreateOrder 1, CancelOrder 2 and UpdateOrder 3 are refused after the header
+ * gates, the above-ceiling check and the class rows, before and after the genesis: counted, no
+ * mutation, no egress, no journal. (Behaviour 1, the only behaviour that served them, is retired.)
  */
 public class LegacyLaneClosedTest {
 
@@ -63,18 +62,22 @@ public class LegacyLaneClosedTest {
         assertEquals("no egress for the refused legacy frames", events, sink.events().size());
         assertEquals(3, DurableLedgerProbe.legacyLaneRejects(demuxer));
 
-        // Behaviour 1 serves them (pin).
-        try (Replica one = new Replica()) {
-            one.apply(new Entry(engineConfig(1, 1, 0, 0, 100_000), 64L, 1_000L));
-            one.apply(new Entry(createOrder(100, 9001, 0, 59_000, 1), 192L, 1_001L));
-            assertEquals("behaviour 1: the legacy create rests", 1, resting(one.h.engine));
-            assertEquals(0, DurableLedgerProbe.legacyLaneRejects(one.demuxer));
+        // Before the genesis too: refused by the lane, nothing changes, no egress.
+        try (Replica pre = new Replica()) {
+            final byte[] before = pre.snapshot();
+            pre.apply(new Entry(createOrder(100, 9001, 0, 59_000, 1), 192L, 1_001L));
+            pre.apply(new Entry(cancelOrder(100, 1), 320L, 1_002L));
+            pre.apply(new Entry(updateOrder(100, 1, 0, 58_000, 1), 448L, 1_003L));
+            assertEquals(3, DurableLedgerProbe.legacyLaneRejects(pre.demuxer));
+            assertEquals("not the pre-genesis refusal of an order command", 0, pre.demuxer.preConfigOrderRejectCount());
+            assertTrue(pre.h.engine.isVirgin());
+            assertArrayEquals(LaunchModeServices.stateWithoutLogTime(before),
+                    LaunchModeServices.stateWithoutLogTime(pre.snapshot()));
         }
     }
     /**
-     * At behaviour 2 templates 1/2/3
-     * from GATEWAY, FORWARDER and ADMIN all meet the legacy lane refusal (legacyLaneRejects, never
-     * unauthorizedRejects); at behaviour 1 all three classes are served. REPLICA is R1 (MeSessionAuthorityTest).
+     * Templates 1/2/3 from GATEWAY, FORWARDER and ADMIN all meet the legacy lane refusal
+     * (legacyLaneRejects, never unauthorizedRejects). REPLICA is R1 (MeSessionAuthorityTest).
      */
     @Test
     public void laneRefusalIsClassIndependent() {
@@ -94,14 +97,6 @@ public class LegacyLaneClosedTest {
                 // the refused frames are log entries: they move the log time and nothing else
                 assertArrayEquals(LaunchModeServices.stateWithoutLogTime(before),
                         LaunchModeServices.stateWithoutLogTime(r.r.snapshot()));
-            }
-            try (Replica one = new Replica()) {
-                MeSessionAuthorityTest.applyAs(one, MeSessionAuthorityTest.ADMIN,
-                        new Entry(engineConfig(1, 1, 0, 0, 100_000), 64L, 1_000L));
-                MeSessionAuthorityTest.applyAs(one, c, new Entry(createOrder(100, 9001, 0, 59_000, 1), 192L, 1_001L));
-                assertEquals("behaviour 1, class " + c + ": the legacy create rests", 1, resting(one.h.engine));
-                assertEquals(0, DurableLedgerProbe.legacyLaneRejects(one.demuxer));
-                assertEquals(0, one.demuxer.unauthorizedRejectCount());
             }
         }
     }

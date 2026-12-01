@@ -7,77 +7,78 @@
 # NEW, identical to the array book. This scenario is in the CONVERGENT set of the
 # A/B equivalence test (direct == array); contrast level_full_reject, which uses 64
 # genuinely-live orders and is the one intended divergence.
+GENESIS behaviour=2
 MARKET BTC_USD
 CLOCK 1000
-CREATE u=999 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=100 side=BID type=LIMIT px=60000.0 qty=1.0
-UPDATE u=100 order=2 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=3 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=4 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=5 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=6 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=7 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=8 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=9 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=10 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=11 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=12 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=13 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=14 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=15 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=16 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=17 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=18 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=19 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=20 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=21 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=22 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=23 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=24 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=25 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=26 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=27 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=28 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=29 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=30 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=31 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=32 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=33 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=34 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=35 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=36 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=37 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=38 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=39 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=40 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=41 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=42 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=43 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=44 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=45 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=46 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=47 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=48 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=49 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=50 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=51 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=52 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=53 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=54 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=55 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=56 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=57 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=58 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=59 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=60 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=61 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=62 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=63 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=64 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=65 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=66 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=67 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=68 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=69 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=70 side=BID px=60000.0 qty=1.0
-UPDATE u=100 order=71 side=BID px=60000.0 qty=1.0
+DCREATE u=999 side=BID px=60000.0 qty=1.0 oms=1 attempt=0
+DCREATE u=100 side=BID px=60000.0 qty=1.0 oms=2 attempt=0
+DUPDATE u=100 order=2 side=BID px=60000.0 qty=1.0 oms=2 attempt=1 exp=1.0
+DUPDATE u=100 order=3 side=BID px=60000.0 qty=1.0 oms=2 attempt=2 exp=1.0
+DUPDATE u=100 order=4 side=BID px=60000.0 qty=1.0 oms=2 attempt=3 exp=1.0
+DUPDATE u=100 order=5 side=BID px=60000.0 qty=1.0 oms=2 attempt=4 exp=1.0
+DUPDATE u=100 order=6 side=BID px=60000.0 qty=1.0 oms=2 attempt=5 exp=1.0
+DUPDATE u=100 order=7 side=BID px=60000.0 qty=1.0 oms=2 attempt=6 exp=1.0
+DUPDATE u=100 order=8 side=BID px=60000.0 qty=1.0 oms=2 attempt=7 exp=1.0
+DUPDATE u=100 order=9 side=BID px=60000.0 qty=1.0 oms=2 attempt=8 exp=1.0
+DUPDATE u=100 order=10 side=BID px=60000.0 qty=1.0 oms=2 attempt=9 exp=1.0
+DUPDATE u=100 order=11 side=BID px=60000.0 qty=1.0 oms=2 attempt=10 exp=1.0
+DUPDATE u=100 order=12 side=BID px=60000.0 qty=1.0 oms=2 attempt=11 exp=1.0
+DUPDATE u=100 order=13 side=BID px=60000.0 qty=1.0 oms=2 attempt=12 exp=1.0
+DUPDATE u=100 order=14 side=BID px=60000.0 qty=1.0 oms=2 attempt=13 exp=1.0
+DUPDATE u=100 order=15 side=BID px=60000.0 qty=1.0 oms=2 attempt=14 exp=1.0
+DUPDATE u=100 order=16 side=BID px=60000.0 qty=1.0 oms=2 attempt=15 exp=1.0
+DUPDATE u=100 order=17 side=BID px=60000.0 qty=1.0 oms=2 attempt=16 exp=1.0
+DUPDATE u=100 order=18 side=BID px=60000.0 qty=1.0 oms=2 attempt=17 exp=1.0
+DUPDATE u=100 order=19 side=BID px=60000.0 qty=1.0 oms=2 attempt=18 exp=1.0
+DUPDATE u=100 order=20 side=BID px=60000.0 qty=1.0 oms=2 attempt=19 exp=1.0
+DUPDATE u=100 order=21 side=BID px=60000.0 qty=1.0 oms=2 attempt=20 exp=1.0
+DUPDATE u=100 order=22 side=BID px=60000.0 qty=1.0 oms=2 attempt=21 exp=1.0
+DUPDATE u=100 order=23 side=BID px=60000.0 qty=1.0 oms=2 attempt=22 exp=1.0
+DUPDATE u=100 order=24 side=BID px=60000.0 qty=1.0 oms=2 attempt=23 exp=1.0
+DUPDATE u=100 order=25 side=BID px=60000.0 qty=1.0 oms=2 attempt=24 exp=1.0
+DUPDATE u=100 order=26 side=BID px=60000.0 qty=1.0 oms=2 attempt=25 exp=1.0
+DUPDATE u=100 order=27 side=BID px=60000.0 qty=1.0 oms=2 attempt=26 exp=1.0
+DUPDATE u=100 order=28 side=BID px=60000.0 qty=1.0 oms=2 attempt=27 exp=1.0
+DUPDATE u=100 order=29 side=BID px=60000.0 qty=1.0 oms=2 attempt=28 exp=1.0
+DUPDATE u=100 order=30 side=BID px=60000.0 qty=1.0 oms=2 attempt=29 exp=1.0
+DUPDATE u=100 order=31 side=BID px=60000.0 qty=1.0 oms=2 attempt=30 exp=1.0
+DUPDATE u=100 order=32 side=BID px=60000.0 qty=1.0 oms=2 attempt=31 exp=1.0
+DUPDATE u=100 order=33 side=BID px=60000.0 qty=1.0 oms=2 attempt=32 exp=1.0
+DUPDATE u=100 order=34 side=BID px=60000.0 qty=1.0 oms=2 attempt=33 exp=1.0
+DUPDATE u=100 order=35 side=BID px=60000.0 qty=1.0 oms=2 attempt=34 exp=1.0
+DUPDATE u=100 order=36 side=BID px=60000.0 qty=1.0 oms=2 attempt=35 exp=1.0
+DUPDATE u=100 order=37 side=BID px=60000.0 qty=1.0 oms=2 attempt=36 exp=1.0
+DUPDATE u=100 order=38 side=BID px=60000.0 qty=1.0 oms=2 attempt=37 exp=1.0
+DUPDATE u=100 order=39 side=BID px=60000.0 qty=1.0 oms=2 attempt=38 exp=1.0
+DUPDATE u=100 order=40 side=BID px=60000.0 qty=1.0 oms=2 attempt=39 exp=1.0
+DUPDATE u=100 order=41 side=BID px=60000.0 qty=1.0 oms=2 attempt=40 exp=1.0
+DUPDATE u=100 order=42 side=BID px=60000.0 qty=1.0 oms=2 attempt=41 exp=1.0
+DUPDATE u=100 order=43 side=BID px=60000.0 qty=1.0 oms=2 attempt=42 exp=1.0
+DUPDATE u=100 order=44 side=BID px=60000.0 qty=1.0 oms=2 attempt=43 exp=1.0
+DUPDATE u=100 order=45 side=BID px=60000.0 qty=1.0 oms=2 attempt=44 exp=1.0
+DUPDATE u=100 order=46 side=BID px=60000.0 qty=1.0 oms=2 attempt=45 exp=1.0
+DUPDATE u=100 order=47 side=BID px=60000.0 qty=1.0 oms=2 attempt=46 exp=1.0
+DUPDATE u=100 order=48 side=BID px=60000.0 qty=1.0 oms=2 attempt=47 exp=1.0
+DUPDATE u=100 order=49 side=BID px=60000.0 qty=1.0 oms=2 attempt=48 exp=1.0
+DUPDATE u=100 order=50 side=BID px=60000.0 qty=1.0 oms=2 attempt=49 exp=1.0
+DUPDATE u=100 order=51 side=BID px=60000.0 qty=1.0 oms=2 attempt=50 exp=1.0
+DUPDATE u=100 order=52 side=BID px=60000.0 qty=1.0 oms=2 attempt=51 exp=1.0
+DUPDATE u=100 order=53 side=BID px=60000.0 qty=1.0 oms=2 attempt=52 exp=1.0
+DUPDATE u=100 order=54 side=BID px=60000.0 qty=1.0 oms=2 attempt=53 exp=1.0
+DUPDATE u=100 order=55 side=BID px=60000.0 qty=1.0 oms=2 attempt=54 exp=1.0
+DUPDATE u=100 order=56 side=BID px=60000.0 qty=1.0 oms=2 attempt=55 exp=1.0
+DUPDATE u=100 order=57 side=BID px=60000.0 qty=1.0 oms=2 attempt=56 exp=1.0
+DUPDATE u=100 order=58 side=BID px=60000.0 qty=1.0 oms=2 attempt=57 exp=1.0
+DUPDATE u=100 order=59 side=BID px=60000.0 qty=1.0 oms=2 attempt=58 exp=1.0
+DUPDATE u=100 order=60 side=BID px=60000.0 qty=1.0 oms=2 attempt=59 exp=1.0
+DUPDATE u=100 order=61 side=BID px=60000.0 qty=1.0 oms=2 attempt=60 exp=1.0
+DUPDATE u=100 order=62 side=BID px=60000.0 qty=1.0 oms=2 attempt=61 exp=1.0
+DUPDATE u=100 order=63 side=BID px=60000.0 qty=1.0 oms=2 attempt=62 exp=1.0
+DUPDATE u=100 order=64 side=BID px=60000.0 qty=1.0 oms=2 attempt=63 exp=1.0
+DUPDATE u=100 order=65 side=BID px=60000.0 qty=1.0 oms=2 attempt=64 exp=1.0
+DUPDATE u=100 order=66 side=BID px=60000.0 qty=1.0 oms=2 attempt=65 exp=1.0
+DUPDATE u=100 order=67 side=BID px=60000.0 qty=1.0 oms=2 attempt=66 exp=1.0
+DUPDATE u=100 order=68 side=BID px=60000.0 qty=1.0 oms=2 attempt=67 exp=1.0
+DUPDATE u=100 order=69 side=BID px=60000.0 qty=1.0 oms=2 attempt=68 exp=1.0
+DUPDATE u=100 order=70 side=BID px=60000.0 qty=1.0 oms=2 attempt=69 exp=1.0
+DUPDATE u=100 order=71 side=BID px=60000.0 qty=1.0 oms=2 attempt=70 exp=1.0

@@ -7,10 +7,7 @@ package com.match.domain.commands;
  * <p>Order-schema v12 adds {@code timeInForce} (0 GTC, 1 IOC, 2 FOK) and
  * {@code expectedOldRemaining} (UPDATE only; a non-zero value on CREATE or CANCEL is refused here,
  * the UPDATE-only rule, so the demuxer counts it as decode poison). A v9..v11 frame carries neither and maps
- * to 0/0. In behaviour 1 the ledger's equal-intent comparison is
- * {@link #sameCommandBehaviour1} (the original 12 fields): the ledger snapshot does not carry the
- * two new fields, so comparing them would make a retry's DUPLICATE/CONFLICT depend on whether the
- * node restored from a snapshot.</p>
+ * to 0/0.</p>
  */
 public record DurableOrderIntent(long idHigh, long idLow, long userId, long omsOrderId,
         long oldOrderId, long price, long quantity, long budget, int marketId,
@@ -107,12 +104,4 @@ public record DurableOrderIntent(long idHigh, long idLow, long userId, long omsO
     }
 
     public java.util.UUID id() { return new java.util.UUID(idHigh, idLow); }
-
-    /** Behaviour-1 equal-intent comparison: the 12 pre-v12 fields, never the v12 additions. */
-    public boolean sameCommandBehaviour1(DurableOrderIntent o) {
-        return idHigh == o.idHigh && idLow == o.idLow && userId == o.userId
-                && omsOrderId == o.omsOrderId && oldOrderId == o.oldOrderId && price == o.price
-                && quantity == o.quantity && budget == o.budget && marketId == o.marketId
-                && kind == o.kind && type == o.type && side == o.side;
-    }
 }

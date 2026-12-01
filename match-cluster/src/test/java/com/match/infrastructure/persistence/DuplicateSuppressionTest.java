@@ -2,7 +2,6 @@
 package com.match.infrastructure.persistence;
 
 import com.match.application.engine.BehaviourTwoHarness;
-import com.match.application.engine.DurableCommandLedger;
 import com.match.application.engine.Engine;
 import com.match.domain.FixedPoint;
 import com.match.domain.commands.DurableCommandOutcome;

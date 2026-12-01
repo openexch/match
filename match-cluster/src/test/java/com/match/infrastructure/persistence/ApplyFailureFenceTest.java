@@ -20,13 +20,23 @@ import static org.junit.Assert.*;
 
 /** An exception after a book mutation must never become a successful applied prefix. */
 public class ApplyFailureFenceTest {
+    /** A durable CREATE (template 9, v12), LIMIT 1 @ 60000, core-shaped id (idHigh = omsOrderId). */
     private static UnsafeBuffer create() {
-        var b = new UnsafeBuffer(new byte[CreateOrderEncoder.BLOCK_LENGTH + 8]);
-        new CreateOrderEncoder().wrapAndApplyHeader(b, 0, new MessageHeaderEncoder())
-            .userId(7).omsOrderId(1001).marketId(1).orderSide(OrderSide.BID)
-            .orderType(OrderType.LIMIT).price(FixedPoint.fromDouble(60000))
-            .quantity(FixedPoint.fromDouble(1));
+        return create(7, 1001, 0);
+    }
+
+    private static UnsafeBuffer create(long userId, long omsOrderId, int side) {
+        var b = new UnsafeBuffer(new byte[DurableOrderCommandEncoder.BLOCK_LENGTH + 8]);
+        encode(b, userId, omsOrderId, side);
         return b;
+    }
+
+    private static void encode(UnsafeBuffer b, long userId, long omsOrderId, int side) {
+        new DurableOrderCommandEncoder().wrapAndApplyHeader(b, 0, new MessageHeaderEncoder())
+            .commandIdHigh(omsOrderId).commandIdLow(0).userId(userId).omsOrderId(omsOrderId).oldOrderId(0)
+            .price(FixedPoint.fromDouble(60000)).quantity(FixedPoint.fromDouble(1)).budget(0).marketId(1)
+            .commandKind((short) 0).orderType((short) 0).orderSide((short) side)
+            .timeInForce((short) 0).expectedOldRemaining(0);
     }
 
     private static MatchEventSink failingSink(Throwable failure) {
@@ -75,9 +85,7 @@ public class ApplyFailureFenceTest {
         demux.dispatchTrusted(b, 0, b.capacity(), 10);
         var failure = new IllegalStateException("injected trade publication");
         engine.setEventPublisher(failingSink(failure));
-        new CreateOrderEncoder().wrapAndApplyHeader(b, 0, new MessageHeaderEncoder())
-            .userId(8).omsOrderId(1002).marketId(1).orderSide(OrderSide.ASK)
-            .orderType(OrderType.LIMIT).price(FixedPoint.fromDouble(60000)).quantity(FixedPoint.fromDouble(1));
+        encode(b, 8, 1002, 1);
         assertSame(failure, assertThrows(IllegalStateException.class, () -> demux.dispatchTrusted(b, 0, b.capacity(), 20)));
         assertTrue("matching has already consumed the maker", engine.getEngine(1).isBidEmpty());
         assertTrue(engine.getEngine(1).isAskEmpty());
@@ -89,7 +97,7 @@ public class ApplyFailureFenceTest {
     @Test public void poisonInputDoesNotFenceHealthyEngine() {
         Engine engine = com.match.application.engine.TestEngines.withCompiledMarkets("array");
         var demux = new SbeDemuxer(engine); var b = create();
-        b.putByte(8 + CreateOrderEncoder.orderSideEncodingOffset(), (byte) 99);
+        b.putByte(8 + DurableOrderCommandEncoder.orderSideEncodingOffset(), (byte) 99);
         demux.dispatchTrusted(b, 0, b.capacity(), 10);
         assertTrue(engine.getEngine(1).isBidEmpty());
         assertEquals(1, demux.decodeRejectCount());
@@ -167,15 +175,6 @@ public class ApplyFailureFenceTest {
         assertEquals(1, demux.applyErrorCount()); assertEquals(0, demux.decodeRejectCount());
     }
 
-    @Test public void preConfigReplyFailureIsApplyFailure() {
-        var demux = new SbeDemuxer(Engine.deferredUntilConfig());
-        var failure = new IllegalArgumentException("injected reply");
-        demux.setPreConfigOrderRejectHandler((m,u,o,b,t) -> { throw failure; });
-        var b = create();
-        assertSame(failure, assertThrows(IllegalArgumentException.class, () -> demux.dispatchTrusted(b, 0, b.capacity(), 10)));
-        assertEquals(1, demux.applyErrorCount()); assertEquals(0, demux.decodeRejectCount());
-    }
-
     private static Object field(AppClusteredService service, String name) throws Exception {
         Field f = AppClusteredService.class.getDeclaredField(name); f.setAccessible(true); return f.get(service);
     }
@@ -190,8 +189,8 @@ public class ApplyFailureFenceTest {
     private static void dispatch(AppClusteredService service) {
         var b = create(); var header = new Header(0, 16);
         header.buffer(new UnsafeBuffer(new byte[32]));
-        // A principal-bearing session; a null session is the R0 halt, not this fence.
-        service.onSessionMessage(TestAuth.session(1, com.openexchange.cluster.auth.ClusterSessionClass.ADMIN),
+        // A principal-bearing session (the FORWARDER, the durable lane); a null session is the R0 halt, not this fence.
+        service.onSessionMessage(TestAuth.session(1, com.openexchange.cluster.auth.ClusterSessionClass.FORWARDER),
                 10, b, 0, b.capacity(), header);
     }
 

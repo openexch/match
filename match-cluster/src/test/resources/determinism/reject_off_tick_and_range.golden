@@ -1,2 +1,4 @@
-STATUS m=1 ts=1000 order=1 user=100 status=REJECTED rem=100000000 filled=0 px=6000050000000 buy=1 oms=0 reason=PRICE_OFF_TICK
-STATUS m=1 ts=1000 order=2 user=101 status=REJECTED rem=100000000 filled=0 px=20000000000000 buy=1 oms=0 reason=PRICE_OUT_OF_RANGE
+STATUS m=1 ts=1000 order=1 user=100 status=REJECTED rem=100000000 filled=0 px=6000050000000 buy=1 oms=1 reason=PRICE_OFF_TICK
+OUTCOME id=1/0 result=1 status=4 reason=2 old=0 order=1
+STATUS m=1 ts=1000 order=2 user=101 status=REJECTED rem=100000000 filled=0 px=20000000000000 buy=1 oms=2 reason=PRICE_OUT_OF_RANGE
+OUTCOME id=2/0 result=1 status=4 reason=1 old=0 order=2

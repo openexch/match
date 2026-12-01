@@ -59,7 +59,7 @@ public class MarketPublisherTimeFieldsTest {
             live.advanceLogTime(T2); // a later entry moved the log time past the book's last change
             final org.agrona.ExpandableArrayBuffer image = new org.agrona.ExpandableArrayBuffer();
             final int length = com.match.infrastructure.persistence.SnapshotCodec.serialize(live, 0L, image);
-            final Engine engine = TestEngines.withCompiledMarkets(impl);
+            final Engine engine = Engine.deferredUntilConfig();
             com.match.infrastructure.persistence.SnapshotCodec.deserialize(image, 0, length, engine);
             assertEquals(impl + ": the log time rode the image", T2, engine.logTime());
             engine.republishRestoredBooks();
@@ -177,7 +177,7 @@ public class MarketPublisherTimeFieldsTest {
         cmd.setTotalPrice(0L);
         cmd.setOrderSide(OrderSide.BID);
         cmd.setOrderType(OrderType.LIMIT);
-        engine.acceptOrder(MARKET, Engine.CMD_CREATE, cmd, clusterTime);
+        com.match.application.engine.TestEngines.accept(engine, MARKET, Engine.CMD_CREATE, cmd, clusterTime);
     }
 
     private static void assertBookTimes(final String what, final byte[] frame, final long clusterTime,

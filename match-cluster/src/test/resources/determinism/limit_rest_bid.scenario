@@ -1,4 +1,5 @@
 # A single limit bid with no opposing liquidity rests on the book (NEW).
+GENESIS behaviour=2
 MARKET BTC_USD
 CLOCK 1000
-CREATE u=100 side=BID type=LIMIT px=60000.0 qty=1.0
+DCREATE u=100 side=BID px=60000.0 qty=1.0 oms=1 attempt=0

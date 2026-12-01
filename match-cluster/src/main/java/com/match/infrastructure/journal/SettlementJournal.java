@@ -2,7 +2,6 @@
 package com.match.infrastructure.journal;
 
 import com.match.application.engine.MeIdentity;
-import com.match.application.engine.DurableCommandLedger;
 import com.match.domain.commands.DurableOutcomeView;
 import com.match.infrastructure.Logger;
 import com.match.infrastructure.mejournal.generated.BooleanType;
@@ -41,10 +40,10 @@ import java.nio.ByteBuffer;
  * message, which the writer agent offers as ONE unfragmented frame; the largest legal frame is
  * {@link #MAX_FRAME_LENGTH} (a 48-entry {@code CommandRelease}), below the 1376 B payload of the
  * {@code aeron:ipc} default MTU. Schema 3 and the schema 1 template 28 are never written again.
- * {@code meEpoch} is read on every append from the bound {@link MeIdentity}:
- * 0 until a FRESH at behaviour >= 2 binds it, then the recorded genesisId. {@code journalSeq} is
- * the ENGINE's allocation on every record: one dense sequence from FRESH = 1 under
- * behaviour 2, 0 under behaviour 1; this class never allocates or checks it.
+ * {@code meEpoch} is read on every append from the bound {@link MeIdentity}: the recorded
+ * genesisId (the engine journals nothing before the genesis binds it). {@code journalSeq} is the
+ * ENGINE's allocation on every record: one dense sequence from FRESH = 1; this class never
+ * allocates or checks it.
  *
  * Single-writer: all methods are called only from the cluster service thread. The counters
  * are volatile so a metrics/diagnostics thread can read them without tearing.
@@ -70,7 +69,7 @@ public final class SettlementJournal {
 
     /**
      * The engine-owned identity (one reference, never a copy, so a later bind is seen).
-     * Defaults to an unbound identity for a journal that is never bound (meEpoch 0, behaviour 1).
+     * Defaults to an unbound identity for a journal that is never bound (meEpoch 0, behaviour 0).
      * A plain field, bound once at bootstrap before the cluster
      * service thread starts (thread start publishes it); read on the service thread.
      */
@@ -123,10 +122,8 @@ public final class SettlementJournal {
      * a v11 frame); {@code ledgerSizeAfter} is the command ledger size after this outcome is
      * recorded (the caller knows whether it will be).
      *
-     * <p>{@code ledgerCapacity} is a parameter on both paths: the recorded
-     * C at behaviour 2, the ledger v1 cap {@link DurableCommandLedger#MAX_ENTRIES} at behaviour 1.
-     * The outcome is read through the view (the engine's scratch at behaviour 2, the record at
-     * behaviour 1); nothing is retained.</p>
+     * <p>{@code ledgerCapacity} is the recorded C. The outcome is read through the view (the
+     * engine's scratch); nothing is retained.</p>
      */
     public void appendCommandOutcome(final long journalSeq, final long egressSeq, final DurableOutcomeView o,
                                      final int ledgerSizeAfter, final int ledgerCapacity) {
@@ -162,15 +159,6 @@ public final class SettlementJournal {
                 .behaviorVersion(id.behaviorVersion());
         blockingWrite(MSG_TYPE_OUTCOME,
                 MessageHeaderEncoder.ENCODED_LENGTH + outcomeEncoder.encodedLength(), c.idLow());
-    }
-
-    /**
-     * Behaviour-1 form of record 3: {@code ledgerCapacity} is the ledger v1 cap
-     * ({@link DurableCommandLedger#MAX_ENTRIES}, 100000), the cap that ledger enforces.
-     */
-    public void appendCommandOutcome(final long journalSeq, final long egressSeq, final DurableOutcomeView o,
-                                     final int ledgerSizeAfter) {
-        appendCommandOutcome(journalSeq, egressSeq, o, ledgerSizeAfter, DurableCommandLedger.MAX_ENTRIES);
     }
 
     /**
@@ -211,8 +199,7 @@ public final class SettlementJournal {
     }
 
     /**
-     * Record 5 ({@code EngineConfig}): the journaled state-machine decision (FRESH or BUMP at
-     * behaviour >= 2). {@code journalSeq} is the state machine's allocation; meEpoch is
+     * Record 5 ({@code EngineConfig}): the journaled state-machine decision (FRESH or BUMP). {@code journalSeq} is the state machine's allocation; meEpoch is
      * stamped from the bound identity.
      */
     public void appendEngineConfig(final long journalSeq, final long egressSeq, final long configVersion,

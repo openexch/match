@@ -1,4 +1,5 @@
 # MARKET buy on an empty book → REJECTED (no liquidity). No phantom fill.
+GENESIS behaviour=2
 MARKET BTC_USD
 CLOCK 1000
-CREATE u=200 side=BID type=MARKET budget=60000.0
+DCREATE u=200 side=BID type=MARKET qty=1.0 budget=60000.0 oms=1 attempt=0

@@ -3,9 +3,6 @@ package com.match.determinism;
 
 import com.match.application.engine.Engine;
 import com.match.domain.FixedPoint;
-import com.match.domain.commands.CancelOrderCommand;
-import com.match.domain.commands.CreateOrderCommand;
-import com.match.domain.commands.UpdateOrderCommand;
 import com.match.domain.enums.OrderSide;
 import com.match.domain.enums.OrderType;
 import com.match.infrastructure.persistence.SnapshotCodec;
@@ -23,7 +20,7 @@ import java.util.Map;
  * Parses and executes a {@code .scenario} file against a real {@link Engine}, capturing the
  * deterministic output stream via {@link RecordingEventSink} and rendering it to canonical text.
  *
- * <p>Order IDs are engine-assigned sequentially from 1, so {@code CANCEL}/{@code UPDATE} refer to
+ * <p>Order IDs are engine-assigned sequentially from 1, so {@code DCANCEL}/{@code DUPDATE} refer to
  * orders by that sequence number. Timestamps come from {@link LogicalClock} (never wall-clock).
  * The {@code SNAPSHOT} verb performs a real {@link SnapshotCodec} round-trip into a fresh engine —
  * an in-scenario "restart" — proving snapshot/restore is invisible to subsequent matching.</p>
@@ -31,16 +28,11 @@ import java.util.Map;
  * <h3>DSL</h3>
  * <pre>
  *   # comment                              (also: trailing  # ... is stripped)
+ *   GENESIS behaviour=2 [cap=n]            first line, mandatory: FRESH through the EngineConfigStateMachine with
+ *                                          the runner's impl and the five compiled markets (cap default 10000)
  *   MARKET BTC_USD                         set current market (default BTC_USD)
  *   CLOCK 1000                             set absolute logical timestamp
- *   CREATE u=100 side=BID type=LIMIT px=60000.0 qty=1.0 [budget=..] [oms=..]
- *   CANCEL u=100 order=1
- *   UPDATE u=100 order=1 side=BID px=61000.0 qty=2.0 [type=LIMIT|LIMIT_MAKER]  (default LIMIT)
  *   SNAPSHOT                               serialize → restore into a fresh engine
- *
- *   Behaviour 2:
- *   GENESIS behaviour=2 [cap=n]            first line only: FRESH through the EngineConfigStateMachine with
- *                                          the runner's impl and the five compiled markets (cap default 10000)
  *   DCREATE u= side= type= px= qty= [budget=] oms= attempt= [tif=GTC|IOC|FOK]
  *   DCANCEL u= order= oms= attempt=
  *   DUPDATE u= order= side= px= qty= [type=] oms= attempt= exp=   (exp: expectedOldRemaining, quantity units)
@@ -57,34 +49,20 @@ public final class ScenarioRunner {
     private long timerCorrelationId = 0L;
     // Matching implementation to use; null = the flag-resolved default (production behavior).
     private final String impl;
-    // True after GENESIS (the engine is a config-mode engine at behaviour 2).
+    // True after GENESIS (the engine is past its genesis at behaviour 2).
     private boolean genesis;
     private int lines;
 
     private ScenarioRunner(String impl, long clockStart) {
         this.impl = impl;
         this.clock = new LogicalClock(clockStart);
-        this.engine = newEngine();
+        this.engine = Engine.deferredUntilConfig();
         engine.setEventPublisher(sink);
     }
 
-    private Engine newEngine() {
-        if (genesis) {
-            return Engine.deferredUntilConfig();
-        }
-        return impl == null ? com.match.application.engine.TestEngines.withCompiledMarkets() : com.match.application.engine.TestEngines.withCompiledMarkets(impl);
-    }
-
-    /** The impl the runner builds: explicit, else the flag-resolved one (the Engine() default). */
+    /** The impl the runner builds: explicit, else the flag-resolved one. */
     private String resolvedImpl() {
-        if (impl != null) {
-            return impl;
-        }
-        String p = System.getProperty("match.engine.impl");
-        if (p == null || p.isEmpty()) {
-            p = System.getenv("MATCH_ENGINE_IMPL");
-        }
-        return (p == null || p.isEmpty()) ? "array" : p.toLowerCase();
+        return impl != null ? impl : com.match.application.engine.TestEngines.resolvedImpl();
     }
 
     /** FRESH at behaviour 2 with the five compiled markets' geometry. */
@@ -195,6 +173,10 @@ public final class ScenarioRunner {
         Map<String, String> kv = parseKv(tokens);
 
         lines++;
+        if (lines == 1 && !"GENESIS".equals(verb)) {
+            throw new IllegalArgumentException("the first line must be GENESIS behaviour=2 (every scenario starts"
+                    + " at its genesis)");
+        }
         switch (verb) {
             case "GENESIS":
                 genesis(kv);
@@ -214,15 +196,6 @@ public final class ScenarioRunner {
             case "CLOCK":
                 clock.set(Long.parseLong(tokens[1]));
                 break;
-            case "CREATE":
-                engine.acceptOrder(market, Engine.CMD_CREATE, buildCreate(kv), logTime());
-                break;
-            case "CANCEL":
-                engine.acceptOrder(market, Engine.CMD_CANCEL, buildCancel(kv), logTime());
-                break;
-            case "UPDATE":
-                engine.acceptOrder(market, Engine.CMD_UPDATE, buildUpdate(kv), logTime());
-                break;
             case "SNAPSHOT":
                 snapshotRoundTrip();
                 break;
@@ -236,59 +209,6 @@ public final class ScenarioRunner {
         return engine.advanceLogTime(clock.now());
     }
 
-    private CreateOrderCommand buildCreate(Map<String, String> kv) {
-        CreateOrderCommand cmd = new CreateOrderCommand();
-        cmd.setUserId(reqLong(kv, "u"));
-        OrderSide side = side(req(kv, "side"));
-        cmd.setOrderSide(side);
-        OrderType type = type(kv.getOrDefault("type", "LIMIT"));
-        cmd.setOrderType(type);
-
-        if (type == OrderType.MARKET) {
-            if (side == OrderSide.BID) {
-                // Market buy: spend a budget (totalPrice), no price/qty.
-                cmd.setPrice(0);
-                cmd.setQuantity(0);
-                cmd.setTotalPrice(FixedPoint.fromDouble(reqDouble(kv, "budget")));
-            } else {
-                // Market sell: a quantity, no price/budget.
-                cmd.setPrice(0);
-                cmd.setQuantity(FixedPoint.fromDouble(reqDouble(kv, "qty")));
-                cmd.setTotalPrice(0);
-            }
-        } else {
-            // LIMIT / LIMIT_MAKER
-            cmd.setPrice(FixedPoint.fromDouble(reqDouble(kv, "px")));
-            cmd.setQuantity(FixedPoint.fromDouble(reqDouble(kv, "qty")));
-            cmd.setTotalPrice(0);
-        }
-
-        if (kv.containsKey("oms")) {
-            cmd.setOmsOrderId(Long.parseLong(kv.get("oms")));
-        }
-        return cmd;
-    }
-
-    private CancelOrderCommand buildCancel(Map<String, String> kv) {
-        CancelOrderCommand cmd = new CancelOrderCommand();
-        cmd.setUserId(reqLong(kv, "u"));
-        cmd.setOrderId(reqLong(kv, "order"));
-        return cmd;
-    }
-
-    private UpdateOrderCommand buildUpdate(Map<String, String> kv) {
-        UpdateOrderCommand cmd = new UpdateOrderCommand();
-        cmd.setUserId(reqLong(kv, "u"));
-        cmd.setOrderId(reqLong(kv, "order"));
-        cmd.setOrderSide(side(req(kv, "side")));
-        // Optional order type on the amend, matching CREATE's type= (default LIMIT = prior behavior).
-        // LIMIT_MAKER routes the replacement through the post-only no-cross path (match#92).
-        cmd.setOrderType(type(kv.getOrDefault("type", "LIMIT")));
-        cmd.setPrice(FixedPoint.fromDouble(reqDouble(kv, "px")));
-        cmd.setQuantity(FixedPoint.fromDouble(reqDouble(kv, "qty")));
-        return cmd;
-    }
-
     /**
      * Real snapshot round-trip: serialize current engine state, restore into a FRESH engine, and
      * swap it in — simulating a node restart mid-scenario. The sink persists, exactly as
@@ -299,7 +219,7 @@ public final class ScenarioRunner {
         ExpandableArrayBuffer buffer = new ExpandableArrayBuffer();
         int length = SnapshotCodec.serialize(engine, timerCorrelationId, buffer);
 
-        Engine fresh = newEngine();
+        Engine fresh = Engine.deferredUntilConfig();
         SnapshotCodec.Decoded decoded = SnapshotCodec.deserialize(buffer, 0, length, fresh);
         fresh.setEventPublisher(sink);
         if (decoded.timerCorrelationIdPresent) {

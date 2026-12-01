@@ -108,10 +108,9 @@ public class AboveCeilingFrameTest {
     }
 
     @Test
-    public void behaviourOneKeepsTheSchemaGate() {
+    public void beforeTheGenesisTheSchemaGateDecides() {
         try (Replica r = new Replica()) {
-            r.apply(new Entry(engineConfig(1, 1, 0, 0, 100_000), 64L, 1_000L));
-            assertEquals(1L, r.h.engine.getEngineConfig().behaviorVersion);
+            assertNull("no config recorded: no ceiling", r.h.engine.getEngineConfig());
             r.apply(new Entry(withHeaderVersion(durable(7, 0, 100, 9001, 0, 0, 59_000, 1, 0, 0), 14), POS, TS));
             assertEquals(1, r.demuxer.schemaRejectCount());
             assertEquals(0, r.demuxer.aboveCeilingInvalidCount());

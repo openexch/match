@@ -3,17 +3,17 @@ package com.match.application.engine;
 
 /**
  * The genesis identity of this ME. ONE mutable object owned by
- * {@link Engine}, created unbound (epoch 0) at construction. It is bound once, by a FRESH at
- * behaviour >= 2, or filled by a snapshot restore, and never rebound. It is never derived from
- * env, time, recordingId or the node.
+ * {@link Engine}, created unbound (epoch 0) at construction. It is bound once, by the genesis
+ * (FRESH), or filled by a snapshot restore, and never rebound. It is never derived from
+ * env, time, recordingId or the node. Unbound means exactly "before the genesis": no config is
+ * recorded, no engine exists and nothing is journaled.
  *
  * <p>The settlement journal and the heartbeat hold THIS reference, never a copy, so a later bind
  * is seen by both. Every field is written on the cluster service thread only. {@link #meEpoch} is
  * volatile because the /metrics scraper reads it ({@code match_engine_me_epoch}).</p>
  *
- * <p>Invariant on every restore and after every decision: bound iff the recorded
- * {@code behaviorVersion >= 2}, and then {@code meEpoch == genesisId > 0} and
- * {@code nextJournalSeq >= 2}.</p>
+ * <p>Invariant on every restore and after every decision: bound iff a config is recorded, and then
+ * {@code meEpoch == genesisId > 0}, {@code behaviorVersion >= 2} and {@code nextJournalSeq >= 2}.</p>
  */
 public final class MeIdentity {
 
@@ -31,9 +31,9 @@ public final class MeIdentity {
             throw new ExceptionInInitializerError(e);
         }
     }
-    private long behaviorVersion = EngineConfigState.DEFAULT_BEHAVIOR_VERSION;
+    private long behaviorVersion;
 
-    /** True once a FRESH at behaviour >= 2 or a restore has bound the epoch. */
+    /** True once the genesis (FRESH) or a restore has bound the epoch. */
     public boolean isBound() {
         return meEpoch != 0;
     }
@@ -48,16 +48,13 @@ public final class MeIdentity {
         return (long) NEXT_JOURNAL_SEQ.getAcquire(this);
     }
 
-    /**
-     * The recorded behaviour version as journal record 3 carries it: the bound behaviour, or 1
-     * while unbound (behaviour 1 recorded, or nothing recorded).
-     */
+    /** The recorded behaviour version as journal record 3 carries it: the bound behaviour, 0 while unbound. */
     public long behaviorVersion() {
         return behaviorVersion;
     }
 
     /**
-     * FRESH at behaviour >= 2: bind {@code meEpoch := genesisId} and start journalSeq at 1. The
+     * The genesis (FRESH): bind {@code meEpoch := genesisId} and start journalSeq at 1. The
      * caller then consumes journalSeq 1 with {@link #allocateJournalSeq()}.
      *
      * @throws IllegalStateException when already bound (an epoch is never rebound) or when the
@@ -80,8 +77,9 @@ public final class MeIdentity {
 
     /**
      * The ONE journalSeq allocator: consume and return the next
-     * journalSeq of records 1-5. Bound identities only. No volatile read on this path:
-     * an unbound identity has {@code nextJournalSeq == 0}, a bound one {@code >= 1}.
+     * journalSeq of records 1-5. Bound identities only (nothing is journaled before the genesis).
+     * No volatile read on this path: an unbound identity has {@code nextJournalSeq == 0}, a bound
+     * one {@code >= 1}.
      */
     long allocateJournalSeq() {
         final long seq = nextJournalSeq;

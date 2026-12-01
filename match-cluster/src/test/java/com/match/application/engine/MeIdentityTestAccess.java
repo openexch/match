@@ -2,10 +2,9 @@
 package com.match.application.engine;
 
 /**
- * Test-scope factory for a STANDALONE bound {@link MeIdentity} (a journal
- * stamped without an engine). {@link MeIdentity#restore} is package-private so that an engine's
- * identity can only be bound through {@link Engine#restoreIdentity}, which keeps
- * {@code dense == meIdentity.isBound()}.
+ * Test-scope factory for a STANDALONE {@link MeIdentity} (a journal stamped without an engine).
+ * {@link MeIdentity#restore} is package-private so that an engine's identity can only be bound
+ * through {@link Engine#restoreIdentity} or the genesis.
  */
 public final class MeIdentityTestAccess {
 

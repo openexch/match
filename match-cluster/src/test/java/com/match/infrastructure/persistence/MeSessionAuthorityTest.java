@@ -134,15 +134,6 @@ public class MeSessionAuthorityTest {
             assertEquals(1, r.h.decisions.size());
             assertEquals(1, r.h.engine.getEngineConfig().configVersion);
         }
-        try (Replica one = new Replica()) {
-            applyAs(one, ADMIN, new Entry(engineConfig(1, 1, 0, 0, 100_000), 64L, 1_000L));
-            assertEquals(1, one.h.decisions.size());
-            for (int c : new int[] {FORWARDER, GATEWAY}) {
-                applyAs(one, c, new Entry(engineConfig(2, 1, 0, 0, 100_000), 192L, 1_001L));
-            }
-            assertEquals("behaviour 1: template 8 stays ADMIN-only", 1, one.h.decisions.size());
-            assertEquals(2, one.demuxer.unauthorizedRejectCount());
-        }
     }
 
     @Test
@@ -177,18 +168,17 @@ public class MeSessionAuthorityTest {
                 assertTrue(applyAs(r, REPLICA, new Entry(f, p += 128, p)).isEmpty());
             }
             assertEquals(7, r.demuxer.unauthorizedRejectCount());
-            assertEquals("no pre-config reply either", 0, r.demuxer.preConfigOrderRejectCount());
-            assertEquals(0, r.demuxer.unservedTemplateCount());
+            assertEquals("no pre-config refusal either: the class refuses first", 0,
+                    r.demuxer.preConfigOrderRejectCount());
             assertNull(r.h.engine.getEngineConfig());
             assertEquals(List.of(), served);
         }
-        // behaviour 1 and behaviour 2
-        for (long behaviour : new long[] {1, 2}) {
+        // after the genesis
+        for (long behaviour : new long[] {2}) {
             try (Replica r = new Replica()) {
                 final List<Long> served = new ArrayList<>();
                 r.demuxer.setOpenOrdersSnapshotRequestHandler(served::add);
-                applyAs(r, ADMIN, new Entry(behaviour == 1 ? engineConfig(1, 1, 0, 0, 100_000)
-                        : engineConfig(1, 2, G, 13, 1_000), 64L, 1_000L));
+                applyAs(r, ADMIN, new Entry(engineConfig(1, 2, G, 13, 1_000), 64L, 1_000L));
                 final byte[] before = r.snapshot();
                 final long seq = nextJournalSeq(r.h.engine);
                 long p = 192;
@@ -296,41 +286,35 @@ public class MeSessionAuthorityTest {
     }
 
     @Test
-    public void behaviourOneIsOpenForEveryAuthenticatedClass() {
-        for (int c : new int[] {GATEWAY, FORWARDER, ADMIN}) {
-            // legacy mode (engines from boot, no config) and recorded behaviour 1
-            for (boolean configured : new boolean[] {false, true}) {
-                try (Replica byClass = new Replica(configured ? Engine.deferredUntilConfig() : com.match.application.engine.TestEngines.withCompiledMarkets());
-                     Replica trusted = new Replica(configured ? Engine.deferredUntilConfig() : com.match.application.engine.TestEngines.withCompiledMarkets())) {
-                    final List<Long> servedA = new ArrayList<>();
-                    final List<Long> servedB = new ArrayList<>();
-                    byClass.demuxer.setOpenOrdersSnapshotRequestHandler(servedA::add);
-                    trusted.demuxer.setOpenOrdersSnapshotRequestHandler(servedB::add);
-                    final List<Entry> log = new ArrayList<>();
-                    long p = 64;
-                    if (configured) {
-                        log.add(new Entry(engineConfig(1, 1, 0, 0, 100_000), p, p));
-                    }
-                    for (byte[] f : List.of(createOrder(100, 9001, 0, 59_000, 1), createOrder(101, 9002, 1, 59_000, 2),
-                            updateOrder(101, 2, 1, 59_500, 2), cancelOrder(101, 2), openOrdersRequest(5),
-                            create(641, 0, 102, 0, 58_000, 1))) {
-                        log.add(new Entry(f, p += 128, p));
-                    }
-                    final List<byte[]> a = new ArrayList<>();
-                    final List<byte[]> b = new ArrayList<>();
-                    for (int i = 0; i < log.size(); i++) {
-                        // the config is ADMIN's in both runs; every other frame comes from class c
-                        a.addAll(applyAs(byClass, configured && i == 0 ? ADMIN : c, log.get(i)));
-                        b.addAll(trusted.apply(log.get(i)));
-                    }
-                    assertFramesEqual("class " + c + " configured=" + configured, b, a);
-                    assertArrayEquals(trusted.snapshot(), byClass.snapshot());
-                    assertEquals(servedB, servedA);
-                    assertEquals(List.of(5L), servedA);
-                    assertEquals(0, byClass.demuxer.unauthorizedRejectCount());
-                    assertTrue("orders applied", byClass.demuxer.createOrderCount() >= 2);
-                }
+    public void beforeTheGenesisOnlyTheConfigAndTheOpenOrdersReadAreServed() {
+        // Every template from the class that may send it, before any EngineConfig: the order and release
+        // commands are refused (nothing applied, journaled or replied), the read is served.
+        try (Replica r = new Replica()) {
+            final List<Long> served = new ArrayList<>();
+            r.demuxer.setOpenOrdersSnapshotRequestHandler(served::add);
+            final byte[] before = r.snapshot();
+            long p = 64;
+            for (byte[] f : List.of(create(651, 0, 100, 0, 59_000, 1), releaseFrame(1, order(651)))) {
+                assertTrue(applyAs(r, FORWARDER, new Entry(f, p += 128, p)).isEmpty());
             }
+            for (byte[] f : List.of(createOrder(100, 9001, 0, 59_000, 1), cancelOrder(100, 1),
+                    updateOrder(100, 1, 0, 58_000, 1))) {
+                assertTrue(applyAs(r, GATEWAY, new Entry(f, p += 128, p)).isEmpty());
+            }
+            applyAs(r, ADMIN, new Entry(openOrdersRequest(5), p += 128, p));
+            assertEquals(2, r.demuxer.preConfigOrderRejectCount());
+            assertEquals(3, r.demuxer.legacyLaneRejectCount());
+            assertEquals(0, r.demuxer.unauthorizedRejectCount());
+            assertEquals(List.of(5L), served);
+            assertNull(r.h.engine.getEngineConfig());
+            assertFalse(r.h.engine.hasEngines());
+            assertTrue(r.h.engine.isVirgin());
+            assertArrayEquals(LaunchModeServices.stateWithoutLogTime(before),
+                    LaunchModeServices.stateWithoutLogTime(r.snapshot())); // the log time alone moves
+            // Positive control: the genesis then serves the same create.
+            applyAs(r, ADMIN, new Entry(engineConfig(1, 2, G, 13, 1_000), p += 128, p));
+            assertFalse(applyAs(r, FORWARDER, new Entry(create(652, 0, 100, 0, 59_000, 1), p += 128, p)).isEmpty());
+            assertEquals(1, r.demuxer.createOrderCount());
         }
     }
 
