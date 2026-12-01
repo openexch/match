@@ -94,7 +94,7 @@ final class ArchiveRestartRig implements AutoCloseable {
     /** The engine config, then {@code orders} orders; every one has an outcome on the in-process members. */
     void configure() throws Exception {
         try (AeronCluster admin = h.connect(ClusterSessionClass.ADMIN)) {
-            assertTrue(MeClusterHarness.offer(admin, engineConfig(1, 2, G, 12, 1_000), 10_000) > 0);
+            assertTrue(MeClusterHarness.offer(admin, engineConfig(1, 2, G, 13, 1_000), 10_000) > 0);
             assertTrue(MeClusterHarness.await(admin, () -> h.engineConfigRecords.get() >= 2, 20_000));
         }
     }

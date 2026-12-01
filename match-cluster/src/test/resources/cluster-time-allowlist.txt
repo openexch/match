@@ -1,0 +1,4 @@
+# Cluster time scan allowlist (MatchClusterTimeLiteralScanTest): one 'path:line reason' row per accepted finding,
+# the path relative to the scanned source root. Empty at merge: every duration compared with cluster time goes through
+# com.openexchange.cluster.time.ClusterTime. The same file serves both scanned roots (match-cluster and
+# match-common), so a row that matches nothing in one root is reported there; keep it empty.

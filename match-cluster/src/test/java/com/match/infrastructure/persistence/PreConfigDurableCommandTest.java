@@ -87,7 +87,7 @@ public class PreConfigDurableCommandTest {
     private static List<Entry> log() {
         final List<byte[]> f = new ArrayList<>();
         f.add(durableCreate(1, 100, 9001, 0, 59_000, 1));            // before any EngineConfig
-        f.add(engineConfig(1, 2, G, 12, 50_000));                   // FRESH at 2
+        f.add(engineConfig(1, 2, G, 13, 50_000));                   // FRESH at 2
         f.add(durableCreate(1, 100, 9001, 0, 59_000, 1));            // the same command id, now served
         return positioned(f);
     }

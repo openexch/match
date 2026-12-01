@@ -179,6 +179,20 @@ public interface MatchingEngine {
     /** Book version captured by the last {@link #collectTopLevels} (flush thread). */
     long getCollectedBookVersion();
 
+    /**
+     * Writer thread: the cluster time of the book, stamped with its version. It is the engine's clamped log time
+     * of the command that set the version (a restored book: the log time of the snapshot), deterministic across
+     * replicas exactly as the version is, and published with the top of book (BookSnapshot and BookDelta
+     * {@code clusterTimeMs}). Not in the snapshot.
+     */
+    void setBookTime(long clusterTime);
+
+    /** Current book cluster time (writer thread). */
+    long getBookTime();
+
+    /** Book cluster time captured by the last {@link #collectTopLevels} together with the version (flush thread). */
+    long getCollectedBookTime();
+
     // ==================== Snapshot ====================
 
     /** All resting bid orders as flat [orderId, userId, price, qty] 4-tuples. */

@@ -78,7 +78,7 @@ public class JournalSeqDenseTest {
     public void oneCommandIsConsecutiveFromFresh() {
         try (Replica r = new Replica()) {
             final List<byte[]> all = new ArrayList<>();
-            final List<byte[]> fresh = r.apply(new Entry(engineConfig(1, 2, G, 12, 50_000), 64L, 1_000L));
+            final List<byte[]> fresh = r.apply(new Entry(engineConfig(1, 2, G, 13, 50_000), 64L, 1_000L));
             assertEquals(List.of(5), templates(fresh));
             assertEquals("FRESH is journalSeq 1", List.of(1L), seqs(fresh));
             all.addAll(fresh);
@@ -111,7 +111,7 @@ public class JournalSeqDenseTest {
                 new EngineConfigState.MarketDef[]{new EngineConfigState.MarketDef(BehaviourTwoHarness.MARKET,
                         "BTC-USD", FixedPoint.fromDouble(50_000.0), FixedPoint.fromDouble(51_000.0),
                         FixedPoint.fromDouble(1.0))},
-                2, 50_000, G, 12);
+                2, 50_000, G, 13);
     }
 
     @Test

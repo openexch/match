@@ -57,7 +57,7 @@ final class EpochHelloNode {
     /** The image: EngineConfig (ARRAY, markets 1 and 2) at 64, one resting bid on market 1 at 192. */
     static byte[] image() {
         final List<byte[]> f = new ArrayList<>();
-        f.add(engineConfigWith(1, 2, G, 12, 50_000, false, 4096, 100, 0, MARKETS));
+        f.add(engineConfigWith(1, 2, G, 13, 50_000, false, 4096, 100, 0, MARKETS));
         f.add(durableCreate(1, 100, 9001, 0, 59_000, 1));
         final List<Entry> log = positioned(f);
         try (Replica r = new Replica()) {

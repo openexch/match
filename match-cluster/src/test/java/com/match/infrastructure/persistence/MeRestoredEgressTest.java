@@ -94,7 +94,7 @@ public class MeRestoredEgressTest {
             try {
                 final long sessionId = client.clusterSessionId();
                 assertTrue(MeClusterHarness.offer(client,
-                        BehaviourTwoLog.engineConfig(1, 2, com.match.application.engine.BehaviourTwoHarness.G, 12, 1_000),
+                        BehaviourTwoLog.engineConfig(1, 2, com.match.application.engine.BehaviourTwoHarness.G, 13, 1_000),
                         10_000) > 0);
                 assertTrue("record 5 on every member", MeClusterHarness.await(client,
                         () -> h.engineConfigRecords.get() >= MeClusterHarness.MEMBERS, 20_000));

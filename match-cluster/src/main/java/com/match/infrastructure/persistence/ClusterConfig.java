@@ -161,6 +161,10 @@ public final class ClusterConfig
         }
         // S4 R-C3: the removed launch-mode settings refuse the boot (exit 78) before any Aeron component.
         refuseRemovedSettings();
+        // The cluster time unit (CLUSTER_TIME_UNIT, no default): the one source of the consensus module's clock. A
+        // missing or misspelled value, or -Daeron.cluster.clock, refuses here (exit 78) before any Aeron component.
+        final com.openexchange.cluster.time.ClusterTimeUnitSetting timeUnit =
+                com.openexchange.cluster.time.ClusterTimeUnitSetting.fromEnv();
 
         final String clusterMembers = clusterMembers(startingMemberId, ingressHostnames, clusterHostnames, portBase);
 
@@ -272,7 +276,9 @@ public final class ClusterConfig
                 .ticksPerWheel(1024)  // More ticks for finer granularity
                 // Allow more concurrent sessions (default is 10)
                 // Prevents session exhaustion during load tests + gateway reconnections
-                .maxConcurrentSessions(50);
+                .maxConcurrentSessions(50)
+                // The clock of the configured unit; the engine binds the unit the log reports and cross-checks it.
+                .clusterClock(timeUnit.newClock());
 
         // Every session authenticates against the node-local key table
         // (ME_AUTH_KEYS / -Dmatch.auth.keys) and the minted principal rides SessionOpen to every member.
@@ -295,6 +301,7 @@ public final class ClusterConfig
             engineService.nodeEndpointPort(nodeEndpointPort(memberId, portBase));
             engineService.readinessConsensus(consensusModuleContext);
             engineService.sessionAuthority(authenticator, authorisation);
+            engineService.clusterTimeUnit(timeUnit);
         }
 
         final List<ClusteredServiceContainer.Context> serviceContexts = new ArrayList<>();

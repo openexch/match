@@ -135,7 +135,7 @@ public class LaunchModeRemovedTest {
                 for (final MeClusterHarness.Member m : h.members) {
                     assertFalse("member " + m.id + " still has no engines", m.engine().hasEngines());
                 }
-                assertTrue(MeClusterHarness.offer(admin, engineConfig(1, 2, G, 12, 1_000), 10_000) > 0);
+                assertTrue(MeClusterHarness.offer(admin, engineConfig(1, 2, G, 13, 1_000), 10_000) > 0);
                 assertTrue(MeClusterHarness.await(admin,
                         () -> h.engineConfigRecords.get() >= MeClusterHarness.MEMBERS, 20_000));
                 for (final MeClusterHarness.Member m : h.members) {

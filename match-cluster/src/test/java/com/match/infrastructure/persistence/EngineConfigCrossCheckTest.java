@@ -52,7 +52,7 @@ public class EngineConfigCrossCheckTest {
     @Test
     public void freshAtUnsupportedBehaviourHalts() {
         try (BehaviourTwoHarness h = BehaviourTwoHarness.configMode()) {
-            assertEquals(Decision.FRESH, h.apply(config(1, 3, G, 12, 50_000), 64L));
+            assertEquals(Decision.FRESH, h.apply(config(1, 3, G, 13, 50_000), 64L));
             assertEquals("recorded on the replica", 3L, h.engine.getEngineConfig().behaviorVersion);
             assertTrue("identity bound on the replica", h.engine.meIdentity().isBound());
             assertEquals(G, h.engine.meIdentity().meEpoch());
@@ -64,14 +64,14 @@ public class EngineConfigCrossCheckTest {
     @Test
     public void ceilingAboveJarHalts() {
         try (BehaviourTwoHarness h = BehaviourTwoHarness.configMode()) {
-            assertEquals(Decision.FRESH, h.apply(config(1, 2, G, 13, 50_000), 64L));
+            assertEquals(Decision.FRESH, h.apply(config(1, 2, G, 14, 50_000), 64L));
             assertEquals(1, h.failFast.get());
             assertTrue("record 5 NOT written for the FRESH", h.drain().isEmpty());
         }
         try (BehaviourTwoHarness h = BehaviourTwoHarness.configMode()) {
-            h.apply(config(1, 2, G, 12, 50_000), 64L);
+            h.apply(config(1, 2, G, 13, 50_000), 64L);
             assertEquals(1, h.drain().size());
-            assertEquals(Decision.BUMP, h.apply(config(2, 2, G, 13, 50_000), 128L));
+            assertEquals(Decision.BUMP, h.apply(config(2, 2, G, 14, 50_000), 128L));
             assertEquals(1, h.failFast.get());
             assertTrue("record 5 NOT written for the BUMP", h.drain().isEmpty());
             assertEquals("the replicated BUMP consumed journalSeq 2", 3L, h.engine.meIdentity().nextJournalSeq());
@@ -80,8 +80,8 @@ public class EngineConfigCrossCheckTest {
 
     @Test
     public void restoreOfUnsupportedBehaviourOrCeilingHaltsWithExit78() {
-        final byte[] behaviourThree = imageAt(config(1, 3, G, 12, 50_000));
-        final byte[] ceilingThirteen = imageAt(config(1, 2, G, 13, 50_000));
+        final byte[] behaviourThree = imageAt(config(1, 3, G, 13, 50_000));
+        final byte[] ceilingThirteen = imageAt(config(1, 2, G, 14, 50_000));
         // the production engine and a test-factory engine with compiled markets: the same checks (a) and (b)
         for (boolean deferred : new boolean[]{true, false}) {
             for (byte[] img : new byte[][]{behaviourThree, ceilingThirteen}) {
@@ -93,13 +93,13 @@ public class EngineConfigCrossCheckTest {
         }
         // A behaviour-2 image with supported values is served.
         final LaunchModeServices.Service node = new LaunchModeServices.Service(true);
-        node.restore(imageAt(config(1, 2, G, 12, 50_000)));
+        node.restore(imageAt(config(1, 2, G, 13, 50_000)));
         assertEquals("a supported behaviour-2 image is served", 0, node.failFast.get());
     }
 
     @Test
     public void severalFailingChecksHaltOnce() {
-        final byte[] img = imageAt(config(1, 3, G, 13, 50_000)); // (a) and (b)
+        final byte[] img = imageAt(config(1, 3, G, 14, 50_000)); // (a) and (b)
         final LaunchModeServices.Service node = new LaunchModeServices.Service(true);
         final String err = stderrOf(() -> node.restore(img));
         assertEquals("fail-fast at most once per entry point", 1, node.failFast.get());
@@ -133,7 +133,7 @@ public class EngineConfigCrossCheckTest {
         body.putInt(p, 0); p += 4;                                    // no asks
         body.putLong(p, 0); p += 8;                                   // timerCorrelationId
         body.putInt(p, 0); p += 4;                                    // omsMapCount
-        final byte[] image = LaunchModeServices.envelopeV1(Arrays.copyOf(body.byteArray(), p));
+        final byte[] image = LaunchModeServices.envelopeV3(Arrays.copyOf(body.byteArray(), p));
 
         final LaunchModeServices.Service legacy = new LaunchModeServices.Service(false);
         final boolean[] served = new boolean[1];

@@ -13,10 +13,10 @@ final class LaunchModeServices {
     }
 
     /**
-     * A hand-built v9 body (through the omsMap count) as the current writer frames it: the empty v1
-     * ledger block, then envelope 1 with its length and CRC32C.
+     * A hand-built v9 body (through the omsMap count) as the current behaviour-1 writer frames it: the empty v1
+     * ledger block, the log time (0), then envelope 3 with its length and CRC32C.
      */
-    static byte[] envelopeV1(final byte[] body) {
+    static byte[] envelopeV3(final byte[] body) {
         final org.agrona.ExpandableArrayBuffer b = new org.agrona.ExpandableArrayBuffer();
         int p = 20;
         b.putBytes(p, body);
@@ -25,11 +25,13 @@ final class LaunchModeServices {
         b.putInt(p + 1, 1);
         b.putInt(p + 5, 0);
         p += 9;
+        b.putLong(p, 0L); // the log time trailer
+        p += SnapshotCodec.LOG_TIME_LENGTH;
         final byte[] payload = java.util.Arrays.copyOfRange(b.byteArray(), 20, p);
         final java.util.zip.CRC32C crc = new java.util.zip.CRC32C();
         crc.update(payload, 0, payload.length);
         b.putLong(0, SnapshotCodec.DURABLE_MAGIC);
-        b.putInt(8, SnapshotCodec.ENVELOPE_V1);
+        b.putInt(8, SnapshotCodec.ENVELOPE_V3);
         b.putInt(12, payload.length);
         b.putInt(16, (int) crc.getValue());
         return java.util.Arrays.copyOf(b.byteArray(), p);

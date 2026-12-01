@@ -48,7 +48,7 @@ public class LegacyLaneClosedTest {
         final SbeDemuxer demuxer = new SbeDemuxer(engine);
         demuxer.setEngineConfigHandler(sm::onEngineConfig);
         long position = 64;
-        for (byte[] f : List.of(engineConfig(1, 2, G, 12, 1_000), create(78, 0, 100, 0, 59_000, 1))) {
+        for (byte[] f : List.of(engineConfig(1, 2, G, 13, 1_000), create(78, 0, 100, 0, 59_000, 1))) {
             engine.setCurrentLogPosition(position += 128);
             demuxer.dispatchTrusted(new UnsafeBuffer(f), 0, f.length, position);
         }

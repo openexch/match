@@ -352,6 +352,7 @@ public final class ArrayMatchingEngine implements MatchingEngine {
     private long pubBidVersion;
     private long pubAskVersion;
     private long pubBookVersion;
+    private long pubBookTime;
 
     // Seqlock sequence: even = stable, odd = write in progress. Single writer.
     private volatile long publishSeq = 0;
@@ -370,9 +371,12 @@ public final class ArrayMatchingEngine implements MatchingEngine {
     private volatile long collectedBidVersion;
     private volatile long collectedAskVersion;
     private volatile long collectedBookVersion;
+    private volatile long collectedBookTime;
 
     // Single monotonic per-book version (writer thread; see MatchingEngine.setBookVersion).
     private long bookVersion;
+    // The cluster time stamped with the version (writer thread; see MatchingEngine.setBookTime).
+    private long bookTime;
 
     /**
      * Refresh the published top-of-book snapshot. Writer (cluster) thread only. Dirty-gated on book
@@ -396,6 +400,7 @@ public final class ArrayMatchingEngine implements MatchingEngine {
         pubBidVersion = bv;
         pubAskVersion = av;
         pubBookVersion = bookVersion;
+        pubBookTime = bookTime;
 
         VarHandle.storeStoreFence();
         publishSeq = s + 2;           // even: done (release)
@@ -447,6 +452,7 @@ public final class ArrayMatchingEngine implements MatchingEngine {
             long bv = pubBidVersion;
             long av = pubAskVersion;
             long bookV = pubBookVersion;
+            long bookT = pubBookTime;
 
             VarHandle.loadLoadFence();
             if (publishSeq == s1) {          // clean read
@@ -455,6 +461,7 @@ public final class ArrayMatchingEngine implements MatchingEngine {
                 collectedBidVersion = bv;
                 collectedAskVersion = av;
                 collectedBookVersion = bookV;
+                collectedBookTime = bookT;
                 return;
             }
         }
@@ -474,6 +481,9 @@ public final class ArrayMatchingEngine implements MatchingEngine {
     public void setBookVersion(long version) { this.bookVersion = version; }
     public long getBookVersion() { return bookVersion; }
     public long getCollectedBookVersion() { return collectedBookVersion; }
+    public void setBookTime(long clusterTime) { this.bookTime = clusterTime; }
+    public long getBookTime() { return bookTime; }
+    public long getCollectedBookTime() { return collectedBookTime; }
     public long getCollectedVersion() { return Math.max(collectedBidVersion, collectedAskVersion); }
 
     // ==================== Snapshot ====================

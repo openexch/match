@@ -51,13 +51,13 @@ public class SnapshotLedgerV2Test {
     }
 
     /**
-     * The behaviour-1 body of an envelope-1 image (the payload without its trailing empty
-     * v1 ledger block, which the writer now always emits): the bytes a behaviour-2 payload starts with.
+     * The behaviour-1 body of an envelope-3 image (the payload without its trailing empty
+     * v1 ledger block, which the writer always emits, and the log time): the bytes a behaviour-2 payload starts with.
      */
     static byte[] body1(byte[] image) {
         final UnsafeBuffer b = new UnsafeBuffer(image);
-        assertEquals("envelope 1", 1, b.getInt(8));
-        final byte[] p = Arrays.copyOfRange(image, 20, image.length);
+        assertEquals("envelope 3", 3, b.getInt(8));
+        final byte[] p = Arrays.copyOfRange(image, 20, image.length - SnapshotCodec.LOG_TIME_LENGTH);
         final UnsafeBuffer t = new UnsafeBuffer(p);
         assertEquals("the empty v1 ledger block ends the payload", 2, t.getByte(p.length - 9));
         assertEquals(1, t.getInt(p.length - 8));
@@ -68,19 +68,22 @@ public class SnapshotLedgerV2Test {
     static byte[] payload(byte[] image) {
         final UnsafeBuffer b = new UnsafeBuffer(image);
         assertTrue("a durable envelope", image.length >= 20 && b.getLong(0) < 0 && b.getInt(12) == image.length - 20);
-        return Arrays.copyOfRange(image, 20, image.length);
+        return Arrays.copyOfRange(image, 20, image.length - SnapshotCodec.LOG_TIME_LENGTH);
     }
 
     static byte[] envelope(byte[] magicSource, byte[] payload, int version) {
-        final byte[] out = new byte[payload.length + 20];
+        final byte[] out = new byte[payload.length + 20 + SnapshotCodec.LOG_TIME_LENGTH];
         final UnsafeBuffer b = new UnsafeBuffer(out);
         b.putLong(0, new UnsafeBuffer(magicSource).getLong(0));
         b.putInt(8, version);
-        b.putInt(12, payload.length);
-        final java.util.zip.CRC32C crc = new java.util.zip.CRC32C();
-        crc.update(payload, 0, payload.length);
-        b.putInt(16, (int) crc.getValue());
+        b.putInt(12, payload.length + SnapshotCodec.LOG_TIME_LENGTH);
         b.putBytes(20, payload);
+        // the log time trailer of the source image ends the payload
+        b.putBytes(20 + payload.length, magicSource, magicSource.length - SnapshotCodec.LOG_TIME_LENGTH,
+                SnapshotCodec.LOG_TIME_LENGTH);
+        final java.util.zip.CRC32C crc = new java.util.zip.CRC32C();
+        crc.update(out, 20, payload.length + SnapshotCodec.LOG_TIME_LENGTH);
+        b.putInt(16, (int) crc.getValue());
         return out;
     }
 
@@ -118,7 +121,7 @@ public class SnapshotLedgerV2Test {
     public void roundTripCarriesInflightFloorsAndRanges() {
         try (Run r = reference(); Run twin = reference()) {
             final byte[] image = r.r.snapshot();
-            assertEquals("behaviour 2: envelope 2", 2, envelopeVersion(image));
+            assertEquals("behaviour 2: envelope 4", 4, envelopeVersion(image));
             final byte[] p = payload(image);
             final UnsafeBuffer b = new UnsafeBuffer(p, p.length - BLOCK, BLOCK);
             assertEquals("marker 4", 4, b.getByte(0));
@@ -178,7 +181,7 @@ public class SnapshotLedgerV2Test {
             one.apply(new Entry(engineConfig(1, 1, 0, 0, 100_000), 64L, 1_000L));
             behaviourOne = body1(one.snapshot());
         }
-        assertEquals("the reference image is envelope 2", 2, envelopeVersion(good));
+        assertEquals("the reference image is envelope 4", 4, envelopeVersion(good));
         final byte[] p = payload(good);
         final int blk = p.length - BLOCK;
         final int e0 = blk + HEADER, e1 = e0 + ENTRY;
@@ -196,9 +199,9 @@ public class SnapshotLedgerV2Test {
         final java.util.function.BiConsumer<String, UnaryOperator<byte[]>> payloadCase = (name, f) -> {
             final String rule = name.substring(0, name.indexOf(' '));
             expectedRule.put(name, rule);
-            cases.put(name, envelope(good, f.apply(p.clone()), 2));
+            cases.put(name, envelope(good, f.apply(p.clone()), 4));
         };
-        payloadCase.accept("R1 marker 2 in envelope 2", x -> put8(x, blk, 2));
+        payloadCase.accept("R1 marker 2 in envelope 4", x -> put8(x, blk, 2));
         payloadCase.accept("R2 block version 1", x -> putInt(x, blk + 1, 1));
         payloadCase.accept("R3 capacity mismatch", x -> putInt(x, blk + 5, C - 1));
         payloadCase.accept("R4 nInflight > C", x -> putInt(x, blk + 9, C + 1));
@@ -231,10 +234,10 @@ public class SnapshotLedgerV2Test {
         payloadCase.accept("R11 omsMap value 0", x -> putLong(x, oms + 4 + 8, 0));
         payloadCase.accept("R11 an order the book refused at restore", x -> putLong(x, firstOrderPriceOffset(x), 1));
         // Envelope rules (7.1).
-        expectedRule.put("marker 4 in envelope 1", "marker 4");
-        cases.put("marker 4 in envelope 1", envelope(good, concat(behaviourOne, emptyV2), 1));
-        expectedRule.put("envelope 2 without identity", "without the identity block");
-        cases.put("envelope 2 without identity", envelope(good, concat(behaviourOne, emptyV2), 2));
+        expectedRule.put("marker 4 in envelope 3", "marker 4");
+        cases.put("marker 4 in envelope 3", envelope(good, concat(behaviourOne, emptyV2), 3));
+        expectedRule.put("envelope 4 without identity", "without the identity block");
+        cases.put("envelope 4 without identity", envelope(good, concat(behaviourOne, emptyV2), 4));
         expectedRule.put("CRC flip", "Corrupt durable snapshot");
         final byte[] flipped = good.clone();
         flipped[16] ^= 0x01;
@@ -267,17 +270,16 @@ public class SnapshotLedgerV2Test {
         try (Run r = reference()) {
             final byte[] current = r.r.snapshot();
             final byte[] p = payload(current);
-            // The envelope-1 shape: identity block, no ledger v2 block.
-            final byte[] envelope1Shape = envelope(current, Arrays.copyOf(p, p.length - BLOCK), 1);
+            // The envelope-3 shape: identity block, no ledger v2 block.
+            final byte[] envelope3Shape = envelope(current, Arrays.copyOf(p, p.length - BLOCK), 3);
             try {
-                restore(envelope1Shape);
-                fail("an envelope-1 image with the identity block must be refused");
+                restore(envelope3Shape);
+                fail("an envelope-3 image with the identity block must be refused");
             } catch (IllegalStateException expected) {
-                assertTrue(expected.getMessage(), expected.getMessage().contains("envelope-1"));
+                assertTrue(expected.getMessage(), expected.getMessage().contains("envelope-3"));
             }
-            // An earlier reader refuses every envelope version but 1 (SnapshotCodec.java:308 at 3b95c56:
-            // "src.getInt(offset+8)!=1 -> Unsupported/truncated durable snapshot").
-            assertEquals("the image is envelope 2, which the earlier reader refuses", 2, envelopeVersion(current));
+            // An earlier reader refuses every envelope version it does not carry (the previous build reads 2 and 1).
+            assertEquals("the image is envelope 4, which the earlier reader refuses", 4, envelopeVersion(current));
         }
     }
 

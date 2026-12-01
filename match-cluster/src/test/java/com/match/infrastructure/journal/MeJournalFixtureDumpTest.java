@@ -125,7 +125,7 @@ public class MeJournalFixtureDumpTest {
         assertEquals(length, frame.length);
         final MessageHeaderDecoder h = new MessageHeaderDecoder().wrap(new UnsafeBuffer(frame), 0);
         assertEquals(4, h.schemaId());
-        assertEquals(1, h.version());
+        assertEquals(2, h.version());
         assertEquals(templateId, h.templateId());
     }
 

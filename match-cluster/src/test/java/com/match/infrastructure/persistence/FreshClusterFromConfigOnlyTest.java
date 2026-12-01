@@ -93,7 +93,7 @@ public class FreshClusterFromConfigOnlyTest {
                 for (final MeClusterHarness.Member m : h.members) {
                     assertFalse("member " + m.id + " has no engines before the config", m.engine().hasEngines());
                 }
-                assertTrue(MeClusterHarness.offer(admin, engineConfig(1, 2, G, 12, 1_000), 10_000) > 0);
+                assertTrue(MeClusterHarness.offer(admin, engineConfig(1, 2, G, 13, 1_000), 10_000) > 0);
                 assertTrue(MeClusterHarness.await(admin,
                         () -> h.engineConfigRecords.get() >= MeClusterHarness.MEMBERS, 20_000));
                 // record 5 carries the FRESH position: one copy in the union means one position on every member

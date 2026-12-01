@@ -13,8 +13,8 @@ public final class TradesBatchDecoder
     public static final int BLOCK_LENGTH = 12;
     public static final int TEMPLATE_ID = 23;
     public static final int SCHEMA_ID = 1;
-    public static final int SCHEMA_VERSION = 12;
-    public static final String SEMANTIC_VERSION = "5.3";
+    public static final int SCHEMA_VERSION = 13;
+    public static final String SEMANTIC_VERSION = "5.4";
     public static final java.nio.ByteOrder BYTE_ORDER = java.nio.ByteOrder.LITTLE_ENDIAN;
 
     private final TradesBatchDecoder parentMessage = this;
@@ -183,27 +183,27 @@ public final class TradesBatchDecoder
     }
 
 
-    public static int timestampId()
+    public static int sentAtMsId()
     {
         return 2;
     }
 
-    public static int timestampSinceVersion()
+    public static int sentAtMsSinceVersion()
     {
         return 0;
     }
 
-    public static int timestampEncodingOffset()
+    public static int sentAtMsEncodingOffset()
     {
         return 4;
     }
 
-    public static int timestampEncodingLength()
+    public static int sentAtMsEncodingLength()
     {
         return 8;
     }
 
-    public static String timestampMetaAttribute(final MetaAttribute metaAttribute)
+    public static String sentAtMsMetaAttribute(final MetaAttribute metaAttribute)
     {
         if (MetaAttribute.PRESENCE == metaAttribute)
         {
@@ -213,22 +213,22 @@ public final class TradesBatchDecoder
         return "";
     }
 
-    public static long timestampNullValue()
+    public static long sentAtMsNullValue()
     {
         return -9223372036854775808L;
     }
 
-    public static long timestampMinValue()
+    public static long sentAtMsMinValue()
     {
         return -9223372036854775807L;
     }
 
-    public static long timestampMaxValue()
+    public static long sentAtMsMaxValue()
     {
         return 9223372036854775807L;
     }
 
-    public long timestamp()
+    public long sentAtMs()
     {
         return buffer.getLong(offset + 4, BYTE_ORDER);
     }
@@ -499,27 +499,27 @@ public final class TradesBatchDecoder
         }
 
 
-        public static int timestampId()
+        public static int clusterTimeMsId()
         {
             return 4;
         }
 
-        public static int timestampSinceVersion()
+        public static int clusterTimeMsSinceVersion()
         {
             return 0;
         }
 
-        public static int timestampEncodingOffset()
+        public static int clusterTimeMsEncodingOffset()
         {
             return 20;
         }
 
-        public static int timestampEncodingLength()
+        public static int clusterTimeMsEncodingLength()
         {
             return 8;
         }
 
-        public static String timestampMetaAttribute(final MetaAttribute metaAttribute)
+        public static String clusterTimeMsMetaAttribute(final MetaAttribute metaAttribute)
         {
             if (MetaAttribute.PRESENCE == metaAttribute)
             {
@@ -529,22 +529,22 @@ public final class TradesBatchDecoder
             return "";
         }
 
-        public static long timestampNullValue()
+        public static long clusterTimeMsNullValue()
         {
             return -9223372036854775808L;
         }
 
-        public static long timestampMinValue()
+        public static long clusterTimeMsMinValue()
         {
             return -9223372036854775807L;
         }
 
-        public static long timestampMaxValue()
+        public static long clusterTimeMsMaxValue()
         {
             return 9223372036854775807L;
         }
 
-        public long timestamp()
+        public long clusterTimeMs()
         {
             return buffer.getLong(offset + 20, BYTE_ORDER);
         }
@@ -669,8 +669,8 @@ public final class TradesBatchDecoder
             builder.append("tradeCount=");
             builder.append(this.tradeCount());
             builder.append('|');
-            builder.append("timestamp=");
-            builder.append(this.timestamp());
+            builder.append("clusterTimeMs=");
+            builder.append(this.clusterTimeMs());
             builder.append('|');
             builder.append("takerSide=");
             builder.append(this.takerSide());
@@ -733,8 +733,8 @@ public final class TradesBatchDecoder
         builder.append("marketId=");
         builder.append(this.marketId());
         builder.append('|');
-        builder.append("timestamp=");
-        builder.append(this.timestamp());
+        builder.append("sentAtMs=");
+        builder.append(this.sentAtMs());
         builder.append('|');
         builder.append("trades=[");
         final int tradesOriginalOffset = trades.offset;

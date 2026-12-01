@@ -93,7 +93,7 @@ public class MeOffBoxRetentionClusterTest {
             if (behaviourTwo) {
                 try (AeronCluster admin = h.connect(com.openexchange.cluster.auth.ClusterSessionClass.ADMIN)) {
                     assertTrue("config accepted", MeClusterHarness.offer(admin,
-                            BehaviourTwoLog.engineConfig(1, 2, GENESIS, 12, 1_000), 10_000) > 0);
+                            BehaviourTwoLog.engineConfig(1, 2, GENESIS, 13, 1_000), 10_000) > 0);
                     assertTrue("the config is recorded on every member", MeClusterHarness.await(admin,
                             () -> h.engineConfigRecords.get() >= MeClusterHarness.MEMBERS, 20_000));
                 }

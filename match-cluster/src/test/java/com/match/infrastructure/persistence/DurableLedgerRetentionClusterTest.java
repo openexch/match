@@ -103,7 +103,7 @@ public class DurableLedgerRetentionClusterTest {
     private static void fresh(MeClusterHarness h, Client client) throws InterruptedException {
         // EngineConfig is ADMIN-only; the durable lane stays on the FORWARDER client.
         try (AeronCluster admin = h.connect(com.openexchange.cluster.auth.ClusterSessionClass.ADMIN)) {
-            assertTrue("offer accepted", MeClusterHarness.offer(admin, engineConfig(1, 2, G, 12, C), 10_000) > 0);
+            assertTrue("offer accepted", MeClusterHarness.offer(admin, engineConfig(1, 2, G, 13, C), 10_000) > 0);
             assertTrue("record 5 on every member", MeClusterHarness.await(admin,
                     () -> h.engineConfigRecords.get() >= MeClusterHarness.MEMBERS, 20_000));
         }

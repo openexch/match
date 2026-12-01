@@ -13,8 +13,8 @@ public final class TerminalDecoder
     public static final int BLOCK_LENGTH = 62;
     public static final int TEMPLATE_ID = 2;
     public static final int SCHEMA_ID = 4;
-    public static final int SCHEMA_VERSION = 1;
-    public static final String SEMANTIC_VERSION = "1.0";
+    public static final int SCHEMA_VERSION = 2;
+    public static final String SEMANTIC_VERSION = "1.1";
     public static final java.nio.ByteOrder BYTE_ORDER = java.nio.ByteOrder.LITTLE_ENDIAN;
 
     private final TerminalDecoder parentMessage = this;
@@ -479,27 +479,27 @@ public final class TerminalDecoder
     }
 
 
-    public static int timestampId()
+    public static int clusterTimeMsId()
     {
         return 8;
     }
 
-    public static int timestampSinceVersion()
+    public static int clusterTimeMsSinceVersion()
     {
         return 0;
     }
 
-    public static int timestampEncodingOffset()
+    public static int clusterTimeMsEncodingOffset()
     {
         return 45;
     }
 
-    public static int timestampEncodingLength()
+    public static int clusterTimeMsEncodingLength()
     {
         return 8;
     }
 
-    public static String timestampMetaAttribute(final MetaAttribute metaAttribute)
+    public static String clusterTimeMsMetaAttribute(final MetaAttribute metaAttribute)
     {
         if (MetaAttribute.PRESENCE == metaAttribute)
         {
@@ -509,22 +509,22 @@ public final class TerminalDecoder
         return "";
     }
 
-    public static long timestampNullValue()
+    public static long clusterTimeMsNullValue()
     {
         return -9223372036854775808L;
     }
 
-    public static long timestampMinValue()
+    public static long clusterTimeMsMinValue()
     {
         return -9223372036854775807L;
     }
 
-    public static long timestampMaxValue()
+    public static long clusterTimeMsMaxValue()
     {
         return 9223372036854775807L;
     }
 
-    public long timestamp()
+    public long clusterTimeMs()
     {
         return buffer.getLong(offset + 45, BYTE_ORDER);
     }
@@ -694,8 +694,8 @@ public final class TerminalDecoder
         builder.append("status=");
         builder.append(this.status());
         builder.append('|');
-        builder.append("timestamp=");
-        builder.append(this.timestamp());
+        builder.append("clusterTimeMs=");
+        builder.append(this.clusterTimeMs());
         builder.append('|');
         builder.append("omsOrderId=");
         builder.append(this.omsOrderId());

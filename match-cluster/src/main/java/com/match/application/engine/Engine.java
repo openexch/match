@@ -66,6 +66,33 @@ public class Engine {
         return currentLogPosition;
     }
 
+    // The monotone log time: max over the timestamps of every log entry applied so far (0 before the first).
+    // Replicated state: deterministic from the log, written into the snapshot and restored from it, so a restored
+    // member clamps exactly as a member that replayed the whole log.
+    private long logTime;
+
+    /**
+     * Apply one log entry's cluster timestamp: {@code logTime = max(logTime, timestamp)}; returns the new log time,
+     * the only time the entry's processing may use (engine calls, the ME journal, egress entries). A new leader
+     * whose clock is behind the last stamped time, or a backward clock step on a leader, cannot make it decrease.
+     */
+    public long advanceLogTime(long timestamp) {
+        if (timestamp > logTime) {
+            logTime = timestamp;
+        }
+        return logTime;
+    }
+
+    /** The monotone log time (the last value {@link #advanceLogTime} returned; 0 before any entry). */
+    public long logTime() {
+        return logTime;
+    }
+
+    /** Snapshot restore only: the log time the image recorded. */
+    public void restoreLogTime(long logTime) {
+        this.logTime = logTime;
+    }
+
     // Event sink (optional - set via setEventPublisher). Interface, not the concrete
     // MatchEventPublisher, so matching output can be captured synchronously in tests.
     private MatchEventSink eventPublisher;
@@ -852,6 +879,8 @@ public class Engine {
         // restarts/failovers even though the version itself is not part of the
         // engine snapshot (the next command jumps it to the live log position).
         engine.setBookVersion(Math.max(engine.getBookVersion() + 1, currentLogPosition));
+        // The book's cluster time rides with its version: the (clamped) time of this command.
+        engine.setBookTime(timestamp);
 
         // Direct int switch - no string comparison
         switch (commandType) {
@@ -1596,6 +1625,8 @@ public class Engine {
         int n = 0;
         for (MatchingEngine e : engines.values()) {
             e.setBookVersion(Math.max(e.getBookVersion(), p));
+            // As the version is the snapshot position, the time is the snapshot's log time.
+            e.setBookTime(Math.max(e.getBookTime(), logTime));
             e.republishTopOfBook();
             n++;
         }

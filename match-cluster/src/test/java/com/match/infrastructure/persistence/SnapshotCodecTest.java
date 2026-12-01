@@ -130,8 +130,8 @@ public class SnapshotCodecTest {
         bad.putInt(p, 0);   p += 4;   // numAskOrders = 0
         bad.putLong(p, 0);  p += 8;   // timerCorrelationId
         bad.putInt(p, 0);   p += 4;   // omsMapCount = 0
-        // Framed as the current writer frames it (empty v1 ledger, envelope 1).
-        final byte[] image = LaunchModeServices.envelopeV1(Arrays.copyOf(bad.byteArray(), p));
+        // Framed as the current writer frames it (empty v1 ledger, log time, envelope 3).
+        final byte[] image = LaunchModeServices.envelopeV3(Arrays.copyOf(bad.byteArray(), p));
 
         Engine e = com.match.application.engine.TestEngines.withCompiledMarkets();
         SnapshotCodec.Decoded d = SnapshotCodec.deserialize(new org.agrona.concurrent.UnsafeBuffer(image), 0,

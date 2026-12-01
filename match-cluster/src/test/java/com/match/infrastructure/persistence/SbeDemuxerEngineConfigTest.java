@@ -203,7 +203,7 @@ public class SbeDemuxerEngineConfigTest {
         // Encode as v12 with non-default values, then strip to a v11 frame: the values are gone.
         encodeEngineConfig(4L, EngineImpl.ARRAY, 4096, 100, 0, ONE_MARKET, ONE_SYMBOL);
         new EngineConfigEncoder().wrap(buffer, MessageHeaderEncoder.ENCODED_LENGTH)
-                .behaviorVersion(2).commandLedgerCapacity(5).genesisId(99).maxWireVersion(12);
+                .behaviorVersion(2).commandLedgerCapacity(5).genesisId(99).maxWireVersion(13);
         int v12Len = MessageHeaderEncoder.ENCODED_LENGTH + EngineConfigEncoder.BLOCK_LENGTH + 4
                 + EngineConfigEncoder.MarketsEncoder.sbeBlockLength();
         int len = reshapeToV11(v12Len);
@@ -233,7 +233,7 @@ public class SbeDemuxerEngineConfigTest {
         int len = encodeEngineConfig(4L, EngineImpl.ARRAY, 4096, 100, 0, ONE_MARKET, ONE_SYMBOL);
         new EngineConfigEncoder().wrap(buffer, MessageHeaderEncoder.ENCODED_LENGTH)
                 .behaviorVersion(2).commandLedgerCapacity(4_294_967_294L)
-                .genesisId(-0x1234_5678_9ABC_DEF0L).maxWireVersion(12);
+                .genesisId(-0x1234_5678_9ABC_DEF0L).maxWireVersion(13);
         demuxer.dispatchTrusted(buffer, 0, len, 1000L);
 
         assertEquals(0, demuxer.decodeRejectCount());

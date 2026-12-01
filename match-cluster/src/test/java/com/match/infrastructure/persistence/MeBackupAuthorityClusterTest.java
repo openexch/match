@@ -194,14 +194,14 @@ public class MeBackupAuthorityClusterTest {
             // (d) an ingress client holding the REPLICA key: pre-config 8; behaviour 1 or 2 per harness run
             try (AeronCluster replica = h.connect(ClusterSessionClass.REPLICA);
                  AeronCluster admin = h.connect(ClusterSessionClass.ADMIN)) {
-                assertTrue(MeClusterHarness.offer(replica, engineConfig(1, 2, G, 12, 1_000), 10_000) > 0);
+                assertTrue(MeClusterHarness.offer(replica, engineConfig(1, 2, G, 13, 1_000), 10_000) > 0);
                 assertTrue("(d) pre-config template 8 refused on every member", awaitRefusedOnAll(h, replica, 1));
                 assertEquals("(d) no config recorded", 0, h.engineConfigRecords.get());
 
-                assertTrue(MeClusterHarness.offer(admin, engineConfig(1, 2, G, 12, 1_000), 10_000) > 0);
+                assertTrue(MeClusterHarness.offer(admin, engineConfig(1, 2, G, 13, 1_000), 10_000) > 0);
                 assertTrue(MeClusterHarness.await(admin, () -> h.engineConfigRecords.get() >= MeClusterHarness.MEMBERS, 20_000));
                 final int records = h.union.size();
-                for (byte[] f : List.of(MeSessionAuthorityTest.openOrdersRequest(3), engineConfig(2, 2, G, 12, 2_000),
+                for (byte[] f : List.of(MeSessionAuthorityTest.openOrdersRequest(3), engineConfig(2, 2, G, 13, 2_000),
                         create(961, 0, 100, 0, 59_000, 1), releaseFrame(1, order(961)))) {
                     assertTrue(MeClusterHarness.offer(replica, f, 10_000) > 0);
                 }

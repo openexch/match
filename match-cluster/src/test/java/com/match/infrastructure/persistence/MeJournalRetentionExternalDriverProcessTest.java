@@ -149,7 +149,7 @@ public class MeJournalRetentionExternalDriverProcessTest {
         final int orders = 1_500;
         try (AeronCluster admin = connect(node, com.openexchange.cluster.auth.ClusterSessionClass.ADMIN)) {
             assertTrue("config accepted", MeClusterHarness.offer(admin,
-                    BehaviourTwoLog.engineConfig(1, 2, GENESIS, 12, 1_000), 10_000) > 0);
+                    BehaviourTwoLog.engineConfig(1, 2, GENESIS, 13, 1_000), 10_000) > 0);
         }
         // the genesis is recorded and the config record journaled: the required reader has no file, so MISSING holds
         await(node, "MISSING before the reader is registered", () -> metric(node, p + "state" + SERIES) == 4

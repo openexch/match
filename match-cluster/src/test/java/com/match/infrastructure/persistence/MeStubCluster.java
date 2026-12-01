@@ -84,6 +84,8 @@ final class MeStubCluster implements Cluster {
             throw new AssertionError(e);
         }
         service.onRoleChange(cluster.role);
+        // What the first term event (or a snapshot load) does on a real member before any entry is applied.
+        service.bindClusterTime(cluster.timeUnit(), "stub cluster");
         return service;
     }
 }

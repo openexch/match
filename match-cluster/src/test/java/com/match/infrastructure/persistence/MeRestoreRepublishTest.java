@@ -76,7 +76,7 @@ public class MeRestoreRepublishTest {
     @Test
     public void restoredNodeConvergesAtTheNextCommand() {
         final List<byte[]> frames = new ArrayList<>();
-        frames.add(engineConfigWith(1, 2, G, 12, 50_000, false, 4096, 100, 0, EpochHelloNode.MARKETS));
+        frames.add(engineConfigWith(1, 2, G, 13, 50_000, false, 4096, 100, 0, EpochHelloNode.MARKETS));
         frames.add(durableCreate(1, 100, 9001, 0, 59_000, 1));
         final List<Entry> log = positioned(frames);
         final long q = 8_192;

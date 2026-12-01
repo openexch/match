@@ -324,8 +324,8 @@ public class ReleaseSafetyFuzzTest {
     @Test
     public void releasedIdsStayClosedAcrossFillsSlicesResendsAndRestore() {
         for (long seed = 1; seed <= 2; seed++) {
-            fuzz(engineConfigWith(1, 2, G, 12, 1_000_000, false, 64, 4, 0, 1), seed, "array");
-            fuzz(engineConfigWith(1, 2, G, 12, 1_000_000, true, 0, 4, 3, 1), 10 + seed, "direct");
+            fuzz(engineConfigWith(1, 2, G, 13, 1_000_000, false, 64, 4, 0, 1), seed, "array");
+            fuzz(engineConfigWith(1, 2, G, 13, 1_000_000, true, 0, 4, 3, 1), 10 + seed, "direct");
         }
     }
 }

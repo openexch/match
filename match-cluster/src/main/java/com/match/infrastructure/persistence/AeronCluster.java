@@ -63,6 +63,11 @@ public class AeronCluster {
                 // reason and manual step. Nothing on disk was changed.
                 lifecycle.fatal(refused.exitCode(), refused.line());
             }
+            if (t instanceof com.openexchange.cluster.time.ClusterTimeUnitSetting.Refused refused) {
+                // CLUSTER_TIME_UNIT absent, misspelled or unsupported, or -Daeron.cluster.clock set: exit 78, which
+                // the units never restart; the recovery is to set it to the profile's unit.
+                lifecycle.fatal(refused.exitCode(), refused.getMessage());
+            }
             if (t instanceof ClusterConfig.SettingRefusedException refused) {
                 // A removed setting (S4 R-C3): exit 78, which the units never restart. The first recorded
                 // stop wins, so startupFailed below prints the trace and keeps 78.

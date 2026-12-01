@@ -26,17 +26,17 @@ public class EngineConfigSpliceDeterminismTest {
     static List<Entry> log() {
         final List<byte[]> f = new ArrayList<>();
         // ---- A ----
-        f.add(engineConfig(1, 2, G, 12, 50_000));                          // 0 FRESH
+        f.add(engineConfig(1, 2, G, 13, 50_000));                          // 0 FRESH
         f.add(durableCreate(1, 100, 9001, 0, 59_000, 2));                    // 1 bid rests
         f.add(durableCreate(2, 200, 9002, 1, 59_000, 1));                    // 2 trade
         f.add(durableCreate(3, 300, 9003, 1, 59_000, 1));                    // 3 trade, bid filled (last trade of A)
-        f.add(engineConfig(2, 2, G, 12, 50_000));                          // 4 BUMP
+        f.add(engineConfig(2, 2, G, 13, 50_000));                          // 4 BUMP
         // ---- B ----
         f.add(durableCreate(4, 100, 9004, 0, 58_000, 1));                    // 5 bid rests
-        f.add(engineConfig(2, 2, G, 12, 50_000));                          // 6 DUPLICATE
-        f.add(engineConfig(1, 2, G, 12, 50_000));                          // 7 STALE
-        f.add(withHeaderVersion(durableCreate(5, 500, 9005, 1, 58_000, 1), 13)); // 8 above ceiling -> INVALID
-        f.add(engineConfig(3, 2, G, 12, 50_000));                          // 9 second BUMP
+        f.add(engineConfig(2, 2, G, 13, 50_000));                          // 6 DUPLICATE
+        f.add(engineConfig(1, 2, G, 13, 50_000));                          // 7 STALE
+        f.add(withHeaderVersion(durableCreate(5, 500, 9005, 1, 58_000, 1), 14)); // 8 above ceiling -> INVALID
+        f.add(engineConfig(3, 2, G, 13, 50_000));                          // 9 second BUMP
         f.add(durableCreate(6, 400, 9006, 1, 58_000, 1));                    // 10 v12 CREATE, trade
         f.add(durableCreate(1, 100, 9001, 0, 59_000, 2));                    // 11 retry of entry 1 (ledger duplicate)
         return positioned(f);

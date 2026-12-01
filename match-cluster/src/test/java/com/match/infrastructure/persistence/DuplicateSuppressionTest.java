@@ -35,7 +35,7 @@ public class DuplicateSuppressionTest {
 
     private static Replica fresh() {
         final Replica r = new Replica();
-        r.apply(new Entry(engineConfig(1, 2, G, 12, 50_000), 64L, 1_000L));
+        r.apply(new Entry(engineConfig(1, 2, G, 13, 50_000), 64L, 1_000L));
         return r;
     }
 
@@ -93,7 +93,7 @@ public class DuplicateSuppressionTest {
             assertEquals(List.of(3L, 4L), List.of(journalSeqOf(conflicts.get(0)), journalSeqOf(conflicts.get(1))));
 
             // Two above-ceiling template 9 copies: two INVALID records at consecutive seqs.
-            final byte[] above = withHeaderVersion(durableCreate(5, 500, 9005, 1, 59_000, 1), 13);
+            final byte[] above = withHeaderVersion(durableCreate(5, 500, 9005, 1, 59_000, 1), 14);
             final List<byte[]> invalid = r.apply(new Entry(above, 576L, 1_576L));
             invalid.addAll(r.apply(new Entry(above, 704L, 1_704L)));
             assertEquals(2, invalid.size());

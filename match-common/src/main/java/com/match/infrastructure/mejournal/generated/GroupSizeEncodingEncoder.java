@@ -11,8 +11,8 @@ import org.agrona.MutableDirectBuffer;
 public final class GroupSizeEncodingEncoder
 {
     public static final int SCHEMA_ID = 4;
-    public static final int SCHEMA_VERSION = 1;
-    public static final String SEMANTIC_VERSION = "1.0";
+    public static final int SCHEMA_VERSION = 2;
+    public static final String SEMANTIC_VERSION = "1.1";
     public static final int ENCODED_LENGTH = 4;
     public static final java.nio.ByteOrder BYTE_ORDER = java.nio.ByteOrder.LITTLE_ENDIAN;
 
