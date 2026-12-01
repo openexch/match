@@ -539,8 +539,8 @@ public class EmbeddedClusterTest {
         assertTrue("Idle client must receive periodic ClusterHeartbeat egress keep-warm "
                         + "(got " + (clusterHeartbeatCount.get() - before) + " in 5s, expected >= 2)",
                 clusterHeartbeatCount.get() >= before + 2);
-        // The v12 keep-warm carries meEpoch, encoded 0 at behaviour 1.
-        assertEquals("keep-warm header version", 12, lastHeartbeatVersion);
+        // The keep-warm (v12 added meEpoch) carries meEpoch, encoded 0 at behaviour 1.
+        assertEquals("keep-warm header version", 13, lastHeartbeatVersion);
         assertEquals("keep-warm root block", ClusterHeartbeatDecoder.BLOCK_LENGTH, lastHeartbeatBlock);
         assertEquals("keep-warm meEpoch at behaviour 1", 0L, lastHeartbeatMeEpoch);
 

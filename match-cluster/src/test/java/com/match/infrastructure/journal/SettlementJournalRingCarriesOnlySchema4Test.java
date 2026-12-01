@@ -69,7 +69,7 @@ public class SettlementJournalRingCarriesOnlySchema4Test {
             final Set<Integer> types = new HashSet<>();
             for (final int[] f : frames) {
                 assertEquals("schemaId", 4, f[1]);
-                assertEquals("version", 1, f[2]);
+                assertEquals("version", 2, f[2]);
                 assertEquals("ring message type equals template id", f[0], f[3]);
                 types.add(f[3]);
             }

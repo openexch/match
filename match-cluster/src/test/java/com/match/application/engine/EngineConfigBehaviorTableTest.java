@@ -56,7 +56,7 @@ public class EngineConfigBehaviorTableTest {
             assertEquals(1L, r5.configVersion());
             assertEquals(2L, r5.behaviorVersion());
             assertEquals(50_000L, r5.ledgerCapacity());
-            assertEquals(12, r5.maxWireVersion());
+            assertEquals(13, r5.maxWireVersion());
             assertEquals(ConfigDecision.FRESH, r5.decision());
 
             final MeIdentity id = h.engine.meIdentity();
@@ -66,7 +66,7 @@ public class EngineConfigBehaviorTableTest {
             final EngineConfigState recorded = h.engine.getEngineConfig();
             assertEquals("the four are recorded as decoded", 2L, recorded.behaviorVersion);
             assertEquals(G, recorded.genesisId);
-            assertEquals(12L, recorded.maxWireVersion);
+            assertEquals(13L, recorded.maxWireVersion);
             assertEquals(50_000L, recorded.commandLedgerCapacity);
             assertEquals(1, h.sm.acceptedCount());
             assertEquals(0, h.failFast.get());
@@ -240,9 +240,9 @@ public class EngineConfigBehaviorTableTest {
             assertEquals(3L, h.engine.meIdentity().nextJournalSeq());
             assertTrue(h.drain().isEmpty());
 
-            // Raising the ceiling is a BUMP on every replica (this 12-jar then halts, check b).
+            // Raising the ceiling is a BUMP on every replica (this 13-jar then halts, check b).
             assertEquals(BUMP, h.apply(config(3, 2, G, 14, 50_000), 320L));
-            assertEquals(13L, h.engine.getEngineConfig().maxWireVersion);
+            assertEquals(14L, h.engine.getEngineConfig().maxWireVersion);
             assertEquals(3L, h.engine.getEngineConfig().configVersion);
             assertEquals("journalSeq 3 consumed on the replica", 4L, h.engine.meIdentity().nextJournalSeq());
             assertEquals(1, h.failFast.get());
@@ -250,7 +250,7 @@ public class EngineConfigBehaviorTableTest {
 
             // The ceiling never lowers.
             assertEquals(REJECTED_CEILING_LOWERED, h.apply(config(4, 2, G, 13, 50_000), 384L));
-            assertEquals(13L, h.engine.getEngineConfig().maxWireVersion);
+            assertEquals(14L, h.engine.getEngineConfig().maxWireVersion);
             assertEquals(3L, h.engine.getEngineConfig().configVersion);
             assertEquals(3, h.sm.rejectCount());
         }

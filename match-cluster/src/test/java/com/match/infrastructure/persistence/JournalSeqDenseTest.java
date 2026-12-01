@@ -264,6 +264,15 @@ public class JournalSeqDenseTest {
             assertNotNull("missing committed reference " + BEHAVIOUR1_RESOURCE, in);
             reference = in.readAllBytes();
         }
-        assertFramesEqual("behaviour 1 vs the 3b95c56 reference", decode(reference), frames);
+        // The reference was written at ME journal version 1; version 2 renamed one field and changed no other byte, so
+        // every reference frame is compared with its header version set to 2 (and must have been 1).
+        final java.util.List<byte[]> v2 = new java.util.ArrayList<>();
+        for (final byte[] f : decode(reference)) {
+            assertEquals("reference header version", 1, f[6] | (f[7] << 8));
+            final byte[] g = f.clone();
+            g[6] = 2;
+            v2.add(g);
+        }
+        assertFramesEqual("behaviour 1 vs the 3b95c56 reference", v2, frames);
     }
 }

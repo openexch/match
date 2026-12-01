@@ -241,7 +241,7 @@ public class SbeDemuxerEngineConfigTest {
         assertEquals(2L, config.behaviorVersion);
         assertEquals(4_294_967_294L, config.commandLedgerCapacity);
         assertEquals(-0x1234_5678_9ABC_DEF0L, config.genesisId);
-        assertEquals(12L, config.maxWireVersion);
+        assertEquals(13L, config.maxWireVersion);
         assertEquals("group found at 8 + 35", 7, config.markets[0].marketId);
     }
 

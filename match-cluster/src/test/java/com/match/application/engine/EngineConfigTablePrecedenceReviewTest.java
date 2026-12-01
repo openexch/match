@@ -45,20 +45,20 @@ public class EngineConfigTablePrecedenceReviewTest {
             // t < R with every other field different too -> DOWNGRADE (row 10).
             assertEquals(REJECTED_DOWNGRADE, h.apply(EngineConfigState.of(2, EngineConfigState.IMPL_ARRAY, 8192,
                     100, 0, otherMarket, 1, 7, 0, 0), 128L));
-            // t > R with another genesis and a lowered... (t 3 at ceiling 12) -> SWITCH (row 11).
+            // t > R with another genesis and a lowered... (t 3 at ceiling 13) -> SWITCH (row 11).
             assertEquals(REJECTED_SWITCH, h.apply(EngineConfigState.of(2, EngineConfigState.IMPL_ARRAY, 8192,
                     100, 0, otherMarket, 3, 7, G2, 13), 192L));
             // Same t, another genesis, other market, other capacity -> GENESIS (row 12).
             assertEquals(REJECTED_GENESIS, h.apply(EngineConfigState.of(2, EngineConfigState.IMPL_ARRAY, 8192,
                     100, 0, otherMarket, 2, 7, G2, 13), 256L));
-            // Same genesis, other market AND a lowered ceiling is impossible at R 12 (S-c floor);
+            // Same genesis, other market AND a lowered ceiling: raise R above the jar first;
             // raise R first, then: change + lowered ceiling -> CHANGE (row 13) before CEILING (row 14).
-            assertEquals(BUMP, h.apply(config(2, 2, G, 14, 50_000), 320L));
-            assertEquals(1, h.failFast.get()); // this 12-jar halts on (b); the replica state still moves
+            assertEquals(BUMP, h.apply(config(2, 2, G, 15, 50_000), 320L));
+            assertEquals(1, h.failFast.get()); // this 13-jar halts on (b); the replica state still moves
             h.drain();
             assertEquals(REJECTED_CHANGE, h.apply(config(3, 2, G, 13, 60_000), 384L));
             assertEquals(REJECTED_CEILING_LOWERED, h.apply(config(3, 2, G, 14, 50_000), 448L));
-            assertEquals(14L, h.engine.getEngineConfig().maxWireVersion);
+            assertEquals(15L, h.engine.getEngineConfig().maxWireVersion);
             assertEquals(2L, h.engine.getEngineConfig().configVersion);
             assertEquals(G, h.engine.meIdentity().meEpoch());
             assertEquals(5, h.sm.rejectCount());

@@ -68,9 +68,11 @@ public class MeRestoreRepublishTest {
             republished.busyFlush();
         }
         assertFalse("the republished node delivered its book", republished.received(1).isEmpty());
-        // snapshot bytes equal before (the image) and after the restore plus republish plus flushes
+        // snapshot bytes equal before (the image) and after the restore plus republish plus flushes; the log time
+        // alone moves, with the term, session and timer entries the republished node applied
         assertArrayEquals(image, plain.snapshot());
-        assertArrayEquals(image, republished.snapshot());
+        assertArrayEquals(LaunchModeServices.stateWithoutLogTime(image),
+                LaunchModeServices.stateWithoutLogTime(republished.snapshot()));
     }
 
     @Test
@@ -104,7 +106,9 @@ public class MeRestoreRepublishTest {
             assertEquals("converged at the next command", replayed.h.engine.getEngine(1).getBookVersion(),
                     restored.bookVersion(1));
             assertEquals(q, restored.bookVersion(1));
-            assertArrayEquals("same replicated state", replayed.snapshot(), restored.snapshot());
+            // the restored node applied term and session entries the replay did not: only the log time differs
+            assertArrayEquals("same replicated state", LaunchModeServices.stateWithoutLogTime(replayed.snapshot()),
+                    LaunchModeServices.stateWithoutLogTime(restored.snapshot()));
         }
     }
 }

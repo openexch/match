@@ -37,6 +37,16 @@ final class LaunchModeServices {
         return java.util.Arrays.copyOf(b.byteArray(), p);
     }
 
+    /**
+     * The replicated state of a sealed image without its log time: the payload minus the trailer (the envelope header,
+     * whose CRC covers the trailer, is dropped too). Two members that applied the same commands but not the same
+     * timer or term entries hold equal state and different log times.
+     */
+    static byte[] stateWithoutLogTime(final byte[] image) {
+        return java.util.Arrays.copyOfRange(image, SnapshotCodec.ENVELOPE_HEADER_LENGTH,
+                image.length - SnapshotCodec.LOG_TIME_LENGTH);
+    }
+
     /** Run {@code r} with System.err captured; return what was printed. */
     static String stderrOf(final Runnable r) {
         final java.io.PrintStream prior = System.err;
