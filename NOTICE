@@ -10,7 +10,7 @@ in pom.xml at the commit the image was built from.
   cluster-kit (https://github.com/openexch/cluster-kit)
     Copyright 2026 Ziya Emre Bulutlar. Apache License, Version 2.0.
 
-  Aeron 1.53.1: aeron-all, aeron-client, aeron-annotations
+  Aeron 1.54.3: aeron-all, aeron-client, aeron-annotations
     (https://github.com/aeron-io/aeron). Apache License, Version 2.0.
 
   HdrHistogram 2.2.2, relocated inside aeron-all as io.aeron.shadow.org.HdrHistogram
@@ -18,7 +18,7 @@ in pom.xml at the commit the image was built from.
     (CC0 1.0) and also offered under the BSD 2-Clause License; the full text is
     reproduced below.
 
-  Agrona 2.6.0 (https://github.com/aeron-io/agrona). Apache License, Version 2.0.
+  Agrona 2.7.2 (https://github.com/aeron-io/agrona). Apache License, Version 2.0.
 
   Simple Binary Encoding 1.40.1, sbe-tool
     (https://github.com/aeron-io/simple-binary-encoding). Apache License, Version 2.0.
