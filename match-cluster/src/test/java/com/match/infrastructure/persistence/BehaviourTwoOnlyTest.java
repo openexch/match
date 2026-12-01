@@ -68,7 +68,7 @@ public class BehaviourTwoOnlyTest {
             assertEquals(0, r.demuxer.createOrderCount());
             assertEquals("the engine belt was never reached", 0, r.h.engine.unconfiguredRefusalCount());
             assertTrue("nothing changed", r.h.engine.isVirgin());
-            assertFalse(r.h.engine.hasEngines());
+            assertTrue(r.h.engine.getEngines().isEmpty());
             assertEquals(0L, r.h.engine.meIdentity().nextJournalSeq());
             assertArrayEquals("the log time alone moved", LaunchModeServices.stateWithoutLogTime(before),
                     LaunchModeServices.stateWithoutLogTime(r.snapshot()));

@@ -48,7 +48,7 @@ public class EngineConfigStateMachineTest {
     @Test
     public void freshAcceptCreatesEnginesFromConfigMarketsNotMarketConfig() {
         Fixture f = new Fixture(Engine.deferredUntilConfig());
-        assertFalse("precondition: deferred engine has no engines", f.engine.hasEngines());
+        assertTrue("precondition: deferred engine has no engines", f.engine.getEngines().isEmpty());
 
         f.sm.onEngineConfig(customConfig());
 
@@ -158,7 +158,7 @@ public class EngineConfigStateMachineTest {
         assertEquals("every invalid config rejected", 3, f.sm.rejectCount());
         assertEquals(0, f.sm.acceptedCount());
         assertNull("nothing recorded", f.engine.getEngineConfig());
-        assertFalse("nothing created", f.engine.hasEngines());
+        assertTrue("nothing created", f.engine.getEngines().isEmpty());
         assertEquals(0, f.failFastInvocations.get());
     }
 

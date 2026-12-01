@@ -89,8 +89,11 @@ import java.util.Arrays;
  * behaviour writes is refused.</p>
  *
  * <p><b>Parse, then install.</b> The reader decodes and checks the whole image before it touches the engine, which
- * must be fresh (virgin). A refusal while parsing leaves the engine untouched; a book that refuses an order while
- * installing (R11) fails the restore after the install began, and the service then never serves (it fails fast).</p>
+ * must be fresh (virgin): the envelope, the blocks R1-R10, then the books filled into engines built from the
+ * recorded config apart from the target (a market the config does not carry, an order a book refuses, the omsMap /
+ * resting-leg bijection R11, the book clocks). Any refusal leaves the engine untouched; once the install starts
+ * nothing refuses the image. The service's node-local check (supported behaviour, wire ceiling) runs after the
+ * install: the image is valid, the jar cannot run it, so the node fails fast and never serves.</p>
  *
  * <p>All scalars use the buffer's native byte order (Agrona default), identical to the
  * historical inline encode/decode.</p>
@@ -221,7 +224,8 @@ public final class SnapshotCodec {
         public final long timerCorrelationId;
         /** False for pre-match#25 snapshots that don't carry the trailing timer counter. */
         public final boolean timerCorrelationIdPresent;
-        /** Orders that could NOT be restored (geometry mismatch / unknown market) — state loss; callers must log. */
+        /** Orders a book could not restore. Always 0 for a returned image: such an order refuses the whole image
+         *  (R11) before anything is installed. */
         public final int rejectedOrders;
         /** Bytes consumed from the payload (for diagnostics). */
         public final int bytesConsumed;
@@ -289,13 +293,14 @@ public final class SnapshotCodec {
         // Iterate exactly as the historical inline encoder did — market order is part of the
         // byte format and must stay stable for byte-identical snapshots.
         //
-        // This is safe only because Engine's constructor puts every MarketConfig.ALL_MARKETS entry in,
-        // in that fixed order, and nothing is ever removed: the table layout is therefore the same on a
-        // node that replayed from genesis and one that restored a snapshot. Make markets lazily created,
-        // dynamically listed, or removable and that stops holding — the snapshot bytes would start
-        // depending on the order markets were first traded, and comparing two nodes' snapshots would
-        // report divergence on books that agree. Sort by marketId here if that day comes. (The core
-        // had exactly this defect in its account/hold maps; see BalanceSnapshotCodec.)
+        // This is safe only because the engines are installed from the recorded config, in its normalized
+        // (marketId-ascending) order, by the genesis and by a restore alike (Engine.installEngines), and
+        // nothing is ever removed: the table layout is therefore the same on a node that replayed from the
+        // genesis and one that restored a snapshot. Make markets lazily created, dynamically listed, or
+        // removable and that stops holding — the snapshot bytes would start depending on the order markets
+        // were first traded, and comparing two nodes' snapshots would report divergence on books that agree.
+        // Sort by marketId here if that day comes. (The core had exactly this defect in its account/hold
+        // maps; see BalanceSnapshotCodec.)
         final Int2ObjectHashMap<MatchingEngine>.KeyIterator keyIt = engines.keySet().iterator();
         while (keyIt.hasNext()) {
             final int marketId = keyIt.nextInt();
@@ -707,40 +712,41 @@ public final class SnapshotCodec {
         final com.match.application.engine.DurableCommandLedgerV2 ledger =
                 com.match.application.engine.DurableCommandLedgerV2.read(src, pos, end, commandLedgerCapacity);
 
-        // ---- install (the image parsed whole) ----
+        // The books, built and filled apart from the engine: a market the config does not carry, an order a book
+        // refuses (R11), a broken leg bijection (R11) or a wrong book clock refuses the image here, before the
+        // engine is touched.
+        final Int2ObjectHashMap<MatchingEngine> books = Engine.buildEngines(config);
+        for (int m = 0; m < numMarkets; m++) {
+            final MatchingEngine me = books.get(bookMarketIds[m]);
+            if (me == null) {
+                throw new IllegalStateException("[SNAPSHOT] market " + bookMarketIds[m] + " has "
+                        + (bookBids[m].length / 4 + bookAsks[m].length / 4) + " order(s) in the snapshot but is not"
+                        + " in the recorded engineConfig (corrupt snapshot)");
+            }
+            final int refused = me.restoreFromSnapshot(bookBids[m], bookAsks[m]);
+            if (refused != 0) {
+                throw new IllegalStateException("[SNAPSHOT] R11: " + refused + " order(s) refused by the book of"
+                        + " market " + bookMarketIds[m] + " at restore (corrupt snapshot)");
+            }
+        }
+        checkLegBijection(books, omsKeys);
+        restoreBookClocks(src, end, bookClockCount, books);
+
+        // ---- install (the image parsed and checked whole; nothing below refuses it) ----
         engine.setOrderIdGenerator(orderIdGen);
         engine.setTradeIdGenerator(tradeIdGen);
         final com.match.application.engine.LegIndex legIndex = engine.legIndex();
-        legIndex.clear();
         for (int i = 0; i < omsMapCount; i++) {
             legIndex.restore(omsKeys[i], omsValues[i]);
         }
-        // Rebuild the engines from the recorded config, identically to the original creation (same normalized
-        // market order), then restore the books.
-        engine.createEnginesFromConfig(config);
-        int rejected = 0;
-        for (int m = 0; m < numMarkets; m++) {
-            final MatchingEngine me = engine.getEngine(bookMarketIds[m]);
-            if (me == null) {
-                // A market with books in the snapshot but absent from the recorded config: state loss, counted
-                // loudly (R11 then refuses the image).
-                final int lost = bookBids[m].length / 4 + bookAsks[m].length / 4;
-                rejected += lost;
-                System.err.println("[SNAPSHOT] ERROR: market " + bookMarketIds[m] + " has " + lost
-                        + " order(s) in the snapshot but is NOT in the recorded engineConfig"
-                        + " — orders dropped (state loss)");
-                continue;
-            }
-            rejected += me.restoreFromSnapshot(bookBids[m], bookAsks[m]);
-        }
+        // The engines in the recorded config's normalized market order, as the original creation did.
+        engine.installEngines(config, books);
         // Only now bind the identity, through the engine, then install the ledger.
         engine.restoreIdentity(meEpoch, nextJournalSeq, behaviorVersion);
         engine.restoreLedgerV2(ledger);
-        checkLegBijection(engine, omsMapCount, rejected);
-        restoreBookClocks(src, end, bookClockCount, engine);
         engine.restoreLogTime(logTime);
         return new Decoded(orderIdGen, tradeIdGen, timerCorrelationId, timerPresent,
-                rejected, offset + length - originalOffset, true, true);
+                0, offset + length - originalOffset, true, true);
     }
 
     /** Write one book clock per market engine, ascending marketId, then their count. */
@@ -767,10 +773,15 @@ public final class SnapshotCodec {
     }
 
     /**
-     * Restore the book clocks once the engines exist. Strictly ascending marketIds; the clocks name exactly the
-     * config-built engines, anything else is a corrupt image.
+     * Set the book clocks on the books built from the config (not yet installed). Strictly ascending marketIds;
+     * the clocks name exactly the config-built engines, anything else is a corrupt image.
      */
-    private static void restoreBookClocks(final DirectBuffer src, int pos, final int count, final Engine engine) {
+    private static void restoreBookClocks(final DirectBuffer src, int pos, final int count,
+                                          final Int2ObjectHashMap<MatchingEngine> books) {
+        if (count != books.size()) {
+            throw new IllegalStateException("[SNAPSHOT] " + count + " book clock(s) for "
+                    + books.size() + " market engine(s) (corrupt snapshot)");
+        }
         int previous = Integer.MIN_VALUE;
         for (int i = 0; i < count; i++) {
             final int marketId = src.getInt(pos);
@@ -782,17 +793,13 @@ public final class SnapshotCodec {
                         + " (market " + marketId + ") (corrupt snapshot)");
             }
             previous = marketId;
-            final MatchingEngine me = engine.getEngine(marketId);
+            final MatchingEngine me = books.get(marketId);
             if (me == null) {
                 throw new IllegalStateException("[SNAPSHOT] book clock for market " + marketId
                         + " without a market engine (corrupt snapshot)");
             }
             me.setBookVersion(bookVersion);
             me.setBookTime(bookTime);
-        }
-        if (count != engine.getEngines().size()) {
-            throw new IllegalStateException("[SNAPSHOT] " + count + " book clock(s) for "
-                    + engine.getEngines().size() + " market engine(s) (corrupt snapshot)");
         }
     }
 
@@ -810,17 +817,13 @@ public final class SnapshotCodec {
     }
 
     /**
-     * R11 (both directions of the omsMap / resting-leg bijection): every book restored every order, the number
-     * of resting orders over all books equals the omsMap count, and every key rests on some book,
-     * so keys and resting legs are in bijection (the keys are already strictly ascending).
+     * R11 (both directions of the omsMap / resting-leg bijection) over the restored books, before anything is
+     * installed: the number of resting orders over all books equals the omsMap count, and every key rests on some
+     * book, so keys and resting legs are in bijection (the keys are already strictly ascending).
      */
-    private static void checkLegBijection(Engine engine, int omsMapCount, int rejectedOrders) {
-        if (rejectedOrders != 0) {
-            throw new IllegalStateException("[SNAPSHOT] R11: " + rejectedOrders + " order(s) refused by a book at"
-                    + " restore (corrupt snapshot)");
-        }
+    private static void checkLegBijection(final Int2ObjectHashMap<MatchingEngine> engines, final long[] omsKeys) {
+        final int omsMapCount = omsKeys.length;
         long resting = 0;
-        final Int2ObjectHashMap<MatchingEngine> engines = engine.getEngines();
         final Int2ObjectHashMap<MatchingEngine>.ValueIterator values = engines.values().iterator();
         while (values.hasNext()) {
             final MatchingEngine me = values.next();
@@ -830,9 +833,7 @@ public final class SnapshotCodec {
             throw new IllegalStateException("[SNAPSHOT] R11: " + resting + " resting order(s) but " + omsMapCount
                     + " omsMap key(s): a resting leg without a key or a key without a leg (corrupt snapshot)");
         }
-        final Long2LongHashMap.KeyIterator keys = engine.getOrderIdToOmsOrderId().keySet().iterator();
-        while (keys.hasNext()) {
-            final long orderId = keys.nextValue();
+        for (final long orderId : omsKeys) {
             boolean rests = false;
             final Int2ObjectHashMap<MatchingEngine>.ValueIterator it = engines.values().iterator();
             while (it.hasNext() && !rests) {

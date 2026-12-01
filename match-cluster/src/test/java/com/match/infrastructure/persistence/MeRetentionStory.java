@@ -115,10 +115,23 @@ final class MeRetentionStory implements AutoCloseable {
 
     /** Starts the members, records the behaviour 2 config (the genesis) and connects the order client. */
     MeRetentionStory boot() throws Exception {
+        bootBeforeGenesis();
+        genesis();
+        return this;
+    }
+
+    /** Starts the members and connects the order client; no EngineConfig is sent, so no member has a genesis. */
+    MeRetentionStory bootBeforeGenesis() throws Exception {
         h.startAll();
         leader = h.awaitLeader(null, 30_000);
         f = h.members[(leader.id + 1) % MeClusterHarness.MEMBERS];
         g = h.members[(leader.id + 2) % MeClusterHarness.MEMBERS];
+        client = h.connect();
+        return this;
+    }
+
+    /** Records the behaviour 2 config (the genesis {@link #GENESIS}) on every live member. */
+    void genesis() throws Exception {
         try (AeronCluster admin = h.connect(com.openexchange.cluster.auth.ClusterSessionClass.ADMIN)) {
             if (MeClusterHarness.offer(admin, BehaviourTwoLog.engineConfig(1, 2, GENESIS, 13, 1_000), 10_000) <= 0) {
                 throw new AssertionError("the engine config was not accepted");
@@ -128,8 +141,6 @@ final class MeRetentionStory implements AutoCloseable {
                 throw new AssertionError("the genesis is not recorded on every member");
             }
         }
-        client = h.connect();
-        return this;
     }
 
     List<Member> live() {

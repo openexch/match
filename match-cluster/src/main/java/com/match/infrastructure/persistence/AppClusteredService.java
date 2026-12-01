@@ -1676,7 +1676,7 @@ public class AppClusteredService implements ClusteredService {
         final com.openexchange.cluster.MemberCompat.Capabilities caps = capabilities;
         if (caps != null) {
             caps.publish(engineConfigStateMachine.recordedBehaviorVersion(),
-                    engineConfigStateMachine.recordedMaxWireVersion(), engine.meIdentity().meEpoch() != 0L);
+                    engineConfigStateMachine.recordedMaxWireVersion(), engine.configured());
         }
     }
 
@@ -1854,10 +1854,11 @@ public class AppClusteredService implements ClusteredService {
             }
         }
 
-        // A restore that dropped an order never serves. Node-local fail-fast of the
-        // checkAfterRestore kind: a
-        // member that cannot hold the replicated books exits; it never serves a different state. loadSnapshot turns
-        // the throw into the CRITICAL refusal, readiness 503 and failFast.
+        // A restore that dropped an order never serves. The codec already refuses such an image (R11) before it
+        // installs anything, so this is a belt: a member that cannot hold the replicated books exits; it never
+        // serves a different state. loadSnapshot turns the throw into the CRITICAL refusal, readiness 503 and
+        // failFast. The one check that runs after the install is the node-local one above (checkAfterRestore): the
+        // image is valid, this jar cannot run it.
         if (decoded.rejectedOrders > 0) {
             throw new IllegalStateException("[SNAPSHOT] " + decoded.rejectedOrders + " order(s) dropped during restore"
                     + " (geometry mismatch or no engineConfig block): state loss, refusing to serve");
@@ -2086,7 +2087,7 @@ public class AppClusteredService implements ClusteredService {
         // A hello of meEpoch 0 tells a forwarder nothing (it ignores 0 and binds on the first non-zero epoch): while
         // the ME is unbound (config mode before its FRESH) every hello stays pending and goes out at the first
         // leader flush after the bind.
-        if (epochHelloPending.isEmpty() || engine.meIdentity().meEpoch() == 0) {
+        if (epochHelloPending.isEmpty() || !engine.configured()) {
             return;
         }
         final int length = encodeKeepWarm(keepWarmBuffer, cluster.memberId(), System.currentTimeMillis());

@@ -343,7 +343,7 @@ public class SbeDemuxer {
                     if (version < 11) { rejectFrameBounds(); break; }
                     // Before the genesis (no config, no engines) there is no epoch: counted drop
                     // on every replica, nothing journaled, nothing applied, never an apply failure.
-                    if (!engine.hasEngines()) {
+                    if (!engine.configured()) {
                         handlePreConfigDrop("DurableOrderCommand",
                                 "no epoch is bound yet, so nothing is journaled; the core command stays pending");
                         break;
@@ -402,7 +402,7 @@ public class SbeDemuxer {
 
                 case com.match.infrastructure.generated.ReleaseCommandIdsDecoder.TEMPLATE_ID:
                     // Before the genesis: the counted pre-config drop (no ledger, no journal).
-                    if (!engine.hasEngines()) {
+                    if (!engine.configured()) {
                         handlePreConfigDrop("ReleaseCommandIds", "no ledger exists yet, nothing to release");
                         break;
                     }
@@ -571,7 +571,7 @@ public class SbeDemuxer {
         if (shouldLogReject(n)) {
             System.err.println("INGRESS UNAUTHORIZED: templateId=" + headerDecoder.templateId()
                     + " sessionClass=" + classCode + " clusterSessionId=" + clusterSessionId
-                    + " configured=" + engine.hasEngines() + "; unauthorizedRejects=" + n);
+                    + " configured=" + engine.configured() + "; unauthorizedRejects=" + n);
         }
     }
 
@@ -608,8 +608,7 @@ public class SbeDemuxer {
      * recorded.
      */
     private long recordedCeiling() {
-        final com.match.application.engine.EngineConfigState recorded = engine.getEngineConfig();
-        return recorded != null ? recorded.maxWireVersion : 0L;
+        return engine.configured() ? engine.getEngineConfig().maxWireVersion : 0L;
     }
 
     /** Scrapeable (match_ingress_above_ceiling_invalid_total): template-9 frames above the

@@ -101,8 +101,8 @@ public class Engine {
     // the recorded capacity C, or a snapshot restore installs it from the marker-4 block. Non-null
     // exactly when a config is recorded and the identity is bound.
     private DurableCommandLedgerV2 ledgerV2;
-    // The durable command being applied (captureCommandStatus / publishReplaceCancelStatus).
-    private boolean applyingDurable;
+    // The durable command being applied (captureCommandStatus / publishReplaceCancelStatus). Every order
+    // operation runs inside applyDurable, so these always describe the command in flight.
     private long applyingOldOrderId;
     private long outcomeOrder, expectedNewOrder;
     private int outcomeStatus, outcomeReason;
@@ -178,8 +178,7 @@ public class Engine {
      * objects, capturing the command's own status. The command's timeInForce and expectedOldRemaining
      * arm the TIF and amend rules for this apply only.
      */
-    private void applyDurable(com.match.domain.commands.DurableIntentView c, long timestamp) {
-        applyingDurable = true;
+    private void applyDurable(MatchingEngine engine, com.match.domain.commands.DurableIntentView c, long timestamp) {
         applyTif = c.timeInForce();
         applyExpectedOldRemaining = c.expectedOldRemaining();
         applyingOldOrderId = c.oldOrderId();
@@ -194,22 +193,21 @@ public class Engine {
                 cmd.setUserId(c.userId()); cmd.setOmsOrderId(c.omsOrderId());
                 cmd.setPrice(c.price()); cmd.setQuantity(c.quantity()); cmd.setTotalPrice(c.budget());
                 cmd.setOrderSide(side); cmd.setOrderType(type);
-                acceptOrder(c.marketId(), CMD_CREATE, cmd, timestamp);
+                acceptOrder(engine, c.marketId(), CMD_CREATE, cmd, timestamp);
             } else if (c.kind() == CMD_CANCEL) {
                 final CancelOrderCommand cmd = durableCancel;
                 cmd.reset();
                 cmd.setUserId(c.userId()); cmd.setOrderId(c.oldOrderId());
-                acceptOrder(c.marketId(), CMD_CANCEL, cmd, timestamp);
+                acceptOrder(engine, c.marketId(), CMD_CANCEL, cmd, timestamp);
             } else {
                 final UpdateOrderCommand cmd = durableUpdate;
                 cmd.reset();
                 cmd.setUserId(c.userId()); cmd.setOrderId(c.oldOrderId());
                 cmd.setPrice(c.price()); cmd.setQuantity(c.quantity()); cmd.setOrderSide(side); cmd.setOrderType(type);
-                acceptOrder(c.marketId(), CMD_UPDATE, cmd, timestamp);
+                acceptOrder(engine, c.marketId(), CMD_UPDATE, cmd, timestamp);
             }
             if (outcomeStatus < 0) throw new IllegalStateException("Command applied without an outcome");
         } finally {
-            applyingDurable = false;
             applyTif = TIF_GTC;
             applyExpectedOldRemaining = 0L;
         }
@@ -281,7 +279,7 @@ public class Engine {
         if (reject != 0) {
             outcome.set(c, currentLogPosition, timestamp, 0L, -1, 0, false, reject);
         } else {
-            applyDurable(c, timestamp);
+            applyDurable(engine, c, timestamp);
             outcome.set(c, currentLogPosition, timestamp, outcomeOrder, outcomeStatus, outcomeReason,
                     outcomeOldCancelled, outcomeStatus == OrderStatusType.REJECTED ? 1 : 0);
         }
@@ -465,7 +463,7 @@ public class Engine {
 
     /** True (and counted, nothing changed) when no config is recorded yet. */
     private boolean refusedUnconfigured() {
-        if (ledgerV2 != null) {
+        if (configured()) {
             return false;
         }
         unconfiguredRefusalCount = unconfiguredRefusalCount + 1;
@@ -488,7 +486,7 @@ public class Engine {
     }
 
     private void captureCommandStatus(long order,int status,int reason) {
-        if (applyingDurable && (order==expectedNewOrder || order==applyingOldOrderId)) {
+        if (order==expectedNewOrder || order==applyingOldOrderId) {
             outcomeOrder=order; outcomeStatus=status; outcomeReason=reason;
         }
     }
@@ -635,9 +633,14 @@ public class Engine {
         return meIdentity;
     }
 
-    /** True once matching engines exist (after the first accepted EngineConfig). */
-    public boolean hasEngines() {
-        return !engines.isEmpty();
+    /**
+     * True past the genesis: a config is recorded (FRESH, or a config-bearing snapshot restore). The one
+     * "past the genesis" predicate: the demuxer's order gate, the engine belt, the wire-ceiling gate, the epoch
+     * hello and the capability tokens all read this. The genesis and the restore install the config, the
+     * engines, the bound identity and the ledger together, with nothing applied in between.
+     */
+    public boolean configured() {
+        return engineConfig != null;
     }
 
     /** The recorded replicated engine config, or null before the genesis. */
@@ -664,19 +667,50 @@ public class Engine {
      * @throws IllegalStateException if engines already exist (the adopt path must never recreate)
      */
     public void createEnginesFromConfig(EngineConfigState config) {
+        installEngines(config, buildEngines(config));
+    }
+
+    /**
+     * The market engines of {@code config}, built apart from any {@link Engine}: the snapshot reader fills and
+     * checks them before it installs anything ({@link #installEngines}).
+     */
+    public static Int2ObjectHashMap<MatchingEngine> buildEngines(EngineConfigState config) {
+        final Int2ObjectHashMap<MatchingEngine> built = new Int2ObjectHashMap<>();
+        final boolean array = EngineConfigState.IMPL_ARRAY.equals(config.impl);
+        for (EngineConfigState.MarketDef m : config.markets) {
+            built.put(m.marketId, array
+                    ? new ArrayMatchingEngine(m.minPrice, m.maxPrice, m.tickSize,
+                            (int) config.bookCapacity, (int) config.maxMatchesPerOrder)
+                    : new DirectMatchingEngine(m.minPrice, m.maxPrice, m.tickSize,
+                            (int) config.maxMatchesPerOrder, (int) config.maxOrdersPerLevel));
+        }
+        return built;
+    }
+
+    /**
+     * Install the market engines {@link #buildEngines} built for {@code config} and record the config. Markets
+     * are inserted in the config's normalized (marketId-ascending) order whatever map they arrive in, so the
+     * engines-map iteration order is the one the genesis produces.
+     *
+     * @throws IllegalStateException if engines already exist (the adopt path must never recreate)
+     */
+    public void installEngines(EngineConfigState config, Int2ObjectHashMap<MatchingEngine> built) {
         if (!engines.isEmpty()) {
             throw new IllegalStateException(
                     "createEnginesFromConfig on an engine that already has " + engines.size()
                     + " engines — the adopt path records, it never recreates");
         }
-        final boolean array = EngineConfigState.IMPL_ARRAY.equals(config.impl);
+        if (built.size() != config.markets.length) {
+            throw new IllegalStateException(built.size() + " built engine(s) for " + config.markets.length
+                    + " configured market(s)");
+        }
         for (EngineConfigState.MarketDef m : config.markets) {
-            final MatchingEngine engine = array
-                    ? new ArrayMatchingEngine(m.minPrice, m.maxPrice, m.tickSize,
-                            (int) config.bookCapacity, (int) config.maxMatchesPerOrder)
-                    : new DirectMatchingEngine(m.minPrice, m.maxPrice, m.tickSize,
-                            (int) config.maxMatchesPerOrder, (int) config.maxOrdersPerLevel);
-            engines.put(m.marketId, engine);
+            if (built.get(m.marketId) == null) {
+                throw new IllegalStateException("no built engine for configured market " + m.marketId);
+            }
+        }
+        for (EngineConfigState.MarketDef m : config.markets) {
+            engines.put(m.marketId, built.get(m.marketId));
             logger.info("Initialized {} engine from EngineConfig (marketId={})", m.symbol, m.marketId);
         }
         this.engineConfig = config;
@@ -697,20 +731,17 @@ public class Engine {
     }
 
     /**
-     * Apply one durable command's order operation (reached only through {@link #applyDurable}).
+     * Apply one durable command's order operation (reached only through {@link #applyDurable}, after
+     * {@link #acceptDurableV2} resolved the market: an unknown market is UNKNOWN_MARKET there and never gets here).
      * ZERO allocations in hot path.
      *
+     * @param engine      the market's engine
      * @param marketId    the market ID
      * @param commandType the command type (CMD_CREATE, CMD_CANCEL, CMD_UPDATE)
      * @param command     the command object
      * @param timestamp   the cluster timestamp in nanoseconds
      */
-    private void acceptOrder(int marketId, int commandType, Object command, long timestamp) {
-        MatchingEngine engine = engines.get(marketId);
-        if (engine == null) {
-            return; // Silently ignore unknown markets in hot path
-        }
-
+    private void acceptOrder(MatchingEngine engine, int marketId, int commandType, Object command, long timestamp) {
         // Stamp the market-data book version BEFORE processing so every state
         // this command publishes carries it. max(current+1, logPosition) is
         // deterministic across replicas (same log) and never regresses across
@@ -1071,10 +1102,7 @@ public class Engine {
             long matchQty = engine.getMatchQuantity(i);
 
             // Look up maker's omsOrderId from stored mapping
-            long makerOmsOrderId = legIndex.get(makerOrderId);
-            if (makerOmsOrderId == -1) {
-                makerOmsOrderId = 0; // Not found (pre-OMS order)
-            }
+            final long makerOmsOrderId = restingLegOms(makerOrderId);
 
             final long tradeId = tradeIdGenerator.getAndIncrement();
             final long seq = journalSeqFor();
@@ -1118,28 +1146,29 @@ public class Engine {
             isBuy = false;
         }
 
-        if (cancelled) {
-            // Look up and clean up omsOrderId mapping
-            long omsOrderId = legIndex.remove(orderId);
-            if (omsOrderId == -1) {
-                omsOrderId = 0;
-            }
-            publishOrderStatus(marketId, timestamp, orderId, userId, OrderStatusType.CANCELLED,
-                0, 0, 0, isBuy, omsOrderId, OrderRejectReason.NONE);
-        } else {
-            // Order not in book (already cancelled/filled, or unknown). Emit a CANCELLED ack anyway
-            // so a reconciling OMS (re-cancelling after a leader-switchover seam where the original
-            // cancel or its terminal egress was lost) gets definitive closure and releases the
-            // now-unencumbered hold. The OMS releases only the UNFILLED remainder (hold minus
-            // trade-derived consumed), so acking an already-filled order is a safe no-op there. (oms#21)
-            long omsOrderId = legIndex.remove(orderId);
-            if (omsOrderId == -1) {
-                omsOrderId = 0;
-            }
-            // Reconciliation ack (order already gone) is a successful CANCELLED, not a reject: NONE.
-            publishOrderStatus(marketId, timestamp, orderId, userId, OrderStatusType.CANCELLED,
-                0, 0, 0, isBuy, omsOrderId, OrderRejectReason.NONE);
+        // derivedOwnership passed only for a leg resting on this market: a cancel that finds nothing is a broken
+        // invariant (the apply-failure fence), never a reconciliation ack. A gone leg is UNKNOWN_LEG there.
+        if (!cancelled) {
+            throw new IllegalStateException("cancel of leg " + orderId + " that derivedOwnership found resting on"
+                    + " market " + marketId + " removed nothing");
         }
+        final long omsOrderId = restingLegOms(orderId);
+        legIndex.remove(orderId);
+        publishOrderStatus(marketId, timestamp, orderId, userId, OrderStatusType.CANCELLED,
+            0, 0, 0, isBuy, omsOrderId, OrderRejectReason.NONE);
+    }
+
+    /**
+     * The omsOrderId of a leg resting on a book. Every resting leg has one: a CREATE (omsOrderId = idHigh &gt;= 1,
+     * rule B1) and an amend replacement map the leg before it can rest, and a restore refuses an image whose
+     * resting legs and omsMap keys are not in bijection (R11). A miss is a broken invariant, not a pre-OMS order.
+     */
+    private long restingLegOms(long orderId) {
+        final long omsOrderId = legIndex.get(orderId);
+        if (omsOrderId == LegIndex.MISSING) {
+            throw new IllegalStateException("resting leg " + orderId + " without an omsMap entry");
+        }
+        return omsOrderId;
     }
 
     /**
@@ -1154,11 +1183,8 @@ public class Engine {
         OrderSide side = cmd.getOrderSide();
         boolean isBuy = (side == OrderSide.BID);
 
-        // Preserve omsOrderId before cancel removes the mapping
-        long omsOrderId = legIndex.get(oldOrderId);
-        if (omsOrderId == -1) {
-            omsOrderId = 0;
-        }
+        // Preserve omsOrderId before cancel removes the mapping (derivedOwnership: the leg rests here, mapped)
+        final long omsOrderId = restingLegOms(oldOrderId);
 
         // Loud-limits: validate the NEW price BEFORE cancelling the old order.
         // An invalid update must reject the update and leave the resting order intact.
@@ -1374,7 +1400,7 @@ public class Engine {
      */
     private void publishReplaceCancelStatus(int marketId, long timestamp, long orderId, long userId,
             boolean isBuy, long omsOrderId) {
-        if (applyingDurable && orderId == applyingOldOrderId) outcomeOldCancelled = true;
+        if (orderId == applyingOldOrderId) outcomeOldCancelled = true;
         if (eventPublisher == null) {
             return;
         }

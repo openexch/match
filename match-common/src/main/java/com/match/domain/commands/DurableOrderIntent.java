@@ -73,9 +73,9 @@ public record DurableOrderIntent(long idHigh, long idLow, long userId, long omsO
 
     /**
      * The identity causes of {@link #behaviourTwoCause(long, long, long, int)}, then
-     * the three TIF / amend causes in this order: TIF, amend reference, amend type. Behaviour-2 rules only:
-     * {@link #isValid} (the reader rule of both behaviours) is unchanged, so a behaviour-1 frame
-     * carrying any of these combinations still decodes and applies as before.
+     * the three TIF / amend causes in this order: TIF, amend reference, amend type. These are engine rules
+     * (B1, an INVALID outcome), not reader rules: {@link #isValid} (the reader rule) stays wider, so a frame
+     * carrying any of these combinations still decodes and is journaled INVALID rather than dropped as poison.
      */
     public static int behaviourTwoCause(long idHigh, long idLow, long omsOrderId, int kind, int type,
                                         int timeInForce, long expectedOldRemaining) {

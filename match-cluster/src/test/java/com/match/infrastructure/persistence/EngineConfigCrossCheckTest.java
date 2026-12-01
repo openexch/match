@@ -53,6 +53,23 @@ public class EngineConfigCrossCheckTest {
         return out;
     }
 
+    /**
+     * {@code image} (an empty-ledger image) with the identity block's wire ceiling set to {@code maxWireVersion},
+     * resealed: what a jar that decodes that ceiling wrote (this jar refuses such a genesis).
+     */
+    private static byte[] withRecordedCeiling(final byte[] image, final long maxWireVersion) {
+        final byte[] out = image.clone();
+        final org.agrona.concurrent.UnsafeBuffer b = new org.agrona.concurrent.UnsafeBuffer(out);
+        final int identity = out.length - SnapshotCodec.timeTrailerLength(out) - 21 - 41;
+        assertEquals("the identity block", 3, out[identity]);
+        assertEquals("the recorded ceiling", 13, b.getInt(identity + 13));
+        b.putInt(identity + 13, (int) maxWireVersion);
+        final java.util.zip.CRC32C crc = new java.util.zip.CRC32C();
+        crc.update(out, SnapshotCodec.ENVELOPE_HEADER_LENGTH, out.length - SnapshotCodec.ENVELOPE_HEADER_LENGTH);
+        b.putInt(SnapshotCodec.ENVELOPE_CRC_OFFSET, (int) crc.getValue());
+        return out;
+    }
+
     /** Run {@code r} with System.err captured; return what was printed. */
     private static String stderrOf(Runnable r) {
         final PrintStream prior = System.err;
@@ -77,12 +94,18 @@ public class EngineConfigCrossCheckTest {
         }
     }
 
+    /**
+     * A genesis above the jar's ceiling is INVALID, nothing bound, nothing halts (like a genesis at an unsupported
+     * behaviour); a BUMP above it after the genesis is replicated and halts this node (check (b)).
+     */
     @Test
     public void ceilingAboveJarHalts() {
         try (BehaviourTwoHarness h = BehaviourTwoHarness.configMode()) {
-            assertEquals(Decision.FRESH, h.apply(config(1, 2, G, 14, 50_000), 64L));
-            assertEquals(1, h.failFast.get());
-            assertTrue("record 5 NOT written for the FRESH", h.drain().isEmpty());
+            assertEquals(Decision.REJECTED_INVALID, h.apply(config(1, 2, G, 14, 50_000), 64L));
+            assertNull("nothing recorded", h.engine.getEngineConfig());
+            assertFalse("no identity", h.engine.meIdentity().isBound());
+            assertEquals("a deterministic refusal, not a node-local halt", 0, h.failFast.get());
+            assertTrue("record 5 NOT written", h.drain().isEmpty());
         }
         try (BehaviourTwoHarness h = BehaviourTwoHarness.configMode()) {
             h.apply(config(1, 2, G, 13, 50_000), 64L);
@@ -97,7 +120,7 @@ public class EngineConfigCrossCheckTest {
     @Test
     public void restoreOfUnsupportedBehaviourOrCeilingHaltsWithExit78() {
         final byte[] behaviourThree = withRecordedBehaviour(imageAt(config(1, 2, G, 13, 50_000)), 3);
-        final byte[] ceilingThirteen = imageAt(config(1, 2, G, 14, 50_000));
+        final byte[] ceilingThirteen = withRecordedCeiling(imageAt(config(1, 2, G, 13, 50_000)), 14);
         // (a restore runs into a fresh engine only: the production engine)
         for (byte[] img : new byte[][]{behaviourThree, ceilingThirteen}) {
             final LaunchModeServices.Service svc = new LaunchModeServices.Service(true);
@@ -113,7 +136,7 @@ public class EngineConfigCrossCheckTest {
 
     @Test
     public void severalFailingChecksHaltOnce() {
-        final byte[] img = withRecordedBehaviour(imageAt(config(1, 2, G, 14, 50_000)), 3); // (a) and (b)
+        final byte[] img = withRecordedBehaviour(withRecordedCeiling(imageAt(config(1, 2, G, 13, 50_000)), 14), 3); // (a), (b)
         final LaunchModeServices.Service node = new LaunchModeServices.Service(true);
         final String err = stderrOf(() -> node.restore(img));
         assertEquals("fail-fast at most once per entry point", 1, node.failFast.get());

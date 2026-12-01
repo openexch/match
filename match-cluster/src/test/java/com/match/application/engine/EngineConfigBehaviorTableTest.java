@@ -114,7 +114,7 @@ public class EngineConfigBehaviorTableTest {
             try (BehaviourTwoHarness h = BehaviourTwoHarness.configMode()) {
                 assertNotNull("structurally invalid: " + c.describe(), c.invalidReason());
                 assertEquals(c.describe(), REJECTED_INVALID, h.apply(c, 64L));
-                assertFalse("no engines", h.engine.hasEngines());
+                assertTrue("no engines", h.engine.getEngines().isEmpty());
                 assertNull("nothing recorded", h.engine.getEngineConfig());
                 assertFalse("no identity", h.engine.meIdentity().isBound());
                 assertTrue("nothing journaled", h.drain().isEmpty());
@@ -135,7 +135,7 @@ public class EngineConfigBehaviorTableTest {
         for (final long t : new long[] {1, 3}) {
             try (BehaviourTwoHarness h = BehaviourTwoHarness.configMode()) {
                 assertEquals("behaviour " + t, REJECTED_INVALID, h.apply(config(1, t, G, 13, 50_000), 64L));
-                assertFalse("no engines", h.engine.hasEngines());
+                assertTrue("no engines", h.engine.getEngines().isEmpty());
                 assertNull("nothing recorded", h.engine.getEngineConfig());
                 assertFalse("no identity", h.engine.meIdentity().isBound());
                 assertTrue("nothing journaled", h.drain().isEmpty());
@@ -148,6 +148,31 @@ public class EngineConfigBehaviorTableTest {
         }
     }
 
+    /**
+     * A genesis under a wire ceiling above what this jar decodes is INVALID with nothing bound, like a genesis at an
+     * unsupported behaviour (before, it bound the identity on every member and then every member exited 78). A
+     * BUMP above the jar after the genesis keeps its semantics (EngineConfigCrossCheckTest.ceilingAboveJarHalts).
+     */
+    @Test
+    public void genesisAboveTheJarCeilingIsInvalid() {
+        final long above = EngineConfigStateMachine.SUPPORTED_MAX_WIRE_VERSION + 1L;
+        try (BehaviourTwoHarness h = BehaviourTwoHarness.configMode()) {
+            assertEquals(REJECTED_INVALID, h.apply(config(1, 2, G, above, 50_000), 64L));
+            assertTrue("no engines", h.engine.getEngines().isEmpty());
+            assertNull("nothing recorded", h.engine.getEngineConfig());
+            assertFalse("no identity", h.engine.meIdentity().isBound());
+            assertTrue("still virgin", h.engine.isVirgin());
+            assertTrue("nothing journaled", h.drain().isEmpty());
+            assertEquals(1, h.sm.rejectCount());
+            assertEquals("a refused genesis is not a node-local failure", 0, h.failFast.get());
+            // Positive control: the jar's own ceiling is a genesis.
+            assertEquals(FRESH, h.apply(config(1, 2, G, EngineConfigStateMachine.SUPPORTED_MAX_WIRE_VERSION, 50_000),
+                    128L));
+            assertTrue(h.engine.meIdentity().isBound());
+            assertEquals(0, h.failFast.get());
+        }
+    }
+
     @Test
     public void genesisOnANonVirginEngineIsInvalid() {
         try (BehaviourTwoHarness h = BehaviourTwoHarness.configMode()) {
@@ -155,7 +180,7 @@ public class EngineConfigBehaviorTableTest {
             h.engine.setOrderIdGenerator(5);
             assertFalse(h.engine.isVirgin());
             assertEquals(REJECTED_INVALID, h.apply(fresh2(), 64L));
-            assertFalse("no engines", h.engine.hasEngines());
+            assertTrue("no engines", h.engine.getEngines().isEmpty());
             assertNull("nothing recorded", h.engine.getEngineConfig());
             assertFalse("no identity", h.engine.meIdentity().isBound());
             assertTrue("nothing journaled", h.drain().isEmpty());

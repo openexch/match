@@ -98,7 +98,7 @@
     </sbe:message>
 
     <!-- v12: command-id release (new, group of up to 48 entries, entry block 17). Served
-         under behaviour 2; before that the demuxer only counts it as unserved. -->
+         after the genesis; before it the demuxer refuses it (no ledger exists yet). -->
     <sbe:message name="ReleaseCommandIds" id="10" sinceVersion="12">
         <!-- The core dispatchSeq of the group's first entry, diagnostics only. -->
         <field name="releaseSeq" id="1" type="int64"/>

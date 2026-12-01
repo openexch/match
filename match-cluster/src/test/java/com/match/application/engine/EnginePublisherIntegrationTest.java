@@ -400,12 +400,15 @@ public class EnginePublisherIntegrationTest {
         // The 64-orders-per-level cap is a direct-index-book behavior; pin to that impl.
         Engine engine = engineWith("direct");
         // Construct the edge state directly: a resting ask at $61,000 AND a full
-        // bid level at $61,000 (reachable in production via snapshot restore).
+        // bid level at $61,000 (reachable in production via snapshot restore). Every resting
+        // leg is mapped in the omsMap, as a restore requires (R11 bijection).
         var market = engine.getEngine(MARKET_ID);
         market.addOrderNoMatch(900L, 900L, false, FixedPoint.fromDouble(61_000.0), FixedPoint.fromDouble(0.5));
+        engine.legIndex().put(900L, 900L);
         for (int i = 0; i < 64; i++) {
             market.addOrderNoMatch(1000L + i, 1000L + i, true,
                 FixedPoint.fromDouble(61_000.0), FixedPoint.fromDouble(1.0));
+            engine.legIndex().put(1000L + i, 1000L + i);
         }
         handler.events.clear();
 

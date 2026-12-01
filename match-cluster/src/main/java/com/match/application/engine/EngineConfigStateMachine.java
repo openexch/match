@@ -10,9 +10,15 @@ import com.match.infrastructure.Logger;
  * every DECISION reads ONLY the command's fields plus replicated state, so all replicas decide
  * identically. After the genesis the jar (supported behaviours, wire ceiling) never decides; it feeds
  * the node-local check, which either passes or removes THIS node via fail-fast (exit 78: a restart
- * cannot fix a jar). The one exception is the genesis row: a genesis records only a behaviour this jar
- * runs, so a genesis is run by members of one build. Engines are created only here, from the
- * replicated config: there is no launch mode.
+ * cannot fix a jar). Engines are created only here, from the replicated config: there is no launch mode.
+ *
+ * <p><b>The genesis reads the jar.</b> Row 2 records only a behaviour this jar runs
+ * ({@link #supportsBehaviour}) under a wire ceiling this jar decodes ({@link #SUPPORTED_MAX_WIRE_VERSION}); any
+ * other genesis is REJECTED_INVALID with nothing bound. That decision is deterministic only while every member
+ * runs the same jar: two builds that disagree on either value would split at the genesis position (one member
+ * FRESH, another INVALID). Rule: <b>a genesis is run by members of a single build</b>. The operator tool that
+ * sends the genesis config checks that every member reports the same build before it sends it; after the
+ * genesis, a mixed roll is safe because the jar never decides again.</p>
  *
  * <p><b>Decision table</b> (first match wins after row 0). This build runs behaviour 2 only; behaviour 1
  * is retired (v1.0.0 starts from a clean genesis), and the numbering of the rows is kept:</p>
@@ -21,8 +27,9 @@ import com.match.infrastructure.Logger;
  *       state: REJECTED_INVALID.</li>
  *   <li>(row 1, FRESH at behaviour 1, is retired.)</li>
  *   <li>none recorded: FRESH (engines from config, four recorded, identity bound, journalSeq 1
- *       consumed, record 5 FRESH), only at a behaviour this build runs and only on a virgin
- *       engine; any other behaviour (3 included) or a non-virgin engine is REJECTED_INVALID.</li>
+ *       consumed, record 5 FRESH), only at a behaviour this build runs, under a wire ceiling this build
+ *       decodes, and only on a virgin engine; any other behaviour (3 included), a ceiling above the jar or a
+ *       non-virgin engine is REJECTED_INVALID, nothing bound.</li>
  *   <li>(rows 3 to 7, the removed launch mode and a recorded behaviour 1, are retired.)</li>
  *   <li>R, {@code sameBehaviourTwoConfig}: DUPLICATE.</li>
  *   <li>R, cv &lt;= R.cv: STALE.</li>
@@ -126,14 +133,21 @@ public final class EngineConfigStateMachine {
             return reject(Decision.REJECTED_INVALID, invalid, null, incoming);
         }
 
-        final EngineConfigState recorded = engine.getEngineConfig();
         final long t = incoming.behaviorVersion;
 
-        if (recorded == null) {
-            // Row 2: the genesis creates the engines, on every member at this position.
+        if (!engine.configured()) {
+            // Row 2: the genesis creates the engines, on every member at this position. It reads the jar, so it
+            // is run by members of one build (class doc).
             if (!supportsBehaviour(t)) {
                 return reject(Decision.REJECTED_INVALID, "genesis at behaviour " + t + ": this build records"
                         + " only behaviour 2 at a genesis", null, incoming);
+            }
+            final String ceilingAboveJar = com.openexchange.cluster.WireCeiling.jarBelow(
+                    incoming.maxWireVersion, SUPPORTED_MAX_WIRE_VERSION, "order-schema");
+            if (ceilingAboveJar != null) {
+                return reject(Decision.REJECTED_INVALID, "genesis at maxWireVersion " + incoming.maxWireVersion
+                        + ": this build records a genesis only under a ceiling it decodes (" + ceilingAboveJar + ")",
+                        null, incoming);
             }
             if (!engine.isVirgin()) {
                 nonVirginGenesisCount++;
@@ -146,6 +160,7 @@ public final class EngineConfigStateMachine {
             return fresh(incoming);
         }
 
+        final EngineConfigState recorded = engine.getEngineConfig();
         if (recorded.sameBehaviourTwoConfig(incoming)) {
             return duplicate(recorded);
         }

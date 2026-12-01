@@ -9,6 +9,7 @@ import org.junit.Test;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
 
 /**
  * S4 T10 (R-C6): an image that carries order books and no engineConfig block (a legacy-mode image) is refused by
@@ -54,7 +55,7 @@ public class LegacySnapshotRefusedTest {
         assertEquals("one stop", 1, node.failFast.get());
         assertEquals("not the exit-78 seam: the recovery is a genesis, not a build", 0, node.failFastIncompatible.get());
         assertFalse(err.contains("orders dropped"));
-        assertFalse(node.engine().hasEngines());
+        assertTrue(node.engine().getEngines().isEmpty());
     }
 
     @Test
@@ -65,6 +66,6 @@ public class LegacySnapshotRefusedTest {
         final LaunchModeServices.Service node = new LaunchModeServices.Service(true);
         assertEquals(true, node.load(java.util.Arrays.copyOf(b.byteArray(), len)));
         assertEquals(0, node.failFast.get());
-        assertFalse(node.engine().hasEngines());
+        assertTrue(node.engine().getEngines().isEmpty());
     }
 }

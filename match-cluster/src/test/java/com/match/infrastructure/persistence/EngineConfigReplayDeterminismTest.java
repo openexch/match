@@ -115,7 +115,7 @@ public class EngineConfigReplayDeterminismTest {
         assertEquals(a.demuxer.preConfigOrderRejectCount(), b.demuxer.preConfigOrderRejectCount());
 
         // ...the books actually carry state (this test is not vacuous)...
-        assertTrue(a.engine.hasEngines());
+        assertFalse(a.engine.getEngines().isEmpty());
         assertFalse(a.engine.getEngine(1).isBidEmpty());
         assertFalse(a.engine.getEngine(3).isAskEmpty());
 

@@ -45,7 +45,12 @@ public class LogPositionGaugeTest {
 
     private static void assertGaugeFollowsLog(final boolean recordLogPosition) throws Exception {
         final MeStubCluster cluster = new MeStubCluster();
-        final AppClusteredService service = MeStubCluster.attach(new AppClusteredService(), cluster);
+        // An engine past its genesis (a behaviour-2 genesis through the state machine), so the order entries below
+        // are applied, not refused before a config.
+        final com.match.application.engine.Engine engine =
+                com.match.application.engine.TestEngines.withCompiledMarkets("array");
+        assertTrue("past the genesis", engine.configured());
+        final AppClusteredService service = MeStubCluster.attach(AppClusteredService.withEngine(engine), cluster);
         service.recordLogPosition = recordLogPosition;
         final Field timer = AppClusteredService.class.getDeclaredField("flushTimerScheduled");
         timer.setAccessible(true);
@@ -68,6 +73,8 @@ public class LogPositionGaugeTest {
                 frame.capacity(), next);
         seen[1] = gauge(server);
         requireMoved(seen[1], next.position());
+        assertEquals("both CREATEs applied and rest", 2, engine.legIndex().size());
+        assertEquals("both CREATEs recorded", 2, engine.ledgerV2().size());
 
         // A timer entry is a log entry too; its position comes from the cluster, as Aeron hands it.
         cluster.logPosition = next.position() + 4_096;

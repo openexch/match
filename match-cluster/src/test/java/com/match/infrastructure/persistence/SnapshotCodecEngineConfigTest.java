@@ -101,7 +101,7 @@ public class SnapshotCodecEngineConfigTest {
     @Test
     public void preGenesisConfigModeImageCarriesTheEnvelopeAndServes() {
         LaunchModeServices.Service source = new LaunchModeServices.Service(true);
-        assertFalse(source.engine().hasEngines());
+        assertTrue(source.engine().getEngines().isEmpty());
         ExpandableArrayBuffer b = new ExpandableArrayBuffer();
         int len = SnapshotCodec.serialize(source.engine(), 0L, b);
         assertEquals("pre-genesis image = envelope + 8 + 8 + 4 (numMarkets 0) + 8 + 4 + time trailer"
@@ -112,7 +112,7 @@ public class SnapshotCodecEngineConfigTest {
         LaunchModeServices.Service node = new LaunchModeServices.Service(true);
         assertTrue("the node serves the image", node.load(Arrays.copyOf(b.byteArray(), len)));
         assertEquals(0, node.failFast.get());
-        assertFalse(node.engine().hasEngines());
+        assertTrue(node.engine().getEngines().isEmpty());
     }
 
     /**
@@ -147,7 +147,7 @@ public class SnapshotCodecEngineConfigTest {
                 () -> SnapshotCodec.deserialize(new org.agrona.concurrent.UnsafeBuffer(image), 0, image.length, deferred));
         assertTrue(refused.getMessage(), refused.getMessage().startsWith(
                 "[SNAPSHOT] refused: an image without an engineConfig block must be virgin"));
-        assertFalse("no engines conjured from nothing", deferred.hasEngines());
+        assertTrue("no engines conjured from nothing", deferred.getEngines().isEmpty());
         assertTrue("nothing installed", deferred.isVirgin());
 
         LaunchModeServices.Service node = new LaunchModeServices.Service(true);

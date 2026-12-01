@@ -307,7 +307,7 @@ public class MeSessionAuthorityTest {
             assertEquals(0, r.demuxer.unauthorizedRejectCount());
             assertEquals(List.of(5L), served);
             assertNull(r.h.engine.getEngineConfig());
-            assertFalse(r.h.engine.hasEngines());
+            assertTrue(r.h.engine.getEngines().isEmpty());
             assertTrue(r.h.engine.isVirgin());
             assertArrayEquals(LaunchModeServices.stateWithoutLogTime(before),
                     LaunchModeServices.stateWithoutLogTime(r.snapshot())); // the log time alone moves

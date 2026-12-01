@@ -216,7 +216,7 @@ public class SnapshotIdentityBlockTest {
                     new UnsafeBuffer(behaviourOne), 0, behaviourOne.length, target)).getMessage();
             assertTrue(why, why.contains("refused: the image records behaviorVersion 1; behaviour 1 is retired"));
             assertTrue("refused before anything is installed", target.isVirgin());
-            assertFalse(target.hasEngines());
+            assertTrue(target.getEngines().isEmpty());
             assertEquals("not even the log time", 0L, target.logTime());
             assertRefused("meEpoch != genesisId", envelope(good, concat(concat(prefix, identityBlock(1, 2, 50_000, 13, G, G + 1, 2)), tail)));
             assertRefused("nextJournalSeq 1", envelope(good, concat(concat(prefix, identityBlock(1, 2, 50_000, 13, G, G, 1)), tail)));
