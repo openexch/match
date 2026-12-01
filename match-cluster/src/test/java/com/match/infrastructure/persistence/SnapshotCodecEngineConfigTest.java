@@ -16,7 +16,7 @@ import static org.junit.Assert.*;
 
 /**
  * Slice C: the snapshot's trailing engineConfig block. With NO config recorded (before the genesis) no config
- * block is written and the image must be virgin. Every image carries the durable envelope 4; a bare image and the
+ * block is written and the image must be virgin. Every image carries the durable envelope 5; a bare image and the
  * retired envelope 3 (behaviour 1) are refused.
  */
 public class SnapshotCodecEngineConfigTest {
@@ -95,7 +95,7 @@ public class SnapshotCodecEngineConfigTest {
     }
 
     /**
-     * A pre-genesis image (no engines, numMarkets 0, no config) is envelope 4 with the virgin body and the time
+     * A pre-genesis image (no engines, numMarkets 0, no config) is envelope 5 with the virgin body and the time
      * trailer only (no config, identity or ledger block), restores and serves.
      */
     @Test
@@ -107,7 +107,7 @@ public class SnapshotCodecEngineConfigTest {
         assertEquals("pre-genesis image = envelope + 8 + 8 + 4 (numMarkets 0) + 4 (omsMap 0) + time trailer"
                 + " (no book clocks)", 20 + 8 + 8 + 4 + 4 + SnapshotCodec.TIME_TRAILER_FIXED_LENGTH, len);
         assertEquals(SnapshotCodec.DURABLE_MAGIC, b.getLong(0));
-        assertEquals("envelope 4", SnapshotCodec.ENVELOPE_V4, b.getInt(8));
+        assertEquals("envelope 5", SnapshotCodec.ENVELOPE_V5, b.getInt(8));
 
         LaunchModeServices.Service node = new LaunchModeServices.Service(true);
         assertTrue("the node serves the image", node.load(Arrays.copyOf(b.byteArray(), len)));
@@ -139,7 +139,7 @@ public class SnapshotCodecEngineConfigTest {
         body.putLong(p, 2); p += 8; body.putLong(p, 101); p += 8;
         body.putLong(p, 300_000_000_000L); p += 8; body.putLong(p, 100_000_000L); p += 8;
         body.putInt(p, 0); p += 4;                        // omsMap count
-        final byte[] image = LaunchModeServices.envelopeV4(Arrays.copyOf(body.byteArray(), p));
+        final byte[] image = LaunchModeServices.envelopeV5(Arrays.copyOf(body.byteArray(), p));
 
         Engine deferred = Engine.deferredUntilConfig();
         IllegalStateException refused = assertThrows(IllegalStateException.class,

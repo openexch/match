@@ -33,7 +33,6 @@ import static org.junit.Assert.*;
 public class BehaviourTwoOnlyTest {
 
     private static final int FORWARDER = MeSessionAuthorityTest.FORWARDER;
-    private static final int GATEWAY = MeSessionAuthorityTest.GATEWAY;
     private static final int ADMIN = MeSessionAuthorityTest.ADMIN;
 
     // ---- before the genesis ----
@@ -53,14 +52,8 @@ public class BehaviourTwoOnlyTest {
                 assertTrue("nothing journaled", MeSessionAuthorityTest.applyAs(r, FORWARDER, new Entry(f, p += 128, p))
                         .isEmpty());
             }
-            // the legacy lane, from a gateway
-            for (final byte[] f : List.of(createOrder(100, 9001, 0, 59_000, 1), cancelOrder(100, 1),
-                    updateOrder(100, 1, 0, 58_000, 1))) {
-                assertTrue(MeSessionAuthorityTest.applyAs(r, GATEWAY, new Entry(f, p += 128, p)).isEmpty());
-            }
             assertEquals("every durable and release frame refused before the genesis", durable.size(),
                     r.demuxer.preConfigOrderRejectCount());
-            assertEquals(3, r.demuxer.legacyLaneRejectCount());
             assertEquals(0, r.demuxer.unauthorizedRejectCount());
             assertEquals(0, r.demuxer.decodeRejectCount());
             assertEquals(0, r.demuxer.applyErrorCount());
@@ -138,11 +131,13 @@ public class BehaviourTwoOnlyTest {
 
     // ---- images ----
 
-    /** The committed behaviour-1 image (the last build that ran behaviour 1 wrote it) never serves. */
+    /** An image under the behaviour-1 layout tag (envelope 3) never serves: a synthetic header on the committed image. */
     @Test
     public void aSnapshotRecordingBehaviourOneIsRefusedAndTheNodeNeverServes() throws Exception {
         final byte[] behaviourOne = Files.readAllBytes(
-                Path.of("src", "test", "resources", "snapshot-layouts", "match-envelope3-behaviour1.image"));
+                Path.of("src", "test", "resources", "snapshot-layouts", "match-envelope5-behaviour2.image"));
+        new org.agrona.concurrent.UnsafeBuffer(behaviourOne).putInt(SnapshotCodec.ENVELOPE_VERSION_OFFSET,
+                SnapshotCodec.ENVELOPE_V3);
         final LaunchModeServices.Service node = new LaunchModeServices.Service(true);
         final boolean[] served = new boolean[1];
         final String err = LaunchModeServices.stderrOf(() -> served[0] = node.load(behaviourOne));
@@ -162,13 +157,13 @@ public class BehaviourTwoOnlyTest {
         body.putLong(p, 1); p += 8;     // tradeIdGen
         body.putInt(p, 0); p += 4;      // no market
         body.putInt(p, 0); p += 4;      // empty omsMap
-        final byte[] virgin = LaunchModeServices.envelopeV4(java.util.Arrays.copyOf(body.byteArray(), p));
+        final byte[] virgin = LaunchModeServices.envelopeV5(java.util.Arrays.copyOf(body.byteArray(), p));
         final Engine restored = Engine.deferredUntilConfig();
         SnapshotCodec.deserialize(new org.agrona.concurrent.UnsafeBuffer(virgin), 0, virgin.length, restored);
         assertTrue("the virgin image restores", restored.isVirgin());
 
         body.putLong(8, 2);             // a trade id was allocated: state with no config to own it
-        final byte[] moved = LaunchModeServices.envelopeV4(java.util.Arrays.copyOf(body.byteArray(), p));
+        final byte[] moved = LaunchModeServices.envelopeV5(java.util.Arrays.copyOf(body.byteArray(), p));
         final Engine target = Engine.deferredUntilConfig();
         final String why = assertThrows(IllegalStateException.class, () -> SnapshotCodec.deserialize(
                 new org.agrona.concurrent.UnsafeBuffer(moved), 0, moved.length, target)).getMessage();

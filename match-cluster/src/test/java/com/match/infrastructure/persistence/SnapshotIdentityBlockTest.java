@@ -22,7 +22,7 @@ import static org.junit.Assert.*;
  * every reader refusal (behaviour 1 included, before anything is installed), the unsigned behaviour
  * version and the restore order.
  *
- * <p>A behaviour-2 image is envelope 4 and the identity block is
+ * <p>A behaviour-2 image is envelope 5 and the identity block is
  * followed by the ledger v2 block (marker 4, also when empty); the "withLedger" images record a
  * core-shaped CREATE {@code (9001, 0)} with {@code omsOrderId 9001}.</p>
  */
@@ -55,11 +55,11 @@ public class SnapshotIdentityBlockTest {
     private static final int IDENTITY_AND_EMPTY_LEDGER = 41 + 21;
 
     /**
-     * The body and the config block of an empty-ledger envelope-4 image: its blocks without the identity block and
+     * The body and the config block of an empty-ledger envelope-5 image: its blocks without the identity block and
      * the empty ledger v2 block that follow them (the bytes an identity block is placed after).
      */
     static byte[] body2(byte[] image) {
-        assertEquals("envelope 4", 4, envelopeVersion(image));
+        assertEquals("envelope 5", 5, envelopeVersion(image));
         final byte[] p = payload(image);
         assertEquals("the empty ledger v2 block ends the blocks", 4, p[p.length - 21]);
         assertEquals("the identity block precedes it", 3, p[p.length - IDENTITY_AND_EMPTY_LEDGER]);
@@ -68,7 +68,7 @@ public class SnapshotIdentityBlockTest {
 
     private static boolean enveloped(byte[] image) {
         final UnsafeBuffer b = new UnsafeBuffer(image);
-        return image.length >= 20 && b.getLong(0) < 0 && b.getInt(8) == 4
+        return image.length >= 20 && b.getLong(0) < 0 && b.getInt(8) == 5
                 && b.getInt(12) == image.length - 20;
     }
 
@@ -91,9 +91,9 @@ public class SnapshotIdentityBlockTest {
         return Arrays.copyOfRange(image, 20, image.length - SnapshotCodec.timeTrailerLength(image));
     }
 
-    /** Wrap {@code payload} in the durable envelope 4 (magic and log time taken from {@code magicSource}). */
+    /** Wrap {@code payload} in the durable envelope 5 (magic and log time taken from {@code magicSource}). */
     private static byte[] envelope(byte[] magicSource, byte[] payload) {
-        return envelope(magicSource, payload, 4);
+        return envelope(magicSource, payload, 5);
     }
 
     /** Wrap {@code payload} in the durable envelope {@code version}. */
@@ -150,7 +150,7 @@ public class SnapshotIdentityBlockTest {
         try (BehaviourTwoHarness two = at(fresh2(), false)) {
             final byte[] i2 = image(two);
             assertTrue("enveloped", enveloped(i2));
-            assertEquals("behaviour 2 is envelope 4", 4, envelopeVersion(i2));
+            assertEquals("behaviour 2 is envelope 5", 5, envelopeVersion(i2));
             final byte[] p2 = payload(i2);
             final byte[] b2 = body2(i2);
             assertEquals("payload = body and config block + 41-byte block + empty 21-byte ledger v2 block",

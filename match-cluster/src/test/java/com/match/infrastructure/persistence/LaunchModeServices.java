@@ -13,38 +13,10 @@ final class LaunchModeServices {
     }
 
     /**
-     * A hand-built v9 body (through the omsMap count) framed as the retired behaviour-1 writer framed it: the empty
-     * v1 ledger block, the time trailer (no book clocks, log time 0), then envelope 3 with its length and CRC32C.
-     * This build refuses every such image by its envelope version.
-     */
-    static byte[] envelopeV3(final byte[] body) {
-        final org.agrona.ExpandableArrayBuffer b = new org.agrona.ExpandableArrayBuffer();
-        int p = 20;
-        b.putBytes(p, body);
-        p += body.length;
-        b.putByte(p, (byte) 2);
-        b.putInt(p + 1, 1);
-        b.putInt(p + 5, 0);
-        p += 9;
-        b.putInt(p, 0); // the time trailer: no book clocks
-        p += 4;
-        b.putLong(p, 0L); // and log time 0
-        p += SnapshotCodec.LOG_TIME_LENGTH;
-        final byte[] payload = java.util.Arrays.copyOfRange(b.byteArray(), 20, p);
-        final java.util.zip.CRC32C crc = new java.util.zip.CRC32C();
-        crc.update(payload, 0, payload.length);
-        b.putLong(0, SnapshotCodec.DURABLE_MAGIC);
-        b.putInt(8, SnapshotCodec.ENVELOPE_V3);
-        b.putInt(12, payload.length);
-        b.putInt(16, (int) crc.getValue());
-        return java.util.Arrays.copyOf(b.byteArray(), p);
-    }
-
-    /**
      * A hand-built v9 body (through the omsMap count) framed as an image before the genesis: no config block, the
-     * time trailer (no book clocks, microseconds, log time 0), then envelope 4 with its length and CRC32C.
+     * time trailer (no book clocks, microseconds, log time 0), then envelope 5 with its length and CRC32C.
      */
-    static byte[] envelopeV4(final byte[] body) {
+    static byte[] envelopeV5(final byte[] body) {
         final org.agrona.ExpandableArrayBuffer b = new org.agrona.ExpandableArrayBuffer();
         int p = 20;
         b.putBytes(p, body);
@@ -59,7 +31,7 @@ final class LaunchModeServices {
         final java.util.zip.CRC32C crc = new java.util.zip.CRC32C();
         crc.update(payload, 0, payload.length);
         b.putLong(0, SnapshotCodec.DURABLE_MAGIC);
-        b.putInt(8, SnapshotCodec.ENVELOPE_V4);
+        b.putInt(8, SnapshotCodec.ENVELOPE_V5);
         b.putInt(12, payload.length);
         b.putInt(16, (int) crc.getValue());
         return java.util.Arrays.copyOf(b.byteArray(), p);

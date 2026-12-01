@@ -72,18 +72,19 @@ import java.util.Arrays;
  * the one it bound ({@link #clusterTimeUnit}), before anything is decoded, and the reader refuses an unknown code.
  * Aeron's snapshot marker carries the unit of Aeron's own snapshots; this byte makes our image say it too.</p>
  *
- * <p><b>One layout, envelope 4.</b> This build runs behaviour 2 only, so every image is envelope version 4: the
+ * <p><b>One layout, envelope 5.</b> This build runs behaviour 2 only, so every image is envelope version 5: the
  * positional body (omsMap section included), then, once a config is recorded, the config block, the identity block
  * and the ledger v2 block (marker 4, also when empty), then the time trailer. Before the genesis the image is the
  * body and the trailer only, and it must be virgin (no market, no order, an empty omsMap, both id generators at 1,
  * no book clock); only the log time may have moved. The reader checks R1-R11 (R11: the omsMap
- * keys and the resting legs are in bijection). Envelopes 1 to 3 are retired: envelope 3 was the behaviour-1 layout
- * (ledger v1), so an image claiming behaviour 1 is refused by its envelope version before anything is decoded, and
- * an identity block naming behaviour 1 is refused before anything is installed.</p>
+ * keys and the resting legs are in bijection). Envelopes 1 to 4 are retired and refused by their envelope version
+ * before anything is decoded: envelope 3 was the behaviour-1 layout (ledger v1), envelope 4 the same body as
+ * envelope 5 with a time trailer that has no cluster time unit byte. An identity block naming behaviour 1 is refused
+ * before anything is installed.</p>
  *
  * <pre>
  *   Durable envelope (always; a payload without it is refused):
- *   [DURABLE_MAGIC : long][envelope version : int = 4][payload length : int][CRC32C : int][payload]</pre>
+ *   [DURABLE_MAGIC : long][envelope version : int = 5][payload length : int][CRC32C : int][payload]</pre>
  *
  * <p><b>Layouts.</b> The envelope version names the image's layout. {@link #LAYOUTS} is the set this build
  * carries; it refuses every other version by name. The layout it WRITES is the one the recorded behaviour version
@@ -115,14 +116,16 @@ public final class SnapshotCodec {
     static final int IDENTITY_BLOCK_LENGTH = 1 + 4 + 4 + 4 + 4 + 8 + 8 + 8;
     /**
      * Retired envelope versions: 1 = behaviour 1 (ledger v1), 2 = behaviour >= 2 (ledger v2), both without the
-     * log time; 3 = the envelope-1 body + log time (behaviour 1, retired with it).
+     * log time; 3 = the envelope-1 body + log time (behaviour 1, retired with it); 4 = the envelope-2 body + a time
+     * trailer without the cluster time unit byte (the layout before cluster time in microseconds).
      */
     static final int ENVELOPE_V1 = 1;
     static final int ENVELOPE_V2 = 2;
     static final int ENVELOPE_V3 = 3;
-    /** The envelope version this build writes and reads: the envelope-2 body + the time trailer. */
     static final int ENVELOPE_V4 = 4;
-    /** The log time, the last field of an envelope-4 payload. */
+    /** The envelope version this build writes and reads: the envelope-2 body + the time trailer with its unit byte. */
+    static final int ENVELOPE_V5 = 5;
+    /** The log time, the last field of an envelope-5 payload. */
     static final int LOG_TIME_LENGTH = 8;
     /** The cluster time unit byte, just before the log time. */
     static final int CLUSTER_TIME_UNIT_LENGTH = 1;
@@ -168,13 +171,14 @@ public final class SnapshotCodec {
     }
 
     /**
-     * The layouts this build carries: envelope 4, written from behaviour 2 on (and before the genesis). Envelope 3
-     * (the behaviour-1 layout) and envelopes 1 and 2 (the bodies without the log time) are retired at this clean
-     * genesis. A next layout joins as the current one with the behaviour version that adopts it; envelope 4 then
-     * becomes the previous one.
+     * The layouts this build carries: envelope 5, written from behaviour 2 on (and before the genesis). Envelope 4
+     * (the trailer without the unit byte), envelope 3 (the behaviour-1 layout) and envelopes 1 and 2 (the bodies
+     * without the log time) are retired at this clean genesis. A next layout joins as the current one with the
+     * behaviour version that adopts it; envelope 5 then becomes the previous one.
      */
     public static final SnapshotLayouts<Layout> LAYOUTS = SnapshotLayouts.<Layout>of("matching snapshot")
-            .current(ENVELOPE_V4, ENVELOPE_V4, 2L, envelope(ENVELOPE_V4))
+            .current(ENVELOPE_V5, ENVELOPE_V5, 2L, envelope(ENVELOPE_V5))
+            .retired(ENVELOPE_V4, ENVELOPE_V4)
             .retired(ENVELOPE_V3, ENVELOPE_V3)
             .retired(ENVELOPE_V2, ENVELOPE_V2)
             .retired(ENVELOPE_V1, ENVELOPE_V1)
@@ -361,8 +365,8 @@ public final class SnapshotCodec {
         // genesis NOTHING is written here (the image is the virgin body and the trailer).
         // Markets are already normalized (marketId-ascending) in EngineConfigState, so these
         // bytes are deterministic across replicas and across serialize passes.
-        if (envelopeVersion != ENVELOPE_V4) {
-            throw new IllegalStateException("[SNAPSHOT] this build writes envelope 4 only, not " + envelopeVersion);
+        if (envelopeVersion != ENVELOPE_V5) {
+            throw new IllegalStateException("[SNAPSHOT] this build writes envelope 5 only, not " + envelopeVersion);
         }
         final com.match.application.engine.EngineConfigState config = engine.getEngineConfig();
         if (config != null) {
@@ -505,7 +509,7 @@ public final class SnapshotCodec {
                     + "): refusing a bare or foreign snapshot image");
         }
         final int envelopeVersion = src.getInt(offset + ENVELOPE_VERSION_OFFSET);
-        if (envelopeVersion != expectedEnvelopeVersion || envelopeVersion != ENVELOPE_V4
+        if (envelopeVersion != expectedEnvelopeVersion || envelopeVersion != ENVELOPE_V5
                 || src.getInt(offset + ENVELOPE_LENGTH_OFFSET) != length - ENVELOPE_HEADER_LENGTH)
             throw new IllegalStateException("Unsupported/truncated durable snapshot");
         {
@@ -576,7 +580,7 @@ public final class SnapshotCodec {
         // keys strictly ascending and its values >= 1; the bijection with the resting legs is checked once the books
         // are restored.
         if (end - pos < 4) {
-            throw new IllegalStateException("[SNAPSHOT] R11: envelope 4 without the omsMap section (corrupt snapshot)");
+            throw new IllegalStateException("[SNAPSHOT] R11: envelope 5 without the omsMap section (corrupt snapshot)");
         }
         final int omsMapCount = src.getInt(pos);
         pos += 4;
@@ -616,7 +620,7 @@ public final class SnapshotCodec {
                     offset + length - originalOffset, false, false);
         }
         if (src.getByte(pos) != 1) {
-            throw new IllegalStateException("[SNAPSHOT] envelope 4: byte " + src.getByte(pos) + " where the"
+            throw new IllegalStateException("[SNAPSHOT] envelope 5: byte " + src.getByte(pos) + " where the"
                     + " engineConfig block (marker 1) or the end of the blocks must be (corrupt snapshot)");
         }
         pos += 1;
@@ -650,7 +654,7 @@ public final class SnapshotCodec {
         }
         // The identity block directly follows the config block, always.
         if (!(pos + 1 <= end && src.getByte(pos) == IDENTITY_MARKER)) {
-            throw new IllegalStateException("[SNAPSHOT] envelope 4 without the identity block (marker 3)"
+            throw new IllegalStateException("[SNAPSHOT] envelope 5 without the identity block (marker 3)"
                     + " after the config block (corrupt snapshot)");
         }
         if (end - pos < IDENTITY_BLOCK_LENGTH) {

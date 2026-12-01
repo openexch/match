@@ -89,6 +89,11 @@ public class AeronGateway implements EgressListener, AutoCloseable {
     // Stats tracking
     private volatile long keepAliveCount = 0;
     private volatile long egressMessageCount = 0;
+    // Egress frames of another schema or of a version outside [MIN_EGRESS_SCHEMA_VERSION, SCHEMA_VERSION]: dropped
+    // before any body decode.
+    private volatile long egressSchemaDrops = 0;
+    /** The lowest order-schema version this gateway decodes: 13, the clean genesis (no earlier ME speaks to it). */
+    static final int MIN_EGRESS_SCHEMA_VERSION = 13;
     private volatile long lastStatsLogMs = 0;
     private static final long STATS_LOG_INTERVAL_MS = 10_000;
 
@@ -108,6 +113,7 @@ public class AeronGateway implements EgressListener, AutoCloseable {
 
     // match#33: /metrics reads — volatile fields, safe from any thread.
     public long getEgressMessageCount() { return egressMessageCount; }
+    public long getEgressSchemaDrops() { return egressSchemaDrops; }
 
     public long getEgressAgeMs() { return System.currentTimeMillis() - lastEgressMessageMs; }
 
@@ -582,6 +588,16 @@ public class AeronGateway implements EgressListener, AutoCloseable {
 
         headerDecoder.wrap(buffer, offset);
         int templateId = headerDecoder.templateId();
+        if (!supportedHeader(headerDecoder)) {
+            final long n = ++egressSchemaDrops;
+            if (n == 1 || n % 1000 == 0) {
+                System.out.println("EGRESS DROP (schema): schemaId=" + headerDecoder.schemaId() + " version="
+                        + headerDecoder.version() + " templateId=" + templateId + "; this gateway decodes schemaId="
+                        + MessageHeaderDecoder.SCHEMA_ID + " versions " + MIN_EGRESS_SCHEMA_VERSION + ".."
+                        + MessageHeaderDecoder.SCHEMA_VERSION + "; egressSchemaDrops=" + n);
+            }
+            return;
+        }
 
         // Debug: log first few egress messages
         if (egressMessageCount <= 5) {
@@ -694,5 +710,12 @@ public class AeronGateway implements EgressListener, AutoCloseable {
         CloseHelper.quietClose(mediaDriver);
         cluster = null;
         mediaDriver = null;
+    }
+
+    /** True when the frame is this schema at a version this gateway decodes. */
+    static boolean supportedHeader(final MessageHeaderDecoder header) {
+        return header.schemaId() == MessageHeaderDecoder.SCHEMA_ID
+                && header.version() >= MIN_EGRESS_SCHEMA_VERSION
+                && header.version() <= MessageHeaderDecoder.SCHEMA_VERSION;
     }
 }

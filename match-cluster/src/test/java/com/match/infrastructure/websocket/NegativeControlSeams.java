@@ -8,7 +8,7 @@ import java.util.Arrays;
  * switched off for a run with {@code -Dmatch.test.disable=RULE[,RULE...]}; the tests then flip the
  * package-private seam field it names, which main code never writes. Rules: {@code RESNAPSHOT_ON_LEADER},
  * {@code RESNAPSHOT_BEFORE_IS_LEADER} (switches the withdrawn order ON), {@code RESTORE_REPUBLISH},
- * {@code EMPTY_BOOK_VERSION_GUARD}, {@code BOOK_CLUSTER_TIME}.
+ * {@code EMPTY_BOOK_VERSION_GUARD}, {@code BOOK_CLUSTER_TIME}, {@code WALL_CLOCK_MICROS}.
  */
 public final class NegativeControlSeams {
 
@@ -27,5 +27,6 @@ public final class NegativeControlSeams {
     public static void apply(final MarketPublisher p) {
         p.emptyBookVersionGuard = !off("EMPTY_BOOK_VERSION_GUARD");
         p.bookClusterTime = !off("BOOK_CLUSTER_TIME");
+        p.wallClockMicros = !off("WALL_CLOCK_MICROS");
     }
 }

@@ -74,5 +74,4 @@ public final class DurableLedgerProbe {
     public static long releaseNoop(Engine e) { return e.releaseNoopCount(); }
     public static long releaseLegLive(Engine e) { return e.releaseLegLiveCount(); }
     public static long releaseNoopFrames(Engine e) { return e.releaseNoopFrameCount(); }
-    public static long legacyLaneRejects(SbeDemuxer d) { return d.legacyLaneRejectCount(); }
 }

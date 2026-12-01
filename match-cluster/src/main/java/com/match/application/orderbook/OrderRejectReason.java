@@ -68,12 +68,7 @@ public final class OrderRejectReason {
      * a validity or crossing reject.
      */
     public static final int ORDER_NOT_FOUND = 10;
-    /**
-     * Reserved wire value: the legacy CreateOrder lane emitted it for an order that arrived before
-     * any EngineConfig. That lane is closed (behaviour 1 is retired) and nothing emits it now; the
-     * code stays reserved because reject codes are user-visible wire values.
-     */
-    public static final int ENGINE_NOT_CONFIGURED = 11;
+    // 11 is retired (ENGINE_NOT_CONFIGURED, emitted only by the removed legacy CreateOrder lane) and never reused.
     /**
      * The unfilled remainder of an IOC limit order, or of a market order that
      * exhausted the opposite book, was cancelled (never rested). Carried on the CANCELLED terminal.
@@ -113,7 +108,6 @@ public final class OrderRejectReason {
             case WOULD_CROSS: return "WOULD_CROSS";
             case NO_LIQUIDITY: return "NO_LIQUIDITY";
             case ORDER_NOT_FOUND: return "ORDER_NOT_FOUND";
-            case ENGINE_NOT_CONFIGURED: return "ENGINE_NOT_CONFIGURED";
             case IOC_REMAINDER: return "IOC_REMAINDER";
             case FOK_UNFILLABLE: return "FOK_UNFILLABLE";
             case BUDGET_EXHAUSTED: return "BUDGET_EXHAUSTED";

@@ -96,23 +96,8 @@ final class BehaviourTwoLog {
         return Arrays.copyOf(buffer.byteArray(), MessageHeaderEncoder.ENCODED_LENGTH + encoder.encodedLength());
     }
 
-    /** A legacy-lane UpdateOrder (template 3), LIMIT. */
-    static byte[] updateOrder(long userId, long orderId, int side, double price, double qty) {
-        final UnsafeBuffer buffer = new UnsafeBuffer(new byte[256]);
-        final UpdateOrderEncoder encoder = new UpdateOrderEncoder();
-        encoder.wrapAndApplyHeader(buffer, 0, new MessageHeaderEncoder())
-                .userId(userId)
-                .orderId(orderId)
-                .price(FixedPoint.fromDouble(price))
-                .quantity(FixedPoint.fromDouble(qty))
-                .marketId(BehaviourTwoHarness.MARKET)
-                .orderType(OrderType.LIMIT)
-                .orderSide(side == 0 ? OrderSide.BID : OrderSide.ASK);
-        return Arrays.copyOf(buffer.byteArray(), MessageHeaderEncoder.ENCODED_LENGTH + encoder.encodedLength());
-    }
-
     /**
-     * A v12 DurableOrderCommand (template 9, block 80) with a core-shaped id:
+     * A DurableOrderCommand (template 9, block 80) with a core-shaped id:
      * {@code commandIdHigh = omsOrderId} and {@code commandIdLow = attempt << 2 | kind}, the way the
      * core mints it. {@code attempt} is the caller's per-command number; distinct (omsOrderId,
      * attempt) pairs are distinct ids, equal ones are the same id.
@@ -128,7 +113,7 @@ final class BehaviourTwoLog {
         return (attempt << 2) | kind;
     }
 
-    /** A v12 DurableOrderCommand with every field explicit (fixed-point price/qty/budget). */
+    /** A DurableOrderCommand with every field explicit (fixed-point price/qty/budget). */
     static byte[] durableRaw(long idHigh, long idLow, int kind, long userId, long omsOrderId, long oldOrderId,
                              int side, long price, long qty, long budget, int orderType, int tif,
                              long expectedOldRemaining) {
@@ -177,29 +162,28 @@ final class BehaviourTwoLog {
         return durable(attempt, 0, userId, omsOrderId, 0L, side, price, qty, 0, 0L);
     }
 
-    /** A legacy-lane CreateOrder (template 1), LIMIT. */
-    static byte[] createOrder(long userId, long omsOrderId, int side, double price, double qty) {
-        final UnsafeBuffer buffer = new UnsafeBuffer(new byte[256]);
-        final CreateOrderEncoder encoder = new CreateOrderEncoder();
-        encoder.wrapAndApplyHeader(buffer, 0, new MessageHeaderEncoder())
-                .userId(userId)
-                .price(FixedPoint.fromDouble(price))
-                .quantity(FixedPoint.fromDouble(qty))
-                .marketId(BehaviourTwoHarness.MARKET)
-                .orderType(OrderType.LIMIT)
-                .orderSide(side == 0 ? OrderSide.BID : OrderSide.ASK)
-                .omsOrderId(omsOrderId);
-        return Arrays.copyOf(buffer.byteArray(), MessageHeaderEncoder.ENCODED_LENGTH + encoder.encodedLength());
+    /**
+     * The retired ingress template ids: 1 CreateOrder, 2 CancelOrder, 3 UpdateOrder (the legacy lane) and 28
+     * JournalCommandOutcome. None is in the schema any more; a frame naming one is an unknown-template drop.
+     */
+    static final int[] RETIRED_TEMPLATES = {1, 2, 3, 28};
+
+    /** A frame of {@code templateId} with this build's schema id and version and a zero 37-byte root block. */
+    static byte[] retiredTemplate(int templateId) {
+        final int block = 37;
+        final UnsafeBuffer buffer = new UnsafeBuffer(new byte[MessageHeaderEncoder.ENCODED_LENGTH + block]);
+        new MessageHeaderEncoder().wrap(buffer, 0).blockLength(block).templateId(templateId)
+                .schemaId(MessageHeaderEncoder.SCHEMA_ID).version(MessageHeaderEncoder.SCHEMA_VERSION);
+        return buffer.byteArray();
     }
 
-    static byte[] cancelOrder(long userId, long orderId) {
-        final UnsafeBuffer buffer = new UnsafeBuffer(new byte[256]);
-        final CancelOrderEncoder encoder = new CancelOrderEncoder();
-        encoder.wrapAndApplyHeader(buffer, 0, new MessageHeaderEncoder());
-        encoder.userId(userId);
-        encoder.orderId(orderId);
-        encoder.marketId(BehaviourTwoHarness.MARKET);
-        return Arrays.copyOf(buffer.byteArray(), MessageHeaderEncoder.ENCODED_LENGTH + encoder.encodedLength());
+    /** One frame of every retired template id, in {@link #RETIRED_TEMPLATES} order. */
+    static List<byte[]> retiredTemplates() {
+        final List<byte[]> out = new ArrayList<>();
+        for (int t : RETIRED_TEMPLATES) {
+            out.add(retiredTemplate(t));
+        }
+        return out;
     }
 
     /**

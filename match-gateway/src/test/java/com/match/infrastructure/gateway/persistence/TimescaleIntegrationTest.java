@@ -128,7 +128,7 @@ public class TimescaleIntegrationTest {
         double price = 100.0;
         for (int i = 0; i < offsets.length; i++) {
             price += (i % 3 == 0) ? 7.5 : -3.25;         // ups and downs for high/low coverage
-            // Mix of buy-taker / sell-taker / unknown (pre-v5) sides
+            // Mix of buy-taker / sell-taker / null sides (the column is nullable)
             Boolean side = (i % 3 == 0) ? Boolean.TRUE : (i % 3 == 1) ? Boolean.FALSE : null;
             trades.add(new TestTrade(1, price, 0.5 + (i % 4) * 0.25, 1 + (i % 3), base + offsets[i], side));
         }

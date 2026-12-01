@@ -127,6 +127,26 @@ public class MeEpochHelloTest {
             }
             return epochs;
         }
+
+        /** The sentAtUs of every ClusterHeartbeat this session received. */
+        List<Long> heartbeatSentAts() {
+            final List<Long> sentAts = new ArrayList<>();
+            final MessageHeaderDecoder h = new MessageHeaderDecoder();
+            for (byte[] frame : offered) {
+                final UnsafeBuffer b = new UnsafeBuffer(frame);
+                h.wrap(b, 0);
+                if (h.templateId() == ClusterHeartbeatDecoder.TEMPLATE_ID) {
+                    sentAts.add(new ClusterHeartbeatDecoder().wrapAndApplyHeader(b, 0, new MessageHeaderDecoder()).sentAtUs());
+                }
+            }
+            return sentAts;
+        }
+    }
+
+    /** The wall clock in epoch microseconds, read apart from the service (a millisecond stamp falls far below). */
+    private static long wallUs() {
+        final java.time.Instant now = java.time.Instant.now();
+        return Math.addExact(Math.multiplyExact(now.getEpochSecond(), 1_000_000L), now.getNano() / 1_000L);
     }
 
     private static byte[] g1Image() {
@@ -151,6 +171,32 @@ public class MeEpochHelloTest {
         assertEquals("one heartbeat with the recorded epoch within 2 flushes", List.of(G), leader.session.heartbeatEpochs());
         assertEquals(1, leader.s.epochHelloSentCount());
         assertEquals(0, leader.s.epochHelloPendingCount());
+    }
+
+    /**
+     * Both production heartbeat sites stamp sentAtUs with the wall clock in epoch microseconds: the epoch hello (the
+     * busy flush) and the keep-warm (the idle flush), decoded from the frames the session received. A millisecond
+     * stamp (System.currentTimeMillis) falls three orders of magnitude below the bracket.
+     */
+    @Test
+    public void bothHeartbeatSitesStampTheWallClockInMicroseconds() {
+        final Node leader = new Node(g1Image(), Cluster.Role.LEADER);
+        leader.open();
+        final long wall0 = wallUs();
+        leader.busyFlush(); // the epoch hello; the keep-warm is suppressed
+        assertEquals("the hello", 1, leader.session.heartbeatSentAts().size());
+        setLastEgressSendMs(leader.s, 0L); // no egress for longer than the keep-warm interval
+        leader.s.onTimerEvent(leader.s.currentFlushTimerId(), leader.cluster.time); // the keep-warm
+        final long wall1 = wallUs();
+        final List<Long> sentAts = leader.session.heartbeatSentAts();
+        assertEquals("the hello, then the keep-warm", 2, sentAts.size());
+        assertEquals("one of them is the hello", 1, leader.s.epochHelloSentCount());
+        final String[] site = {"epoch hello", "keep-warm"};
+        for (int i = 0; i < 2; i++) {
+            final long sentAt = sentAts.get(i);
+            assertTrue(site[i] + " sentAtUs = " + sentAt + " is the wall clock in epoch microseconds ["
+                    + wall0 + ", " + wall1 + "]", sentAt >= wall0 - 1_000 && sentAt <= wall1 + 1_000);
+        }
     }
 
     @Test

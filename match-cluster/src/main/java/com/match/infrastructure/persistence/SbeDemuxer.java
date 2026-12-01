@@ -18,10 +18,7 @@
 package com.match.infrastructure.persistence;
 
 import com.match.application.engine.Engine;
-import com.match.infrastructure.generated.CancelOrderDecoder;
-import com.match.infrastructure.generated.CreateOrderDecoder;
 import com.match.infrastructure.generated.MessageHeaderDecoder;
-import com.match.infrastructure.generated.UpdateOrderDecoder;
 import org.agrona.DirectBuffer;
 import org.agrona.concurrent.UnsafeBuffer;
 import java.nio.ByteOrder;
@@ -53,9 +50,9 @@ public class SbeDemuxer {
     // every other template is a counted drop. Same discipline as the reject counters.
     private long aboveCeilingInvalidCount;
     private long aboveCeilingDropCount;
-    // Legacy templates 1/2/3, refused always (behaviour 1, their only lane, is retired). Same
-    // discipline as the reject counters (service thread only, not replicated).
-    private long legacyLaneRejectCount;
+    // Frames whose template id this build does not serve on ingress (retired ids such as 1-3 and
+    // 28, egress-only ids, anything unknown). Same discipline as the reject counters.
+    private long unknownTemplateDropCount;
     // Frames refused by the session-class rows R1-R4. Same discipline.
     private long unauthorizedRejectCount;
 
@@ -103,12 +100,6 @@ public class SbeDemuxer {
                 return com.match.infrastructure.generated.EngineConfigDecoder.BLOCK_LENGTH;
             case com.match.infrastructure.generated.ReleaseCommandIdsDecoder.TEMPLATE_ID:
                 return com.match.infrastructure.generated.ReleaseCommandIdsDecoder.BLOCK_LENGTH;
-            case CreateOrderDecoder.TEMPLATE_ID:
-                return CreateOrderDecoder.BLOCK_LENGTH;
-            case CancelOrderDecoder.TEMPLATE_ID:
-                return CancelOrderDecoder.BLOCK_LENGTH;
-            case UpdateOrderDecoder.TEMPLATE_ID:
-                return UpdateOrderDecoder.BLOCK_LENGTH;
             case com.match.infrastructure.generated.RequestOpenOrdersSnapshotDecoder.TEMPLATE_ID:
                 return com.match.infrastructure.generated.RequestOpenOrdersSnapshotDecoder.BLOCK_LENGTH;
             default:
@@ -345,14 +336,6 @@ public class SbeDemuxer {
                     }
                     dispatchDurable(d, version, timeInForce, expectedOldRemaining, aboveCeiling, timestamp);
                     break;
-                case CreateOrderDecoder.TEMPLATE_ID:
-                case CancelOrderDecoder.TEMPLATE_ID:
-                case UpdateOrderDecoder.TEMPLATE_ID:
-                    // The legacy lane: refused before and after the genesis (behaviour 1, the only
-                    // behaviour that served it, is retired).
-                    refuseLegacyLane();
-                    break;
-
                 case com.match.infrastructure.generated.RequestOpenOrdersSnapshotDecoder.TEMPLATE_ID:
                     // P1.2 (match#31): logged command; deterministic across replicas
                     // (no state mutation — only the leader emits the egress reply).
@@ -382,7 +365,9 @@ public class SbeDemuxer {
                     break;
 
                 default:
-                    // Unknown message - ignore in hot path
+                    // A template this build does not serve on ingress: counted, logged, dropped on
+                    // every member alike (no mutation, journal or egress).
+                    dropUnknownTemplate();
                     break;
             }
         } catch (final RuntimeException | Error failure) {
@@ -499,16 +484,12 @@ public class SbeDemuxer {
 
     /**
      * Session-class rows R1-R4 (R0 is the service's halt; R5 and R7 fall through to the existing paths;
-     * R6, any other template id, is ignored by the switch as before). Codes are {@code ClusterSessionClass}
+     * R6, any other template id, falls to the counted unknown-template drop). Codes are {@code ClusterSessionClass}
      * values: 1 GATEWAY, 2 FORWARDER, 4 ADMIN, 7 REPLICA; 3, 5 and 6 are never minted by the ME key table and
      * authorise nothing under R2-R4. Allocation-free.
      */
     private boolean authorised(final int classCode, final int templateId) {
         switch (templateId) {
-            case CreateOrderDecoder.TEMPLATE_ID:
-            case CancelOrderDecoder.TEMPLATE_ID:
-            case UpdateOrderDecoder.TEMPLATE_ID:
-                return classCode > 0 && classCode != CLASS_REPLICA; // R1; then the legacy-lane refusal
             case com.match.infrastructure.generated.EngineConfigDecoder.TEMPLATE_ID:
                 return classCode == CLASS_ADMIN; // R1, R2: every state
             case com.match.infrastructure.generated.DurableOrderCommandDecoder.TEMPLATE_ID:
@@ -523,7 +504,7 @@ public class SbeDemuxer {
                 }
                 return classCode == CLASS_FORWARDER || classCode == CLASS_ADMIN; // R4
             default:
-                return true; // R6: not served, ignored by the switch, every class
+                return true; // R6: not served, the switch's counted unknown-template drop, every class
         }
     }
 
@@ -548,17 +529,17 @@ public class SbeDemuxer {
     }
 
     /** Counted, rate-limited log, no mutation, no egress, no journal. */
-    private void refuseLegacyLane() {
-        final long n = ++legacyLaneRejectCount;
+    private void dropUnknownTemplate() {
+        final long n = ++unknownTemplateDropCount;
         if (shouldLogReject(n)) {
-            System.err.println("INGRESS REFUSED (legacy lane closed): templateId="
-                    + headerDecoder.templateId() + "; legacyLaneRejects=" + n);
+            System.err.println("INGRESS DROP (unknown template): templateId="
+                    + headerDecoder.templateId() + " is not served on ingress; unknownTemplateDrops=" + n);
         }
     }
 
-    /** Scrapeable (match_legacy_lane_rejects_total): legacy templates 1/2/3, refused always. */
-    public long legacyLaneRejectCount() {
-        return legacyLaneRejectCount;
+    /** Scrapeable (match_ingress_unknown_template_drops_total): frames of a template not served on ingress. */
+    public long unknownTemplateDropCount() {
+        return unknownTemplateDropCount;
     }
 
     /** A counted decode drop decided without an exception (same counter and log as the catch path). */

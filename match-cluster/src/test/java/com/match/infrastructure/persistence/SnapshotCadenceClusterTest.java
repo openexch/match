@@ -1,11 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 package com.match.infrastructure.persistence;
 
-import com.match.domain.FixedPoint;
-import com.match.infrastructure.generated.CreateOrderEncoder;
-import com.match.infrastructure.generated.MessageHeaderEncoder;
-import com.match.infrastructure.generated.OrderSide;
-import com.match.infrastructure.generated.OrderType;
 import io.aeron.cluster.ClusteredMediaDriver;
 import io.aeron.cluster.RecordingLog;
 import io.aeron.cluster.client.AeronCluster;
@@ -49,7 +44,6 @@ public class SnapshotCadenceClusterTest {
     private static final int SEGMENT_LENGTH = 64 * 1024;
 
     private static final int PORT_BASE = 29000 + (int) (Math.random() * 10000);
-    private static final int BTC_MARKET = 1;
     private static final long TIMEOUT_MS = 90_000;
 
     private static ClusteredMediaDriver clusteredMediaDriver;
@@ -60,8 +54,6 @@ public class SnapshotCadenceClusterTest {
     private static File clusterDir;
     private static File archiveDir;
 
-    private static final MessageHeaderEncoder headerEncoder = new MessageHeaderEncoder();
-    private static final CreateOrderEncoder createOrderEncoder = new CreateOrderEncoder();
 
     @BeforeClass
     public static void startCluster() throws Exception {
@@ -153,7 +145,7 @@ public class SnapshotCadenceClusterTest {
     public void theClusterSnapshotsAndReclaimsItsOwnLogWithNoAdminProcess() throws Exception {
         // Enough log to leave several whole segments behind the snapshot.
         for (int i = 0; i < 4000; i++) {
-            sendOrder(1000L + i);
+            sendLogEntry();
         }
 
         final long snapshotPosition = awaitSnapshot();
@@ -176,7 +168,7 @@ public class SnapshotCadenceClusterTest {
                         + " (snapshot at " + snapshotPosition + ") - the engine took a snapshot "
                         + "but nothing purged the log below it");
             }
-            sendOrder(9_000_000L);
+            sendLogEntry();
             Thread.sleep(200);
         }
 
@@ -197,7 +189,7 @@ public class SnapshotCadenceClusterTest {
             }
             // Traffic keeps the log growing past the threshold even if the first
             // burst was consumed before the cadence evaluated.
-            sendOrder(8_000_000L);
+            sendLogEntry();
             Thread.sleep(250);
         }
         return -1;
@@ -209,17 +201,10 @@ public class SnapshotCadenceClusterTest {
         }
     }
 
-    private static void sendOrder(final long userId) {
-        final UnsafeBuffer buffer = new UnsafeBuffer(new byte[256]);
-        createOrderEncoder.wrapAndApplyHeader(buffer, 0, headerEncoder);
-        createOrderEncoder.userId(userId);
-        createOrderEncoder.price(FixedPoint.fromDouble(100_000.0));
-        createOrderEncoder.quantity(FixedPoint.fromDouble(0.001));
-        createOrderEncoder.marketId(BTC_MARKET);
-        createOrderEncoder.orderType(OrderType.LIMIT);
-        createOrderEncoder.orderSide(OrderSide.BID);
-
-        final int length = MessageHeaderEncoder.ENCODED_LENGTH + CreateOrderEncoder.BLOCK_LENGTH;
+    /** One log entry: a retired template, which the engine drops (counted); the log grows all the same. */
+    private static void sendLogEntry() {
+        final UnsafeBuffer buffer = new UnsafeBuffer(BehaviourTwoLog.retiredTemplate(1));
+        final int length = buffer.capacity();
         final long deadline = System.currentTimeMillis() + 5000;
         while (client.offer(buffer, 0, length) < 0) {
             Thread.yield();

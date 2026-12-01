@@ -222,20 +222,15 @@ public class GatewayStateManagerSbeTest {
     }
 
     @Test
-    public void testOnBookSnapshot_LegacyVersionZero_AppliedUnconditionally() {
-        // match#95 regression: a pre-v4 upstream never sends a bookVersion (mixed-version rolling
-        // update), so the fallback-computed version (max(bidVersion, askVersion)) can be numerically
-        // LOWER on a later legacy snapshot than an earlier one without meaning anything is stale.
-        // The guard must not engage when the incoming message carries no real bookVersion — dropping
-        // legacy snapshots would freeze the book forever.
+    public void testOnBookSnapshot_VersionZero_AppliedUnconditionally() {
+        // S2: a snapshot without a book version (bookVersion 0) is never guarded; its version falls back to
+        // max(bidVersion, askVersion), which can be LOWER on a later such snapshot without meaning anything is stale.
         encodeAndProcessBookSnapshot(1, 12345L, 100, 100, 0L,
             new long[][]{{fp(100.0), fp(5.0), 3}},
             new long[][]{{fp(101.0), fp(8.0), 2}}
         );
         assertEquals(100L, manager.getOrderBook(1).getVersion());
 
-        // Later legacy snapshot with a lower per-side version (bookVersion still absent/0) —
-        // today's apply-unconditionally behavior must be preserved.
         encodeAndProcessBookSnapshot(1, 12346L, 1, 1, 0L,
             new long[][]{{fp(50.0), fp(2.0), 1}},
             new long[][]{{fp(51.0), fp(1.0), 1}}
@@ -352,23 +347,15 @@ public class GatewayStateManagerSbeTest {
     }
 
     @Test
-    public void testOnTradesBatch_PreV5Header_SideOmitted() {
-        // Mixed-version rolling update: a v4 (pre-takerSide) upstream. Encode a
-        // v5 message, then stamp the header's version back to 4 — the decoder
-        // must return OrderSide.NULL_VAL for takerSide while price/quantity/
-        // timestamp still parse, and the gateway must omit "side".
-        encodeAndProcessTradesBatchWithHeaderVersion(1, System.currentTimeMillis(),
-            new long[][]{{fp(123.0), fp(2.0), 4, 98_765_000L}}, // clusterTimeUs: 98765 ms
-            new OrderSide[]{OrderSide.BID},
-            4
+    public void testOnTradesBatch_NoTakerSide_BatchRefusedWhole() {
+        // Every trade names its taker side; a batch where one entry does not (NULL_VAL) is malformed and refused
+        // before any entry is applied: nothing stored, no ticker change.
+        encodeAndProcessTradesBatch(1, System.currentTimeMillis(),
+            new long[][]{{fp(123.0), fp(2.0), 4, 98_765_000L}, {fp(124.0), fp(1.0), 1, 98_766_000L}},
+            new OrderSide[]{OrderSide.BID, OrderSide.NULL_VAL}
         );
-
-        assertEquals(1, manager.getTrades().getCount());
-        String json = manager.getRecentTradesJson(10);
-        assertFalse("pre-v5 upstream must not produce a side", json.contains("\"side\""));
-        assertTrue(json.contains("123.0"));   // price still parses
-        assertTrue(json, json.contains("\"timestamp\":98765")); // timestamp still parses, epoch ms in the JSON
-        assertTrue(json.contains("\"tradeCount\":4"));
+        assertEquals(0, manager.getTrades().getCount());
+        assertFalse(manager.getTrades().hasData());
     }
 
     // ==================== BookDelta ====================
@@ -597,8 +584,8 @@ public class GatewayStateManagerSbeTest {
     }
 
     /**
-     * Encode a BookSnapshot with an explicit bookVersion (the v4 monotonic version, match#95's
-     * staleness guard). {@code bookVersion == 0} means "not present" (pre-v4 upstream) — the encoder
+     * Encode a BookSnapshot with an explicit bookVersion (the monotonic book version, match#95's
+     * staleness guard). {@code bookVersion == 0} is a book without a version yet — the encoder
      * writes it explicitly so a reused buffer never leaks a value from a prior encode in the same test.
      */
     private void encodeAndProcessBookSnapshot(int marketId, long timestamp, long bidVersion, long askVersion,
@@ -631,20 +618,9 @@ public class GatewayStateManagerSbeTest {
         encodeAndProcessTradesBatch(marketId, timestamp, trades, null);
     }
 
+    /** Encode a TradesBatch ({@code takerSides == null}: every taker BID), decode it and process it. */
     private void encodeAndProcessTradesBatch(int marketId, long timestamp, long[][] trades,
                                              OrderSide[] takerSides) {
-        encodeAndProcessTradesBatchWithHeaderVersion(marketId, timestamp, trades, takerSides,
-            TradesBatchEncoder.SCHEMA_VERSION);
-    }
-
-    /**
-     * Encode a TradesBatch, optionally stamping the message header's version
-     * to an older schema version to simulate a pre-v5 upstream, then decode
-     * and process. {@code takerSides == null} encodes NULL_VAL (unknown).
-     */
-    private void encodeAndProcessTradesBatchWithHeaderVersion(int marketId, long timestamp,
-                                                              long[][] trades, OrderSide[] takerSides,
-                                                              int headerVersion) {
         TradesBatchEncoder encoder = new TradesBatchEncoder();
         encoder.wrapAndApplyHeader(buffer, 0, headerEnc);
         encoder.marketId(marketId);
@@ -658,11 +634,7 @@ public class GatewayStateManagerSbeTest {
                 .quantity(trade[1])
                 .tradeCount((int) trade[2])
                 .clusterTimeUs(trade[3])
-                .takerSide(takerSides != null ? takerSides[i] : OrderSide.NULL_VAL);
-        }
-
-        if (headerVersion != TradesBatchEncoder.SCHEMA_VERSION) {
-            headerEnc.wrap(buffer, 0).version(headerVersion);
+                .takerSide(takerSides != null ? takerSides[i] : OrderSide.BID);
         }
 
         TradesBatchDecoder decoder = new TradesBatchDecoder();
@@ -676,14 +648,14 @@ public class GatewayStateManagerSbeTest {
         // BookDelta shares its field prefix (marketId/timestamp/bidVersion/askVersion/bookVersion)
         // with BookSnapshot, so the shared test buffer can carry a leftover bookVersion from a prior
         // encodeAndProcessBookSnapshot(..., bookVersion, ...) call into this one unless explicitly
-        // zeroed here — this exercises the legacy (bookVersion absent) fallback path deliberately.
+        // zeroed here — this exercises the book-without-a-version (bookVersion 0) path deliberately.
         encodeAndProcessBookDelta(marketId, timestamp, bidVersion, askVersion, 0L, 0L, changes);
     }
 
     /**
-     * Encode a BookDelta with an explicit v4 chain (bookVersion + fromVersion). fromVersion names
+     * Encode a BookDelta with an explicit chain (bookVersion + fromVersion). fromVersion names
      * the published book version this delta extends; a value != the gateway's current version is a
-     * chain break (match#96). bookVersion == 0 (and fromVersion == 0) selects the legacy path.
+     * chain break (match#96). bookVersion == 0 (and fromVersion == 0) is a book without a version yet.
      */
     private void encodeAndProcessBookDelta(int marketId, long timestamp, long bidVersion, long askVersion,
                                             long bookVersion, long fromVersion, Object[][] changes) {

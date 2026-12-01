@@ -354,10 +354,8 @@ jobs:
       # has to change.
       ARTIFACT: match-cluster
       # Published under that prefix, as <name>/target/<name>.jar. The engine jar is
-      # what the box deploys; the load generator rides along because a published
-      # benchmark has to be re-runnable from the artifacts it was measured on, and a
-      # harness rebuilt from source months later is a different harness.
-      JARS: match-common match-cluster match-loadtest
+      # what the box deploys.
+      JARS: match-common match-cluster
     steps:
       - uses: actions/checkout@v7
 

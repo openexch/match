@@ -62,7 +62,7 @@ public class TradeWriterTest {
 
         assertTrue(writer.offer(1, 100.5, 2.25, 3, 1_700_000_000_123L, Boolean.TRUE));
         assertTrue(writer.offer(2, 0.0001, 1_000_000, 1, 1_700_000_000_456L, Boolean.FALSE));
-        // null-side row: written before the cluster carried takerSide (pre-v5 upstream)
+        // null-side row: the column is nullable
         assertTrue(writer.offer(3, 42.0, 1.5, 2, 1_700_000_000_789L, null));
 
         await("rows to reach the sink", () -> received.size() == 3);

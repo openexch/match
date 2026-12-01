@@ -26,7 +26,7 @@ CI runs the same build, an SBE codec drift check (`mvn -pl match-common generate
 - **Determinism.** The clustered service must produce identical state from the same log on every node. No wall-clock reads, no randomness, no iteration over unordered collections in the replicated path. Node-local configuration must not change what a command does. The determinism corpus (`make determinism`) guards this; extend it when you add engine behaviour, and regenerate goldens (`make update-goldens`) only for an intentional output change.
 - **Zero allocation on the hot path.** The order-processing path is allocation-free in steady state, and tests such as `ZeroAllocDurablePathTest` check it. New code on that path must not allocate per event.
 - **Wire changes.** Edit the schema XML under `match-common/src/main/resources/sbe/`, regenerate, and commit the generated codecs in the same change.
-- **Performance claims need numbers.** For latency or throughput sensitive changes, run `./run-load-test.sh` and put before and after results in the PR description.
+- **Performance claims need numbers.** For latency or throughput sensitive changes, run the core's order load generator (`core-loadgen` in openexch/core) and put before and after results in the PR description.
 
 ## Pull requests
 

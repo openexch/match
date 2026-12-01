@@ -28,7 +28,7 @@ import java.util.concurrent.locks.LockSupport;
  */
 public final class TradeWriter implements Runnable, AutoCloseable {
 
-    /** {@code takerIsBuy}: TRUE = taker bought, FALSE = taker sold, null = unknown (pre-v5 upstream). */
+    /** {@code takerIsBuy}: TRUE = taker bought, FALSE = taker sold, null = no side recorded (the column is nullable). */
     record TradeRow(int marketId, long tsMs, double price, double quantity, int tradeCount,
                     Boolean takerIsBuy) {}
 

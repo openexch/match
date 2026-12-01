@@ -10,7 +10,7 @@
 #
 # ==================================================================
 
-.PHONY: tune tune-report audit-arm install install-deps optimize-os help build build-java build-cluster build-gateway build-loadtest sbe os-check determinism update-goldens durability p1-gate p1-gate-smoke
+.PHONY: tune tune-report audit-arm install install-deps optimize-os help build build-java build-cluster build-gateway sbe os-check determinism update-goldens durability p1-gate p1-gate-smoke
 
 # ==================== CONFIGURATION ====================
 PROJECT_DIR := $(shell pwd)
@@ -183,9 +183,6 @@ build-cluster:
 build-gateway:
 	mvn package -pl match-gateway -am -DskipTests -q
 
-build-loadtest:
-	mvn package -pl match-loadtest -am -DskipTests -q
-
 # ==================== CODE GENERATION ====================
 
 sbe:
@@ -239,7 +236,6 @@ help:
 	@echo "  make build-java         Build all Java modules"
 	@echo "  make build-cluster      Build cluster module only"
 	@echo "  make build-gateway      Build gateway module only"
-	@echo "  make build-loadtest     Build load test module"
 	@echo "  make sbe                Generate SBE codec classes"
 	@echo ""
 	@echo "System:"

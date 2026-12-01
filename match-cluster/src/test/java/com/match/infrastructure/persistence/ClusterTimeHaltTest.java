@@ -34,7 +34,8 @@ import static org.junit.Assert.assertTrue;
  */
 public class ClusterTimeHaltTest {
 
-    private static final long T0 = 1_700_000_000_000L;
+    /** 2023-11-14T22:13:20Z in epoch microseconds, the configured cluster time unit. */
+    private static final long T0 = 1_700_000_000_000_000L;
     private static final int POSITION_BITS_TO_SHIFT = 16;
     private static final int CEILING = com.match.infrastructure.generated.MessageHeaderDecoder.SCHEMA_VERSION;
 

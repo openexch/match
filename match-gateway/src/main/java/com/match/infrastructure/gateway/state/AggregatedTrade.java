@@ -10,7 +10,7 @@ public class AggregatedTrade {
     public double price;
     public double quantity;
     public int tradeCount;
-    /** Taker (aggressor) side: "BUY", "SELL", or null when unknown (pre-v5 upstream). */
+    /** Taker (aggressor) side: "BUY", "SELL", or null for a row stored without a side. */
     public String side;
     public long timestamp;
 
