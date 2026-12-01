@@ -9,13 +9,8 @@ import com.match.application.orderbook.OrderRejectReason;
 import com.match.application.orderbook.OrderBookProbe;
 import com.match.domain.FixedPoint;
 import com.match.domain.commands.DurableCommandOutcome;
-import com.match.infrastructure.generated.CancelOrderEncoder;
-import com.match.infrastructure.generated.CreateOrderEncoder;
 import com.match.infrastructure.generated.DurableOrderCommandEncoder;
 import com.match.infrastructure.generated.MessageHeaderEncoder;
-import com.match.infrastructure.generated.OrderSide;
-import com.match.infrastructure.generated.OrderType;
-import com.match.infrastructure.generated.UpdateOrderEncoder;
 import com.match.infrastructure.mejournal.generated.CommandOutcomeDecoder;
 import com.match.infrastructure.mejournal.generated.MessageHeaderDecoder;
 import com.match.infrastructure.mejournal.generated.TerminalDecoder;
@@ -49,7 +44,7 @@ import static org.junit.Assert.*;
  *       suppressed (DuplicateSuppressionTest covers APPLIED,
  *       UNKNOWN_MARKET and UNKNOWN_LEG).</li>
  *   <li>The engine's terminal rejectReason guard (0..254) is unreachable from input:
- *       every OrderRejectReason constant is in range, and a seeded randomized log of legacy and
+ *       every OrderRejectReason constant is in range, and a seeded randomized log of retired-template and
  *       durable frames with hostile prices, quantities, budgets, types, ids and legs never
  *       reaches it, on a DIRECT book (LEVEL_FULL) and an ARRAY book (BOOK_FULL), while the
  *       journaled and sink-less replicas stay identical, and on the ARRAY book so does a replica
@@ -202,34 +197,6 @@ public class DeterminismVerificationTest {
         return Arrays.copyOf(buffer.byteArray(), MessageHeaderEncoder.ENCODED_LENGTH + DurableOrderCommandEncoder.BLOCK_LENGTH);
     }
 
-    private static byte[] legacyCreate(long userId, long omsOrderId, int type, int side, long price, long qty) {
-        final UnsafeBuffer buffer = new UnsafeBuffer(new byte[256]);
-        final CreateOrderEncoder e = new CreateOrderEncoder();
-        e.wrapAndApplyHeader(buffer, 0, new MessageHeaderEncoder()).userId(userId).price(price).quantity(qty)
-                .marketId(BehaviourTwoHarness.MARKET)
-                .orderType(type == 0 ? OrderType.LIMIT : type == 1 ? OrderType.MARKET : OrderType.LIMIT_MAKER)
-                .orderSide(side == 0 ? OrderSide.BID : OrderSide.ASK).omsOrderId(omsOrderId);
-        return Arrays.copyOf(buffer.byteArray(), MessageHeaderEncoder.ENCODED_LENGTH + e.encodedLength());
-    }
-
-    private static byte[] legacyUpdate(long userId, long orderId, int type, int side, long price, long qty) {
-        final UnsafeBuffer buffer = new UnsafeBuffer(new byte[256]);
-        final UpdateOrderEncoder e = new UpdateOrderEncoder();
-        e.wrapAndApplyHeader(buffer, 0, new MessageHeaderEncoder()).userId(userId).orderId(orderId).price(price)
-                .quantity(qty).marketId(BehaviourTwoHarness.MARKET)
-                .orderType(type == 2 ? OrderType.LIMIT_MAKER : OrderType.LIMIT)
-                .orderSide(side == 0 ? OrderSide.BID : OrderSide.ASK);
-        return Arrays.copyOf(buffer.byteArray(), MessageHeaderEncoder.ENCODED_LENGTH + e.encodedLength());
-    }
-
-    private static byte[] legacyCancel(long userId, long orderId) {
-        final UnsafeBuffer buffer = new UnsafeBuffer(new byte[256]);
-        final CancelOrderEncoder e = new CancelOrderEncoder();
-        e.wrapAndApplyHeader(buffer, 0, new MessageHeaderEncoder()).userId(userId).orderId(orderId)
-                .marketId(BehaviourTwoHarness.MARKET);
-        return Arrays.copyOf(buffer.byteArray(), MessageHeaderEncoder.ENCODED_LENGTH + e.encodedLength());
-    }
-
     /** A durable leg the journaled replica reported, for owner-correct cancels and replaces. */
     private record Leg(long orderId, long userId, long omsOrderId, int side) { }
 
@@ -302,14 +269,10 @@ public class DeterminismVerificationTest {
                                 rnd.nextInt(5) == 0 ? 1 - leg.side : leg.side,
                                 kind == 2 ? hostilePrice(rnd) : 0, kind == 2 ? hostileQty(rnd) : 0, 0,
                                 tif, expected);
-                    } else if (pick < 16) {
-                        frame = legacyCreate(user, rnd.nextInt(3) == 0 ? 0 : oms, rnd.nextInt(3), side,
-                                hostilePrice(rnd), hostileQty(rnd));
-                    } else if (pick < 18) {
-                        frame = legacyUpdate(user, rnd.nextInt(80), rnd.nextInt(3), side, hostilePrice(rnd),
-                                hostileQty(rnd));
                     } else {
-                        frame = legacyCancel(user, rnd.nextInt(80));
+                        // a retired template id: the counted unknown-template drop
+                        frame = BehaviourTwoLog.retiredTemplate(
+                                BehaviourTwoLog.RETIRED_TEMPLATES[rnd.nextInt(BehaviourTwoLog.RETIRED_TEMPLATES.length)]);
                     }
                     sent.add(frame);
                     final Entry e = new Entry(frame, position, 1_000L + i);

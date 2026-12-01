@@ -35,7 +35,8 @@ Pinning tests (`match-gateway/src/test/java/com/match/infrastructure/gateway/sta
 `BookDelta` (same prefix + `fromVersion` + changes: side, price, quantity, orderCount,
 NEW_LEVEL/UPDATE_LEVEL/DELETE_LEVEL), `TradesBatch`, `OrderStatusBatch` (decode-and-drop: never
 rebroadcast — privacy), `onNewLeader` (log only; NO state reset — the ladder itself absorbs the
-switchover). `bookVersion` at its SBE null value means a pre-v4 upstream: treat as 0/absent.
+switchover). Frames of another schema or below order-schema 13 are dropped and counted before any decode
+(`AeronGateway.supportedHeader`); no earlier producer speaks to a v13 cluster.
 
 **State kept**: one `GatewayOrderBook` per market (created on first message), four monotonic
 counters (below). Nothing is persisted; a gateway restart starts empty and re-anchors from the
@@ -53,10 +54,10 @@ REST and new subscribers; counters for /metrics (`gateway_chain_breaks_total`,
 
 - S1 (match#95): a snapshot whose `bookVersion` does not advance the cached book
   (`incoming <= have`, including equality) is dropped and counted — but ONLY when both sides
-  carry a real (v4+, >0) bookVersion. Applying it would rewind the displayed book.
-- S2: a legacy snapshot (bookVersion absent/0, mixed-version rolling update) is applied
-  unconditionally; its version falls back to `max(bidVersion, askVersion)`. Guarding legacy
-  frames would freeze the book forever.
+  carry a bookVersion (>0). Applying it would rewind the displayed book.
+- S2: a snapshot without a book version (bookVersion 0) is applied unconditionally; its version
+  falls back to `max(bidVersion, askVersion)`. The engine does not publish an empty book of
+  version 0, so a v13 cluster does not send one.
 - S3 (match#96): an applied snapshot re-anchors the version chain and clears the stale flag.
   Snapshots are the ONLY recovery path; there is no gateway-side resnapshot request — recovery
   rides the cluster's periodic resnapshot.
@@ -73,8 +74,8 @@ REST and new subscribers; counters for /metrics (`gateway_chain_breaks_total`,
 - D3 (match#96): chain continuity — when `fromVersion > 0` and the book has a real version and
   `fromVersion != have`, this consumer genuinely missed a forward update: drop the delta, mark
   the book stale, count a chain break, log at ERROR (the only diagnostic evidence). Never apply.
-- D4: a delta that passes all gates is applied change-by-change, versions updated (v4
-  `bookVersion` authoritative, per-side max as legacy fallback), then broadcast with the chain
+- D4: a delta that passes all gates is applied change-by-change, versions updated
+  (`bookVersion` authoritative, per-side max when it is 0), then broadcast with the chain
   intact.
 - E1: every handler is wrapped per-message; a poison frame logs an error and never kills the
   egress poll loop or affects other markets.
@@ -120,14 +121,15 @@ REST and new subscribers; counters for /metrics (`gateway_chain_breaks_total`,
 | SbeTest :: testOnBookSnapshot_EqualVersionAfterNewerSnapshot_TreatedAsStale | S1: equal version = duplicate, dropped |
 | SbeTest :: testOnBookSnapshot_StaleAfterNewerDelta_BookUnchangedAndCounted | S1 vs. delta-advanced version (snapshot older than applied delta) |
 | SbeTest :: testOnBookSnapshot_HigherVersionApplied | S1/S3: genuine re-snapshot applies, not counted |
-| SbeTest :: testOnBookSnapshot_LegacyVersionZero_AppliedUnconditionally | S2: legacy frames never guarded |
+| SbeTest :: testOnBookSnapshot_VersionZero_AppliedUnconditionally | S2: version-0 snapshots never guarded |
 | SbeTest :: testOnBookDelta_ChainBreak_DeltaDroppedBookFlaggedStale | D3+B2: drop, flag, count, `"stale":true` served |
 | SbeTest :: testOnBookDelta_WhileStale_DeltasDroppedNotReCountedAsBreaks | D1: distinct counter; chainBreaks counts events |
 | SbeTest :: testOnBookDelta_RecoverySnapshotClearsStale_ThenChainedDeltaApplies | S3+D4: re-anchor clears stale; chained delta applies after |
 | SbeTest :: testOnBookDelta_HealthyChainedDelta_NoStaleKeyByteCompat | B3+D4: healthy path, no stale key |
 | SbeTest :: testOnBookDelta_AppliesDelta / _NewLevel / _DeleteLevel / _NoExistingBook_CreatesOne | D4: apply semantics; book auto-created |
 | SbeTest :: testOnBookSnapshot_* (creation/JSON/multi-market group) | Snapshot decode -> book state -> served JSON shape |
-| SbeTest :: testOnTradesBatch_* (incl. _PreV5Header_SideOmitted) | Trades fan-out; taker side mapping; pre-v5 upstream omits `side` |
+| SbeTest :: testOnTradesBatch_* (incl. _NoTakerSide_BatchRefusedWhole) | Trades fan-out; taker side mapping; a batch with an entry that names no taker side is refused whole |
+| AeronGatewayTest :: testOnMessage_PreV13OrForeignSchema_DroppedAndCounted | Header gate: another schema or a version below 13 never reaches the state manager |
 | SbeTest :: testOnOrderStatusBatch_DoesNotBroadcast | Order statuses never hit the public feed (privacy) |
 | SbeTest :: testOnNewLeader_NoCrash | Leader change is log-only; no state reset |
 | OrderBookTest :: testApplyDelta_* (NEW/UPDATE/DELETE groups) | B4/B5: insert ordering, update/delete, unknown-price no-op |

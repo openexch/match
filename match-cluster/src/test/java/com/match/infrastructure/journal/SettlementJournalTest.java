@@ -59,8 +59,8 @@ public class SettlementJournalTest {
         final SettlementJournal journal = new SettlementJournal(1 << 16);
 
         journal.appendTrade(0L, 1000L, 42L, 3, 11L, 100001L, 22L, 100002L,
-                6_012_345_000L, 25_000_000L, true, 1_752_100_000_123L, 9_011L, 9_022L);
-        journal.appendTerminal(0L, 1001L, 22L, 100002L, 3, 2 /* FILLED */, 1_752_100_000_124L, 9_022L, 0);
+                6_012_345_000L, 25_000_000L, true, 1_752_100_000_123_000L, 9_011L, 9_022L);
+        journal.appendTerminal(0L, 1001L, 22L, 100002L, 3, 2 /* FILLED */, 1_752_100_000_124_000L, 9_022L, 0);
 
         final Drained drained = drainAll(journal);
         assertEquals(2, drained.msgTypes.size());
@@ -88,7 +88,7 @@ public class SettlementJournalTest {
         assertEquals(6_012_345_000L, trade.price());
         assertEquals(25_000_000L, trade.quantity());
         assertEquals(BooleanType.TRUE, trade.takerIsBuy());
-        assertEquals(1_752_100_000_123L, trade.clusterTimeUs());
+        assertEquals(1_752_100_000_123_000L, trade.clusterTimeUs());
         assertEquals(9_011L, trade.takerOmsOrderId());
         assertEquals(9_022L, trade.makerOmsOrderId());
 
@@ -106,7 +106,7 @@ public class SettlementJournalTest {
         assertEquals(100002L, terminal.userId());
         assertEquals(3, terminal.marketId());
         assertEquals(TerminalStatus.FILLED, terminal.status());
-        assertEquals(1_752_100_000_124L, terminal.clusterTimeUs());
+        assertEquals(1_752_100_000_124_000L, terminal.clusterTimeUs());
         assertEquals(9_022L, terminal.omsOrderId());
         assertEquals(0, terminal.rejectReason());
 
@@ -171,8 +171,8 @@ public class SettlementJournalTest {
                 com.match.application.engine.MeIdentityTestAccess.restored(0x1234_5678_9ABC_DEF1L, 20L, 2L);
         journal.bindIdentity(identity);
         journal.appendTrade(11L, 1000L, 42L, 3, 11L, 100001L, 22L, 100002L,
-                6_012_345_000L, 25_000_000L, true, 1_752_100_000_123L, 9_011L, 9_022L);
-        journal.appendTerminal(12L, 1001L, 22L, 100002L, 3, 2 /* FILLED */, 1_752_100_000_124L, 9_022L, 0);
+                6_012_345_000L, 25_000_000L, true, 1_752_100_000_123_000L, 9_011L, 9_022L);
+        journal.appendTerminal(12L, 1001L, 22L, 100002L, 3, 2 /* FILLED */, 1_752_100_000_124_000L, 9_022L, 0);
         final DurableOrderIntent intent = new DurableOrderIntent(17L, 99L, 100L, 9001L, 0L,
                 123_000L, 7_000L, 0L, 1, 0, 0, 1, 0, 0L);
         journal.appendCommandOutcome(13L, 1002L, new DurableCommandOutcome(intent, 1002L, 1_700L,

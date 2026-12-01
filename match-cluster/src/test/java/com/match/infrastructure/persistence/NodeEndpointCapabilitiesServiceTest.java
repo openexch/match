@@ -62,7 +62,7 @@ public class NodeEndpointCapabilitiesServiceTest {
         s.buildInfo = new BuildInfo("1.2.3-test", "abc1234");
         try {
             s.onStart(c, null);
-            final String constant = " compat=g2.0 wire=13-13 behaviors=2 layouts=4";
+            final String constant = " compat=g2.0 wire=13-13 behaviors=2 layouts=5";
             for (final String path : new String[] {"/health", "/ready"}) {
                 final String b = body(port, path).strip();
                 final int build = b.indexOf(" version=1.2.3-test build=abc1234");

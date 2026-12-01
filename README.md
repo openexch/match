@@ -197,11 +197,7 @@ Every line a member writes starts with its time in ISO-8601 UTC with millisecond
 
 ## Load testing
 
-```bash
-ME_AUTH_CREDENTIAL=<keyId>:GATEWAY:<secretHex> ./run-load-test.sh quick
-```
-
-Scenarios: `quick`, `baseline`, `market-maker`, `stress`, `spike`, `deep-book`, `endurance`, `progressive`, `custom <rate> <duration> <threads> <scenario>`. Set `LOADGEN_CORES` to pin the generator away from the cluster's cores.
+Orders reach the engine only as the core's durable commands, so load is driven through the core: the order load generator `core-loadgen` in [openexch/core](https://github.com/openexch/core).
 
 ## Further reading in this repo
 

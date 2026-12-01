@@ -38,7 +38,8 @@ import static org.junit.Assert.assertTrue;
  */
 public class MatchLogTimeMonotoneTest {
 
-    private static final long T0 = 1_700_000_000_000L;
+    /** 2023-11-14T22:13:20Z in epoch microseconds, the configured cluster time unit. */
+    private static final long T0 = 1_700_000_000_000_000L;
     private static final int BID = 0, ASK = 1;
     private static final int POSITION_BITS_TO_SHIFT = 16;
     /** The genesis wire ceiling: this build's order-schema version, the version its frames carry. */
@@ -110,7 +111,7 @@ public class MatchLogTimeMonotoneTest {
         return m;
     }
 
-    /** A new leader whose clock is 200 ms behind takes over and stamps the next crossing bid at T0 + 400. */
+    /** A new leader whose clock is behind the last stamp (T0 + 500) stamps the next crossing bid at {@code raw}. */
     private static void afterTheFailover(final Member m, final long attempt, final long raw) {
         m.term(2 + attempt, T0 + 300);
         m.apply(ClusterSessionClass.FORWARDER, raw, durableCreate(attempt, 100 + attempt, attempt, BID, 60_000, 1));
@@ -208,7 +209,7 @@ public class MatchLogTimeMonotoneTest {
             afterTheFailover(m, 3, T0 + 400); // the term event at T0 + 300 and the bid at T0 + 400, log time T0 + 500
             final String behind = server.render();
             assertEquals("the term event and the bid were clamped", "2", series(behind, "match_log_time_clamped_total"));
-            assertEquals("the last entry was 100 ms behind the log time", "100", series(behind, "match_log_time_clamp_lag"));
+            assertEquals("the last entry was 100 us behind the log time", "100", series(behind, "match_log_time_clamp_lag"));
 
             m.apply(ClusterSessionClass.FORWARDER, T0 + 900, durableCreate(4, 104, 4, BID, 60_000, 1));
             final String caughtUp = server.render();
@@ -247,7 +248,7 @@ public class MatchLogTimeMonotoneTest {
         try (Member m = beforeTheFailover(false)) {
             afterTheFailover(m, 3, T0 + 400);
             final AssertionError e = assertThrows(AssertionError.class, () -> assertNonDecreasing(m.frames));
-            assertTrue(e.getMessage(), e.getMessage().contains("trade time decreased 1700000000500 → 1700000000400"));
+            assertTrue(e.getMessage(), e.getMessage().contains("trade time decreased 1700000000000500 → 1700000000000400"));
         }
     }
 

@@ -32,7 +32,7 @@ public class LegacySnapshotRefusedTest {
         b.putInt(p, 0); p += 4;                           // no asks
         b.putInt(p, 1); p += 4;                           // omsMap: 1 -> 9001
         b.putLong(p, 1); p += 8; b.putLong(p, 9001); p += 8;
-        return LaunchModeServices.envelopeV4(java.util.Arrays.copyOf(b.byteArray(), p));
+        return LaunchModeServices.envelopeV5(java.util.Arrays.copyOf(b.byteArray(), p));
     }
 
     @Test

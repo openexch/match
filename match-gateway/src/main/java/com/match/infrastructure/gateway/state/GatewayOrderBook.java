@@ -18,7 +18,7 @@ import java.util.concurrent.locks.StampedLock;
  * ({@link #isStaleUpdate}, match#19), the stale flag after a chain break
  * ({@link #markStale}/{@link #isStale}, match#96) with its {@code "stale":true} JSON
  * marker (absent on a healthy book — byte-compat), snapshot re-anchoring via
- * {@link #update}, the v4 book-version chain with the legacy per-side-max fallback
+ * {@link #update}, the book-version chain with the per-side-max fallback for a book without a version
  * ({@link #updateVersions}), and the 64-level retention/backfill semantics of
  * {@link #applyDelta} (match#70). Together with GatewayStateManager it is the ONLY
  * behavioral specification for the C++ market-gateway rewrite.
@@ -210,7 +210,7 @@ public class GatewayOrderBook {
         json.addProperty("bidVersion", bidVersion);
         json.addProperty("askVersion", askVersion);
         json.addProperty("version", version);
-        // v4 alias: the single monotonic book version chained across
+        // Alias: the single monotonic book version chained across
         // snapshots and deltas (equals "version"; explicit name for clients).
         json.addProperty("bookVersion", version);
         // match#96: present ONLY while the book is stale (chain broken, awaiting a resnapshot);
@@ -352,8 +352,7 @@ public class GatewayOrderBook {
     }
 
     /**
-     * Delta-path version update including the v4 book-version chain (0 when the
-     * upstream message predates schema v4).
+     * Delta-path version update including the book-version chain (0: a book without a version yet).
      */
     public void updateVersions(int marketId, String marketName, long bidVersion, long askVersion,
                                long bookVersion, long timestamp) {
@@ -363,8 +362,8 @@ public class GatewayOrderBook {
             this.marketName = marketName;
             this.bidVersion = bidVersion;
             this.askVersion = askVersion;
-            // v4 chain: bookVersion is authoritative when present; the
-            // per-side max remains the legacy fallback for old upstreams.
+            // bookVersion is authoritative when present; the per-side max stands in for a
+            // book without a version yet (bookVersion 0).
             this.version = bookVersion > 0 ? bookVersion : Math.max(bidVersion, askVersion);
             this.lastUpdateMs = timestamp;
             this.cachedJson = buildJson();

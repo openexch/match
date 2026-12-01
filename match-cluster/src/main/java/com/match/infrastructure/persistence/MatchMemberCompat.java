@@ -18,7 +18,7 @@ public final class MatchMemberCompat {
 
     /**
      * g2.0: order schema 13 only (wire floor and top), ME journal 2, cluster time in microseconds, behaviour 2 only
-     * and snapshot layout 4, which carries the monotone log time and the cluster time unit (a clean genesis). g1.1
+     * and snapshot layout 5, which carries the monotone log time and the cluster time unit (a clean genesis). g1.1
      * was the first build after the S4 genesis.
      */
     public static final MemberCompat MEMBER_COMPAT = MemberCompat.of(2, 0);

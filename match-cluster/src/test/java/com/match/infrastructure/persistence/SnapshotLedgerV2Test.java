@@ -51,11 +51,11 @@ public class SnapshotLedgerV2Test {
     }
 
     /**
-     * The body and the config block of an empty-ledger envelope-4 image: its blocks without the identity block (41)
+     * The body and the config block of an empty-ledger envelope-5 image: its blocks without the identity block (41)
      * and the empty ledger v2 block (21) that end them.
      */
     static byte[] body2(byte[] image) {
-        assertEquals("envelope 4", 4, envelopeVersion(image));
+        assertEquals("envelope 5", 5, envelopeVersion(image));
         final byte[] p = Arrays.copyOfRange(image, 20, image.length - SnapshotCodec.timeTrailerLength(image));
         assertEquals("the empty ledger v2 block ends the blocks", 4, p[p.length - 21]);
         assertEquals("the identity block precedes it", 3, p[p.length - 62]);
@@ -118,7 +118,7 @@ public class SnapshotLedgerV2Test {
     public void roundTripCarriesInflightFloorsAndRanges() {
         try (Run r = reference(); Run twin = reference()) {
             final byte[] image = r.r.snapshot();
-            assertEquals("behaviour 2: envelope 4", 4, envelopeVersion(image));
+            assertEquals("behaviour 2: envelope 5", 5, envelopeVersion(image));
             final byte[] p = payload(image);
             final UnsafeBuffer b = new UnsafeBuffer(p, p.length - BLOCK, BLOCK);
             assertEquals("marker 4", 4, b.getByte(0));
@@ -179,7 +179,7 @@ public class SnapshotLedgerV2Test {
                     64L, 1_000L));
             configured = body2(genesis.snapshot());
         }
-        assertEquals("the reference image is envelope 4", 4, envelopeVersion(good));
+        assertEquals("the reference image is envelope 5", 5, envelopeVersion(good));
         final byte[] p = payload(good);
         final int blk = p.length - BLOCK;
         final int e0 = blk + HEADER, e1 = e0 + ENTRY;
@@ -197,9 +197,9 @@ public class SnapshotLedgerV2Test {
         final java.util.function.BiConsumer<String, UnaryOperator<byte[]>> payloadCase = (name, f) -> {
             final String rule = name.substring(0, name.indexOf(' '));
             expectedRule.put(name, rule);
-            cases.put(name, envelope(good, f.apply(p.clone()), 4));
+            cases.put(name, envelope(good, f.apply(p.clone()), 5));
         };
-        payloadCase.accept("R1 marker 2 in envelope 4", x -> put8(x, blk, 2));
+        payloadCase.accept("R1 marker 2 in envelope 5", x -> put8(x, blk, 2));
         payloadCase.accept("R2 block version 1", x -> putInt(x, blk + 1, 1));
         payloadCase.accept("R3 capacity mismatch", x -> putInt(x, blk + 5, C - 1));
         payloadCase.accept("R4 nInflight > C", x -> putInt(x, blk + 9, C + 1));
@@ -234,8 +234,8 @@ public class SnapshotLedgerV2Test {
         // Envelope rules (7.1).
         expectedRule.put("marker 4 in envelope 3", "layout v3 (tag 3) refused");
         cases.put("marker 4 in envelope 3", envelope(good, concat(configured, emptyV2), 3));
-        expectedRule.put("envelope 4 without identity", "without the identity block");
-        cases.put("envelope 4 without identity", envelope(good, concat(configured, emptyV2), 4));
+        expectedRule.put("envelope 5 without identity", "without the identity block");
+        cases.put("envelope 5 without identity", envelope(good, concat(configured, emptyV2), 5));
         expectedRule.put("CRC flip", "Corrupt durable snapshot");
         final byte[] flipped = good.clone();
         flipped[16] ^= 0x01;
@@ -277,7 +277,7 @@ public class SnapshotLedgerV2Test {
                 assertTrue(expected.getMessage(), expected.getMessage().contains("layout v3 (tag 3) refused"));
             }
             // An earlier reader refuses every envelope version it does not carry (the previous build reads 2 and 1).
-            assertEquals("the image is envelope 4, which the earlier reader refuses", 4, envelopeVersion(current));
+            assertEquals("the image is envelope 5, which the earlier reader refuses", 5, envelopeVersion(current));
         }
     }
 

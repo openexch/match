@@ -36,12 +36,13 @@ import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 /**
- * Snapshot layouts across builds. The committed image of the one layout this build carries (envelope 4 at
- * behaviour 2, with a non-zero time trailer: book clocks and log time) is the fixture: it equals a replay of its log,
- * restores under this build, and the restored state is the state a replay reaches. It also restores under a build
- * that already knows a next layout. The layout a build writes follows the recorded behaviour version, so two builds
- * on one cluster write the same bytes. The committed envelope-3 image (behaviour 1, retired) is refused by name, as
- * is every other layout older than the previous one and an unknown envelope version.
+ * Snapshot layouts across builds. The committed image of the one layout this build carries (envelope 5 at
+ * behaviour 2, with a non-zero time trailer: book clocks, the cluster time unit and the log time) is the fixture: it
+ * equals a replay of its log, restores under this build, and the restored state is the state a replay reaches. It
+ * also restores under a build that already knows a next layout. The layout a build writes follows the recorded
+ * behaviour version, so two builds on one cluster write the same bytes. Every retired layout (envelopes 1 to 4, the
+ * last one the trailer without the unit byte) is refused by its tag before any byte is decoded, as is every layout
+ * older than the previous one and an unknown envelope version.
  *
  * <p>The fixtures are in the machine's native byte order, as every snapshot is (little-endian on every supported
  * platform). Rewrite them only for a deliberate layout change: {@code -Dsnapshot.layout.golden.write=true}.</p>
@@ -49,33 +50,31 @@ import static org.junit.Assert.assertTrue;
 public class SnapshotLayoutRegistryTest {
 
     private static final Path DIR = Path.of("src", "test", "resources", "snapshot-layouts");
-    /** A behaviour-1 image written by the last build that ran behaviour 1: refused by this build. */
-    private static final Path GOLDEN_1 = DIR.resolve("match-envelope3-behaviour1.image");
-    private static final Path GOLDEN_2 = DIR.resolve("match-envelope4-behaviour2.image");
+    private static final Path GOLDEN_2 = DIR.resolve("match-envelope5-behaviour2.image");
     private static final int BID = 0, ASK = 1;
     private static final long CAPACITY = 64;
-    private static final int ENVELOPE_5 = 5;
     private static final int ENVELOPE_6 = 6;
+    private static final int ENVELOPE_7 = 7;
 
-    /** A stand-in next layout: the envelope-4 image under envelope version 5. Not a design, only a second layout. */
+    /** A stand-in next layout: the envelope-5 image under envelope version 6. Not a design, only a second layout. */
     private static final SnapshotCodec.Layout V2 = SnapshotCodec.LAYOUTS.current().codec();
     private static final SnapshotCodec.Layout V3 = new SnapshotCodec.Layout() {
         @Override
         public int write(final Engine engine, final java.util.concurrent.TimeUnit clusterTimeUnit,
                          final MutableDirectBuffer dst) {
             final ExpandableArrayBuffer inner = new ExpandableArrayBuffer();
-            final int length = SnapshotCodec.LAYOUTS.readerFor(SnapshotCodec.ENVELOPE_V4).codec().write(engine, clusterTimeUnit,
+            final int length = SnapshotCodec.LAYOUTS.readerFor(SnapshotCodec.ENVELOPE_V5).codec().write(engine, clusterTimeUnit,
                     inner);
             dst.putBytes(0, inner, 0, length);
-            dst.putInt(SnapshotCodec.ENVELOPE_VERSION_OFFSET, ENVELOPE_5);
-            dst.putLong(length, SnapshotCodec.ENVELOPE_V4); // a trailer naming the body it wraps
+            dst.putInt(SnapshotCodec.ENVELOPE_VERSION_OFFSET, ENVELOPE_6);
+            dst.putLong(length, SnapshotCodec.ENVELOPE_V5); // a trailer naming the body it wraps
             return length + 8;
         }
 
         @Override
         public SnapshotCodec.Decoded read(final DirectBuffer src, final int offset, final int length, final Engine engine) {
-            if (src.getInt(offset + SnapshotCodec.ENVELOPE_VERSION_OFFSET) != ENVELOPE_5) {
-                throw new IllegalStateException("matching snapshot: not an envelope-5 image");
+            if (src.getInt(offset + SnapshotCodec.ENVELOPE_VERSION_OFFSET) != ENVELOPE_6) {
+                throw new IllegalStateException("matching snapshot: not an envelope-6 image");
             }
             final byte[] body = new byte[length - 8];
             src.getBytes(offset, body);
@@ -85,19 +84,21 @@ public class SnapshotLayoutRegistryTest {
         }
     };
 
-    /** The build after this one: envelope 5 from behaviour 3, envelope 4 still carried, envelope 3 retired. */
+    /** The build after this one: envelope 6 from behaviour 3, envelope 5 still carried, envelopes 1 to 4 retired. */
     private static final SnapshotLayouts<SnapshotCodec.Layout> NEXT_BUILD = SnapshotLayouts.<SnapshotCodec.Layout>of("matching snapshot")
-            .current(ENVELOPE_5, ENVELOPE_5, 3L, V3)
-            .previous(SnapshotCodec.ENVELOPE_V4, SnapshotCodec.ENVELOPE_V4, 2L, V2)
+            .current(ENVELOPE_6, ENVELOPE_6, 3L, V3)
+            .previous(SnapshotCodec.ENVELOPE_V5, SnapshotCodec.ENVELOPE_V5, 2L, V2)
+            .retired(SnapshotCodec.ENVELOPE_V4, SnapshotCodec.ENVELOPE_V4)
             .retired(SnapshotCodec.ENVELOPE_V3, SnapshotCodec.ENVELOPE_V3)
             .retired(SnapshotCodec.ENVELOPE_V2, SnapshotCodec.ENVELOPE_V2)
             .retired(SnapshotCodec.ENVELOPE_V1, SnapshotCodec.ENVELOPE_V1)
             .build();
 
-    /** Two builds on: envelope 4 is retired. */
+    /** Two builds on: envelope 5 is retired. */
     private static final SnapshotLayouts<SnapshotCodec.Layout> BUILD_AFTER_NEXT = SnapshotLayouts.<SnapshotCodec.Layout>of("matching snapshot")
-            .current(ENVELOPE_6, ENVELOPE_6, 4L, V3)
-            .previous(ENVELOPE_5, ENVELOPE_5, 3L, V3)
+            .current(ENVELOPE_7, ENVELOPE_7, 4L, V3)
+            .previous(ENVELOPE_6, ENVELOPE_6, 3L, V3)
+            .retired(SnapshotCodec.ENVELOPE_V5, SnapshotCodec.ENVELOPE_V5)
             .retired(SnapshotCodec.ENVELOPE_V4, SnapshotCodec.ENVELOPE_V4)
             .retired(SnapshotCodec.ENVELOPE_V3, SnapshotCodec.ENVELOPE_V3)
             .retired(SnapshotCodec.ENVELOPE_V2, SnapshotCodec.ENVELOPE_V2)
@@ -152,16 +153,15 @@ public class SnapshotLayoutRegistryTest {
                 Files.write(GOLDEN_2, image2);
             }
             final byte[] golden2 = Files.readAllBytes(GOLDEN_2);
-            assertSameImage("envelope 4 moved: a replay of the fixture's log no longer writes the committed image", golden2, image2);
-            assertEquals(4, version(golden2));
-            assertEquals("the retired fixture is envelope 3", 3, version(Files.readAllBytes(GOLDEN_1)));
+            assertSameImage("envelope 5 moved: a replay of the fixture's log no longer writes the committed image", golden2, image2);
+            assertEquals(5, version(golden2));
             assertTrue("the behaviour-2 image holds resting legs", DurableLedgerV2Test.resting(two.engine()) >= 3);
             // the comparison can fail: one changed byte in the expected image is named
             final byte[] drifted = golden2.clone();
             drifted[40] ^= 0x01;
             final AssertionError drift = assertThrows(AssertionError.class,
-                    () -> assertSameImage("envelope 4 moved", drifted, image2));
-            assertTrue(drift.getMessage(), drift.getMessage().contains("envelope 4 moved: first difference at byte 40"));
+                    () -> assertSameImage("envelope 5 moved", drifted, image2));
+            assertTrue(drift.getMessage(), drift.getMessage().contains("envelope 5 moved: first difference at byte 40"));
         }
     }
 
@@ -172,7 +172,7 @@ public class SnapshotLayoutRegistryTest {
     @Test
     public void theCommittedImagesCarryANonZeroTimeTrailer() throws IOException {
         try (Run two = behaviourTwo()) {
-            assertTimeTrailer("envelope 4", Files.readAllBytes(GOLDEN_2), two);
+            assertTimeTrailer("envelope 5", Files.readAllBytes(GOLDEN_2), two);
         }
     }
 
@@ -209,26 +209,51 @@ public class SnapshotLayoutRegistryTest {
     }
 
     @Test
-    public void theEnvelope4ImageRestoresUnderThisBuild() throws IOException {
+    public void theEnvelope5ImageRestoresUnderThisBuild() throws IOException {
         assertRestoresLikeAReplay(SnapshotCodec.LAYOUTS, GOLDEN_2);
     }
 
-    /** A behaviour-1 image is refused by its envelope version, before any byte of it is decoded. */
+    /**
+     * Every retired layout is refused by its tag, before any byte of the image is decoded: a synthetic header (the
+     * committed image under the retired envelope version, payload and CRC untouched).
+     */
     @Test
-    public void theEnvelope3ImageIsRefusedByThisBuild() throws IOException {
-        final byte[] golden1 = Files.readAllBytes(GOLDEN_1);
-        try (Replica r = new Replica()) {
-            final String text = assertThrows(IllegalStateException.class, () -> SnapshotCodec.deserialize(
-                    SnapshotCodec.LAYOUTS, new UnsafeBuffer(golden1), 0, golden1.length, r.h.engine)).getMessage();
-            assertTrue(text, text.contains("matching snapshot layout v3 (tag 3) refused: older than the previous layout;"
-                    + " this build reads only v4"));
-            assertTrue("nothing installed", r.h.engine.isVirgin());
-            assertEquals("not even the log time", 0L, r.h.engine.logTime());
+    public void aRetiredLayoutIsRefusedByItsTag() throws IOException {
+        final byte[] golden = Files.readAllBytes(GOLDEN_2);
+        for (final int retired : new int[] {SnapshotCodec.ENVELOPE_V1, SnapshotCodec.ENVELOPE_V2,
+                SnapshotCodec.ENVELOPE_V3, SnapshotCodec.ENVELOPE_V4}) {
+            try (Replica r = new Replica()) {
+                final byte[] image = reversioned(golden, retired);
+                final String text = assertThrows(IllegalStateException.class, () -> SnapshotCodec.deserialize(
+                        SnapshotCodec.LAYOUTS, new UnsafeBuffer(image), 0, image.length, r.h.engine)).getMessage();
+                assertTrue(text, text.contains("matching snapshot layout v" + retired + " (tag " + retired
+                        + ") refused: older than the previous layout; this build reads only v5"));
+                assertTrue("nothing installed", r.h.engine.isVirgin());
+                assertEquals("not even the log time", 0L, r.h.engine.logTime());
+            }
         }
     }
 
+    /**
+     * The image of the build before the cluster time unit byte (envelope 4: this body with the timer correlation
+     * counter after the markets, the trailer without the unit byte) is refused by its tag, not by what its bytes happen
+     * to decode as. Control: the same bytes under tag 5 get past the tag and are refused only by the body decode.
+     */
     @Test
-    public void theEnvelope4ImageRestoresUnderABuildThatKnowsTheNextLayout() throws IOException {
+    public void theImageBeforeTheUnitByteIsRefusedByItsTag() throws IOException {
+        final byte[] golden = Files.readAllBytes(GOLDEN_2);
+        final byte[] envelope4 = envelope4Shape(golden, SnapshotCodec.ENVELOPE_V4);
+        assertEquals("the envelope-4 trailer is one byte shorter, the body eight longer", golden.length + 7,
+                envelope4.length);
+        final String byTag = refusal(SnapshotCodec.LAYOUTS, envelope4);
+        assertTrue(byTag, byTag.contains("matching snapshot layout v4 (tag 4) refused: older than the previous layout;"
+                + " this build reads only v5"));
+        final String byBytes = refusal(SnapshotCodec.LAYOUTS, envelope4Shape(golden, SnapshotCodec.ENVELOPE_V5));
+        assertTrue(byBytes, !byBytes.contains("tag"));
+    }
+
+    @Test
+    public void theEnvelope5ImageRestoresUnderABuildThatKnowsTheNextLayout() throws IOException {
         assertRestoresLikeAReplay(NEXT_BUILD, GOLDEN_2);
     }
 
@@ -252,7 +277,7 @@ public class SnapshotLayoutRegistryTest {
             final AssertionError broken = assertThrows(AssertionError.class,
                     () -> assertMixedBuildsWriteEqualBytes(image(SnapshotCodec.LAYOUTS, older.engine()), byJarVersion));
             assertTrue(broken.getMessage(), broken.getMessage().contains(
-                    "two builds wrote different snapshot bytes at one log position: envelope version 4 against 5"));
+                    "two builds wrote different snapshot bytes at one log position: envelope version 5 against 6"));
             // the same engine through the rule writes the older build's bytes
             assertMixedBuildsWriteEqualBytes(image(SnapshotCodec.LAYOUTS, older.engine()), image(NEXT_BUILD, newer.engine()));
         }
@@ -262,37 +287,32 @@ public class SnapshotLayoutRegistryTest {
 
     @Test
     public void aLayoutOlderThanThePreviousOneIsRefused() throws IOException {
-        final byte[] golden1 = Files.readAllBytes(GOLDEN_1);
         final byte[] golden2 = Files.readAllBytes(GOLDEN_2);
-        // on the next build envelope 3 is two layouts back; two builds on, envelope 4 is
-        final String one = refusal(NEXT_BUILD, golden1);
-        assertTrue(one, one.contains("matching snapshot layout v3 (tag 3) refused: older than the previous layout;"
-                + " this build reads only v5 and v4"));
-        final String two = refusal(BUILD_AFTER_NEXT, golden2);
-        assertTrue(two, two.contains("matching snapshot layout v4 (tag 4) refused: older than the previous layout;"
+        // on the next build envelope 4 is two layouts back; two builds on, envelope 5 is
+        final String one = refusal(NEXT_BUILD, reversioned(golden2, SnapshotCodec.ENVELOPE_V4));
+        assertTrue(one, one.contains("matching snapshot layout v4 (tag 4) refused: older than the previous layout;"
                 + " this build reads only v6 and v5"));
-        // the retired log-time-less layouts are refused by this build the same way
-        final String retired = refusal(SnapshotCodec.LAYOUTS, reversioned(golden2, 2));
-        assertTrue(retired, retired.contains("matching snapshot layout v2 (tag 2) refused: older than the previous layout;"
-                + " this build reads only v4"));
-        // the envelope-4 image is fine: this build restores it
-        assertSameImage("envelope 4 intact", golden2, image(SnapshotCodec.LAYOUTS, restored(SnapshotCodec.LAYOUTS, golden2).h.engine));
+        final String two = refusal(BUILD_AFTER_NEXT, golden2);
+        assertTrue(two, two.contains("matching snapshot layout v5 (tag 5) refused: older than the previous layout;"
+                + " this build reads only v7 and v6"));
+        // the envelope-5 image is fine: this build restores it
+        assertSameImage("envelope 5 intact", golden2, image(SnapshotCodec.LAYOUTS, restored(SnapshotCodec.LAYOUTS, golden2).h.engine));
     }
 
     @Test
     public void anUnknownEnvelopeVersionIsRefused() throws IOException {
         final byte[] golden2 = Files.readAllBytes(GOLDEN_2);
-        for (final int unknown : new int[] {ENVELOPE_5, 0, -1, 99, Integer.MIN_VALUE}) {
+        for (final int unknown : new int[] {ENVELOPE_6, 0, -1, 99, Integer.MIN_VALUE}) {
             final String text = refusal(SnapshotCodec.LAYOUTS, reversioned(golden2, unknown));
             assertTrue(text, text.contains("matching snapshot layout tag " + unknown
-                    + " refused: unknown to this build, which reads only v4"));
+                    + " refused: unknown to this build, which reads only v5"));
         }
-        // a real envelope-5 image, as a next build would write it, reaches a member still on this build
+        // a real envelope-6 image, as a next build would write it, reaches a member still on this build
         try (Run r = behaviourTwo()) {
-            final byte[] v5 = written(V3, r.engine());
-            assertEquals(5, version(v5));
-            final String text = refusal(SnapshotCodec.LAYOUTS, v5);
-            assertTrue(text, text.contains("layout tag 5 refused: unknown to this build"));
+            final byte[] v6 = written(V3, r.engine());
+            assertEquals(6, version(v6));
+            final String text = refusal(SnapshotCodec.LAYOUTS, v6);
+            assertTrue(text, text.contains("layout tag 6 refused: unknown to this build"));
         }
         // a bare or foreign image keeps its own refusal, before any layout question
         final byte[] bare = Arrays.copyOfRange(golden2, SnapshotCodec.ENVELOPE_HEADER_LENGTH, golden2.length);
@@ -303,21 +323,12 @@ public class SnapshotLayoutRegistryTest {
     @Test
     public void anImageWhoseLayoutIsNotTheOneItsBehaviourWritesIsRefused() throws IOException {
         try (Run r = behaviourTwo()) {
-            // a readable envelope-5 image that records behaviour 2, which writes envelope 4
+            // a readable envelope-6 image that records behaviour 2, which writes envelope 5
             final String text = refusal(NEXT_BUILD, written(V3, r.engine()));
-            assertTrue(text, text.contains("matching snapshot layout v5 does not belong to behaviour 2, which writes v4"));
+            assertTrue(text, text.contains("matching snapshot layout v6 does not belong to behaviour 2, which writes v5"));
             // the rule is what refuses it: the engine's own image restores on that build
             restored(NEXT_BUILD, image(NEXT_BUILD, r.engine())).close();
         }
-        // this build: the envelope version and the body it claims must agree (the existing structural rules)
-        final byte[] golden2 = Files.readAllBytes(GOLDEN_2);
-        final byte[] golden1 = Files.readAllBytes(GOLDEN_1);
-        final String twoAsOne = refusal(SnapshotCodec.LAYOUTS, reversioned(golden2, 3));
-        assertTrue(twoAsOne, twoAsOne.contains("layout v3 (tag 3) refused"));
-        // a behaviour-1 body relabelled envelope 4: its time trailer has no cluster time unit byte (the byte read
-        // there is the high byte of its book clock count, 0)
-        final String oneAsTwo = refusal(SnapshotCodec.LAYOUTS, reversioned(golden1, 4));
-        assertTrue(oneAsTwo, oneAsTwo.contains("cluster time unit byte 0 is not a unit"));
     }
 
     @Test
@@ -327,13 +338,13 @@ public class SnapshotLayoutRegistryTest {
             if (EngineConfigStateMachine.supportsBehaviour(behavior)) {
                 supported++;
                 assertTrue("behaviour " + behavior, SnapshotCodec.LAYOUTS.writes(behavior));
-                assertEquals(4, SnapshotCodec.LAYOUTS.writtenBy(behavior).version());
+                assertEquals(5, SnapshotCodec.LAYOUTS.writtenBy(behavior).version());
             }
         }
         assertEquals("behaviour 2 only", 1, supported);
         assertTrue("behaviour 1 is retired", !EngineConfigStateMachine.supportsBehaviour(1));
         // before the genesis the image is the current layout's
-        assertEquals(4, SnapshotCodec.layoutFor(SnapshotCodec.LAYOUTS, Engine.deferredUntilConfig()).version());
+        assertEquals(5, SnapshotCodec.layoutFor(SnapshotCodec.LAYOUTS, Engine.deferredUntilConfig()).version());
     }
 
     // -------------------------------------------------------------------------------------------------- helpers
@@ -398,6 +409,36 @@ public class SnapshotLayoutRegistryTest {
         final byte[] copy = image.clone();
         new UnsafeBuffer(copy).putInt(SnapshotCodec.ENVELOPE_VERSION_OFFSET, version);
         return copy;
+    }
+
+    /**
+     * {@code image} in the envelope-4 shape under {@code version}: the timer correlation counter (a long, 0) back
+     * after the markets section, no cluster time unit byte before the log time, payload length and CRC32C resealed.
+     */
+    private static byte[] envelope4Shape(final byte[] image, final int version) {
+        final UnsafeBuffer in = new UnsafeBuffer(image);
+        int p = SnapshotCodec.ENVELOPE_HEADER_LENGTH + 8 + 8; // the id generators
+        final int markets = in.getInt(p);
+        p += 4;
+        for (int i = 0; i < markets; i++) {
+            p += 4; // marketId
+            p += 4 + in.getInt(p) * 32; // bids
+            p += 4 + in.getInt(p) * 32; // asks
+        }
+        final int unit = image.length - SnapshotCodec.LOG_TIME_LENGTH - SnapshotCodec.CLUSTER_TIME_UNIT_LENGTH;
+        final java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        out.write(image, 0, p);
+        out.writeBytes(new byte[8]); // timerCorrelationId 0
+        out.write(image, p, unit - p);
+        out.write(image, unit + 1, image.length - unit - 1);
+        final byte[] bytes = out.toByteArray();
+        final UnsafeBuffer b = new UnsafeBuffer(bytes);
+        b.putInt(SnapshotCodec.ENVELOPE_VERSION_OFFSET, version);
+        b.putInt(SnapshotCodec.ENVELOPE_LENGTH_OFFSET, bytes.length - SnapshotCodec.ENVELOPE_HEADER_LENGTH);
+        final java.util.zip.CRC32C crc = new java.util.zip.CRC32C();
+        crc.update(bytes, SnapshotCodec.ENVELOPE_HEADER_LENGTH, bytes.length - SnapshotCodec.ENVELOPE_HEADER_LENGTH);
+        b.putInt(SnapshotCodec.ENVELOPE_CRC_OFFSET, (int) crc.getValue());
+        return bytes;
     }
 
     private static int version(final byte[] image) {

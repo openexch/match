@@ -35,11 +35,11 @@ import java.nio.ByteBuffer;
  * has stalled; blocking degrades this node to a lagging replica while the other replicas'
  * journals continue — the correct trade for money integrity.
  *
- * Wire: ME journal schemaId 4 version 1 ({@code me-journal-schema.xml}).
+ * Wire: ME journal schemaId 4 version 2 ({@code me-journal-schema.xml}).
  * Every record is encoded whole into {@link #scratch} and offered as ONE ring
  * message, which the writer agent offers as ONE unfragmented frame; the largest legal frame is
  * {@link #MAX_FRAME_LENGTH} (a 48-entry {@code CommandRelease}), below the 1376 B payload of the
- * {@code aeron:ipc} default MTU. Schema 3 and the schema 1 template 28 are never written again.
+ * {@code aeron:ipc} default MTU.
  * {@code meEpoch} is read on every append from the bound {@link MeIdentity}: the recorded
  * genesisId (the engine journals nothing before the genesis binds it). {@code journalSeq} is the
  * ENGINE's allocation on every record: one dense sequence from FRESH = 1; this class never

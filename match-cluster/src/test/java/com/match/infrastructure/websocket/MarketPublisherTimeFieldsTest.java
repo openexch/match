@@ -204,17 +204,37 @@ public class MarketPublisherTimeFieldsTest {
         assertWall(what + ".sentAtUs", sentAt, wall0, wall1);
     }
 
-    /** Control: the bracket tells the units apart; the same instant in milliseconds is named, not accepted. */
+    /**
+     * Control: a publisher that stamps its wall clock in milliseconds (the WALL_CLOCK_MICROS seam off, the unit defect
+     * v13 removes) fails the check by name on the batch frames it sends; with the seam on the same frames pass it
+     * ({@link #tradeAndStatusEntriesCarryClusterTimeAndTheBatchCarriesTheWallClock}).
+     */
     @Test
-    public void controlAMillisecondStampIsNotTheWallClockInMicroseconds() {
+    public void controlAPublisherThatStampsMillisecondsIsNamed() throws Exception {
+        final MarketPublisher pub = new MarketPublisher(MARKET, "BTC-USD", null);
+        pub.wallClockMicros = false;
+        final Capture bc = new Capture();
+        pub.setBroadcaster(bc);
         final long wall0 = wallUs();
-        final long ms = System.currentTimeMillis();
+        final PublishEvent trade = new PublishEvent();
+        trade.setTradeExecution(MARKET, T1, 100, 700, 7, 800, 8, FixedPoint.fromDouble(60_000.0),
+                FixedPoint.fromDouble(1.0), true, 0, 0, 0L);
+        pub.onEvent(trade, 0, false);
+        pub.onShutdown();
         final long wall1 = wallUs();
-        assertWall("the same instant in microseconds passes", wall1, wall0, wall1);
+
+        final UnsafeBuffer tb = new UnsafeBuffer(bc.of(TradesBatchDecoder.TEMPLATE_ID).get(0));
+        final long ms = new TradesBatchDecoder().wrapAndApplyHeader(tb, 0, new MessageHeaderDecoder()).sentAtUs();
+        assertTrue("the seam stamped the wall clock in milliseconds: " + ms,
+                ms >= wall0 / 1_000L - 1 && ms <= wall1 / 1_000L + 1);
         final AssertionError e = assertThrows(AssertionError.class, () -> assertWall("TradesBatch.sentAtUs", ms, wall0,
                 wall1));
         assertTrue(e.getMessage(), e.getMessage().startsWith("TradesBatch.sentAtUs = " + ms + " is the publisher's wall"
                 + " clock in ["));
+        final UnsafeBuffer eb = new UnsafeBuffer(bc.of(TradeExecutionBatchDecoder.TEMPLATE_ID).get(0));
+        final long execMs = new TradeExecutionBatchDecoder().wrapAndApplyHeader(eb, 0, new MessageHeaderDecoder())
+                .sentAtUs();
+        assertThrows(AssertionError.class, () -> assertWall("TradeExecutionBatch.sentAtUs", execMs, wall0, wall1));
     }
 
     /** The wall clock in epoch microseconds, read apart from the publisher (a millisecond stamp falls far below). */

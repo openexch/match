@@ -38,7 +38,7 @@ public class JournalDarkNodeParityTest {
         f.add(durableCreate(4, 300, 9004, 1, 58_500, 1));                       // trade, maker 3 FILLED
         f.add(durableCreate(5, 400, 9005, 0, 57_000, 1));                       // order 5 rests
         f.add(durable(6, 1, 400, 9005, 5, 0, 0, 0, 0, 0));                      // cancel 5
-        f.add(cancelOrder(100, 99));                                            // legacy cancel ack
+        f.add(retiredTemplate(2));                                              // retired template: counted drop
         f.add(durableCreate(2, 200, 9002, 1, 59_100, 1));                       // CONFLICT
         f.add(durableCreate(2, 200, 9002, 1, 59_000, 1));                       // suppressed duplicate
         f.add(withHeaderVersion(durableCreate(7, 500, 9007, 1, 58_000, 1), 14)); // above ceiling: INVALID

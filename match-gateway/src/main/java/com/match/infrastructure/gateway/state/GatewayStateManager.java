@@ -138,9 +138,6 @@ public class GatewayStateManager implements AeronGateway.EgressMessageListener {
             long bidVersion = decoder.bidVersion();
             long askVersion = decoder.askVersion();
             long bookVersion = decoder.bookVersion();
-            if (bookVersion == BookSnapshotDecoder.bookVersionNullValue()) {
-                bookVersion = 0; // pre-v4 upstream (mixed-version rolling update)
-            }
 
             GatewayOrderBook orderBook = getOrCreateOrderBook(marketId);
 
@@ -148,8 +145,7 @@ public class GatewayStateManager implements AeronGateway.EgressMessageListener {
             // leader-switchover seam) whose book version does not advance the cached book — applying
             // it would rewind the displayed book and rebroadcast stale state as truth. Mirrors the
             // fromVersion chain-break gate below (onBookDelta) — guarded only when BOTH the incoming
-            // message and the cached book carry a real (v4+) bookVersion, since a legacy pre-v4
-            // upstream never advances bookVersion and dropping everything would freeze the book.
+            // message and the cached book carry a bookVersion (0 is a book no command has touched).
             if (bookVersion > 0 && orderBook.getVersion() > 0 && bookVersion <= orderBook.getVersion()) {
                 long n = staleSnapshotsDropped.incrementAndGet();
                 logger.debug("match#95 dedup: dropped " + n + " stale/duplicate book snapshot(s); market="
@@ -207,10 +203,6 @@ public class GatewayStateManager implements AeronGateway.EgressMessageListener {
             long askVersion = decoder.askVersion();
             long bookVersion = decoder.bookVersion();
             long fromVersion = decoder.fromVersion();
-            if (bookVersion == BookDeltaDecoder.bookVersionNullValue()) {
-                bookVersion = 0; // pre-v4 upstream
-                fromVersion = 0;
-            }
             String marketName = getMarketName(marketId);
 
             // Get the order book for this market
@@ -244,7 +236,7 @@ public class GatewayStateManager implements AeronGateway.EgressMessageListener {
                 return;
             }
 
-            // v4 chain continuity: every delta names the published state it extends. A mismatch that
+            // Chain continuity: every delta names the published state it extends. A mismatch that
             // survives the dedup above means this consumer genuinely missed a forward update (a
             // dropped/reordered delta on the egress path). match#96: applying it anyway silently
             // drifts the book and serves it as clean until the next snapshot — so DROP the delta and
@@ -315,19 +307,20 @@ public class GatewayStateManager implements AeronGateway.EgressMessageListener {
 
             // Convert trades to JSON array (convert fixed-point to decimal)
             com.match.infrastructure.gateway.persistence.MarketDataPersistence p = persistence;
+            // Every trade names its taker side; a batch with any other value is malformed and is refused whole,
+            // before any entry is applied.
+            for (TradesBatchDecoder.TradesDecoder trade : decoder.trades()) {
+                final OrderSide side = trade.takerSide();
+                if (side != OrderSide.BID && side != OrderSide.ASK) {
+                    throw new IllegalArgumentException("TradesBatch takerSide " + side + " is not BID or ASK");
+                }
+            }
+            decoder.sbeRewind();
             JsonArray tradesArray = new JsonArray();
             for (TradesBatchDecoder.TradesDecoder trade : decoder.trades()) {
                 double price = (double) trade.price() / SCALE_FACTOR;
                 double quantity = (double) trade.quantity() / SCALE_FACTOR;
-                OrderSide takerSide = trade.takerSide();
-                Boolean takerIsBuy;
-                if (takerSide == OrderSide.BID) {
-                    takerIsBuy = Boolean.TRUE;
-                } else if (takerSide == OrderSide.ASK) {
-                    takerIsBuy = Boolean.FALSE;
-                } else {
-                    takerIsBuy = null; // pre-v5 upstream (mixed-version rolling update): NULL_VAL
-                }
+                final boolean takerIsBuy = trade.takerSide() == OrderSide.BID;
 
                 // Update ticker stats from each trade
                 tickerStats.updateFromTrade(price, quantity);
@@ -343,9 +336,7 @@ public class GatewayStateManager implements AeronGateway.EgressMessageListener {
                 t.addProperty("quantity", quantity);
                 t.addProperty("tradeCount", trade.tradeCount());
                 t.addProperty("timestamp", usToMs(trade.clusterTimeUs()));
-                if (takerIsBuy != null) {
-                    t.addProperty("side", takerIsBuy ? "BUY" : "SELL");
-                }
+                t.addProperty("side", takerIsBuy ? "BUY" : "SELL");
                 tradesArray.add(t);
             }
 
@@ -431,7 +422,7 @@ public class GatewayStateManager implements AeronGateway.EgressMessageListener {
         obj.addProperty("timestamp", timestamp);
         obj.addProperty("bidVersion", bidVersion);
         obj.addProperty("askVersion", askVersion);
-        // v4: the single monotonic book version this snapshot represents.
+        // The single monotonic book version this snapshot represents.
         obj.addProperty("bookVersion", bookVersion);
         obj.addProperty("version", bookVersion);
         obj.add("bids", bids);
@@ -460,7 +451,7 @@ public class GatewayStateManager implements AeronGateway.EgressMessageListener {
         obj.addProperty("timestamp", timestamp);
         obj.addProperty("bidVersion", bidVersion);
         obj.addProperty("askVersion", askVersion);
-        // v4 chain: this delta advances the book fromVersion -> bookVersion;
+        // Chain: this delta advances the book fromVersion -> bookVersion;
         // a client whose current bookVersion != fromVersion missed an update
         // and should re-snapshot (action:refresh).
         obj.addProperty("bookVersion", bookVersion);

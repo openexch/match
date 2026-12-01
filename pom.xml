@@ -25,7 +25,6 @@
         <module>match-common</module>
         <module>match-cluster</module>
         <module>match-gateway</module>
-        <module>match-loadtest</module>
     </modules>
 
     <properties>

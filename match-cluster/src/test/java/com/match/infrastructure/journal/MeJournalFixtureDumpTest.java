@@ -66,7 +66,7 @@ public class MeJournalFixtureDumpTest {
      * One
      * identity-bound producer sequence: journalSeq 1..6 in the order config, trade, terminal,
      * command.first, command.conflict, release; meEpoch G on every frame; egressSeq
-     * non-decreasing in seq order; behaviour 2 on records 3 and 5; ceiling 12; the conflict in
+     * non-decreasing in seq order; behaviour 2 on records 3 and 5; ceiling 13; the conflict in
      * the commandRejection shape.
      */
     @Test
@@ -85,7 +85,7 @@ public class MeJournalFixtureDumpTest {
         final var config = new com.match.infrastructure.mejournal.generated.EngineConfigDecoder()
                 .wrapAndApplyHeader(new UnsafeBuffer(f.get(CONFIG)), 0, h);
         assertEquals(2L, config.behaviorVersion());
-        assertEquals(12, config.maxWireVersion());
+        assertEquals(13, config.maxWireVersion());
         assertEquals(com.match.infrastructure.mejournal.generated.ConfigDecision.FRESH, config.decision());
         final var first = new com.match.infrastructure.mejournal.generated.CommandOutcomeDecoder()
                 .wrapAndApplyHeader(new UnsafeBuffer(f.get(COMMAND_FIRST)), 0, h);

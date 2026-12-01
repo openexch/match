@@ -89,7 +89,7 @@ public class SnapshotParseBeforeInstallTest {
         final Map<String, String> expected = new LinkedHashMap<>();
         final Map<String, byte[]> cases = new LinkedHashMap<>();
         final java.util.function.BiConsumer<String, UnaryOperator<byte[]>> payloadCase = (name, f) ->
-                cases.put(name, SnapshotLedgerV2Test.envelope(good, f.apply(p.clone()), 4));
+                cases.put(name, SnapshotLedgerV2Test.envelope(good, f.apply(p.clone()), SnapshotCodec.ENVELOPE_V5));
         final java.util.function.BiConsumer<String, UnaryOperator<byte[]>> imageCase = (name, f) ->
                 cases.put(name, reseal(f.apply(good.clone())));
 

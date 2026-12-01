@@ -174,13 +174,16 @@ public class MarketPublisher implements MarketEventHandler {
     // Test seam BOOK_CLUSTER_TIME: package-private, never written by main code. Off = the book frames' clusterTimeUs
     // takes the publisher's wall clock (one frame with two clocks of one kind, the defect v13 removes).
     boolean bookClusterTime = true;
+    // Test seam WALL_CLOCK_MICROS: package-private, never written by main code. Off = the sentAtUs fields take the
+    // wall clock in epoch milliseconds (the unit defect v13 removes).
+    boolean wallClockMicros = true;
 
     /**
      * The publisher's wall clock for the {@code sentAtUs} fields: epoch microseconds, the unit of every time in the
      * frame (one frame carries one unit). Leader-local, never deterministic; cluster times come from the event.
      */
-    static long wallClockUs() {
-        return org.agrona.concurrent.HighResolutionClock.epochMicros();
+    long wallClockUs() {
+        return wallClockMicros ? org.agrona.concurrent.HighResolutionClock.epochMicros() : System.currentTimeMillis();
     }
 
     // Diagnostic counters

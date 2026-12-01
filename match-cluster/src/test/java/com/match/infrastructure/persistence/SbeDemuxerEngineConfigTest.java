@@ -60,19 +60,6 @@ public class SbeDemuxerEngineConfigTest {
         return MessageHeaderEncoder.ENCODED_LENGTH + DurableOrderCommandEncoder.BLOCK_LENGTH;
     }
 
-    private int encodeCreateOrder(long userId, int marketId, long omsOrderId, long price, long qty) {
-        CreateOrderEncoder encoder = new CreateOrderEncoder();
-        encoder.wrapAndApplyHeader(buffer, 0, headerEncoder);
-        encoder.userId(userId);
-        encoder.price(price);
-        encoder.quantity(qty);
-        encoder.marketId(marketId);
-        encoder.orderType(OrderType.LIMIT);
-        encoder.orderSide(OrderSide.BID);
-        encoder.omsOrderId(omsOrderId);
-        return MessageHeaderEncoder.ENCODED_LENGTH + encoder.encodedLength();
-    }
-
     @Test
     public void engineConfigFrameDecodesNormalizedAndReachesHandler() {
         Engine engine = Engine.deferredUntilConfig();
@@ -136,10 +123,6 @@ public class SbeDemuxerEngineConfigTest {
                 FixedPoint.fromDouble(60_000.0), FixedPoint.fromDouble(1.0));
         demuxer.dispatchTrusted(buffer, 0, len, 1000L);
         assertEquals("durable create refused before the genesis", 1, demuxer.preConfigOrderRejectCount());
-
-        len = encodeCreateOrder(1001L, 1, 555_001L, FixedPoint.fromDouble(60_000.0), FixedPoint.fromDouble(1.0));
-        demuxer.dispatchTrusted(buffer, 0, len, 1001L);
-        assertEquals("the legacy lane is closed before the genesis too", 1, demuxer.legacyLaneRejectCount());
 
         assertEquals("the order never counts as submitted", 0, demuxer.createOrderCount());
         assertEquals(0, demuxer.decodeRejectCount());

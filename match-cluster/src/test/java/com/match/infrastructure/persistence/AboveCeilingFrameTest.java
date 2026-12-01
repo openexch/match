@@ -86,7 +86,7 @@ public class AboveCeilingFrameTest {
     @Test
     public void otherTemplatesAboveCeilingAreCountedDrops() {
         try (Replica r = freshAtTwo()) {
-            r.apply(new Entry(withHeaderVersion(cancelOrder(100, 1), 14), POS, TS));
+            r.apply(new Entry(withHeaderVersion(retiredTemplate(2), 14), POS, TS));
             r.apply(new Entry(withHeaderVersion(engineConfig(2, 2, G, 13, 50_000), 14), POS + 128, TS));
             assertEquals(2, r.demuxer.aboveCeilingDropCount());
             assertEquals(0, r.demuxer.schemaRejectCount());
@@ -139,7 +139,7 @@ public class AboveCeilingFrameTest {
             assertEquals(0, v14Jar.h.failFast.get());
 
             // Other templates above the ceiling: the same counted drop on the later jar.
-            v14Jar.apply(new Entry(withHeaderVersion(cancelOrder(100, 1), 14), POS + 128, TS));
+            v14Jar.apply(new Entry(withHeaderVersion(retiredTemplate(2), 14), POS + 128, TS));
             assertEquals(1, v14Jar.demuxer.aboveCeilingDropCount());
             assertEquals(0, v14Jar.demuxer.schemaRejectCount());
         }

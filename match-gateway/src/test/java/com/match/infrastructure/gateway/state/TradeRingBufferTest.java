@@ -275,7 +275,7 @@ public class TradeRingBufferTest {
         trade.addProperty("quantity", 1.0);
         trade.addProperty("tradeCount", 1);
         trade.addProperty("timestamp", 1000L);
-        // No side (pre-v5 upstream)
+        // No side
         trades.add(trade);
 
         buffer.addBatch(1, "BTC-USD", trades);

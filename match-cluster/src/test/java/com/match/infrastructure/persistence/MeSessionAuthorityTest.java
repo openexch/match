@@ -150,10 +150,9 @@ public class MeSessionAuthorityTest {
         }
     }
 
-    /** Every ingress template, as REPLICA would send it. */
+    /** Every ingress template this build serves, as REPLICA would send it. */
     private static List<byte[]> everyTemplate(final long h) {
-        return List.of(createOrder(100, 9001, 0, 59_000, 1), cancelOrder(100, 1), updateOrder(100, 1, 0, 58_000, 1),
-                openOrdersRequest(7), engineConfig(2, 2, G, 13, 2_000), create(h, 0, 100, 0, 59_000, 1),
+        return List.of(openOrdersRequest(7), engineConfig(2, 2, G, 13, 2_000), create(h, 0, 100, 0, 59_000, 1),
                 releaseFrame(1, order(h)));
     }
 
@@ -167,7 +166,7 @@ public class MeSessionAuthorityTest {
             for (byte[] f : everyTemplate(631)) {
                 assertTrue(applyAs(r, REPLICA, new Entry(f, p += 128, p)).isEmpty());
             }
-            assertEquals(7, r.demuxer.unauthorizedRejectCount());
+            assertEquals(4, r.demuxer.unauthorizedRejectCount());
             assertEquals("no pre-config refusal either: the class refuses first", 0,
                     r.demuxer.preConfigOrderRejectCount());
             assertNull(r.h.engine.getEngineConfig());
@@ -185,11 +184,11 @@ public class MeSessionAuthorityTest {
                 for (byte[] f : everyTemplate(632)) {
                     assertTrue("behaviour " + behaviour, applyAs(r, REPLICA, new Entry(f, p += 128, p)).isEmpty());
                 }
-                assertEquals("behaviour " + behaviour, 7, r.demuxer.unauthorizedRejectCount());
+                assertEquals("behaviour " + behaviour, 4, r.demuxer.unauthorizedRejectCount());
                 assertArrayEquals(LaunchModeServices.stateWithoutLogTime(before), LaunchModeServices.stateWithoutLogTime(r.snapshot())); // the log time alone moves
                 assertEquals(seq, nextJournalSeq(r.h.engine));
                 assertEquals(1, r.h.decisions.size());
-                assertEquals(0, r.demuxer.legacyLaneRejectCount());
+                assertEquals(0, r.demuxer.unknownTemplateDropCount());
                 assertEquals(List.of(), served);
             }
         }
@@ -204,7 +203,7 @@ public class MeSessionAuthorityTest {
         return header;
     }
 
-    private static String captureErr(final Runnable r) {
+    static String captureErr(final Runnable r) {
         final PrintStream prior = System.err;
         final ByteArrayOutputStream err = new ByteArrayOutputStream();
         System.setErr(new PrintStream(err, true, StandardCharsets.UTF_8));
@@ -236,7 +235,7 @@ public class MeSessionAuthorityTest {
         final AppClusteredService s = MeStubCluster.attach(new AppClusteredService(), new MeStubCluster());
         final int[] stops = {0};
         s.failFast = () -> stops[0]++;
-        final byte[] frame = createOrder(100, 9001, 0, 59_000, 1);
+        final byte[] frame = durableCreate(0, 100, 9001, 0, 59_000, 1);
         final long gen0 = engineOf(s).getOrderIdGenerator();
         final Throwable[] thrown = {null};
         final String log = captureErr(() -> {
@@ -297,13 +296,8 @@ public class MeSessionAuthorityTest {
             for (byte[] f : List.of(create(651, 0, 100, 0, 59_000, 1), releaseFrame(1, order(651)))) {
                 assertTrue(applyAs(r, FORWARDER, new Entry(f, p += 128, p)).isEmpty());
             }
-            for (byte[] f : List.of(createOrder(100, 9001, 0, 59_000, 1), cancelOrder(100, 1),
-                    updateOrder(100, 1, 0, 58_000, 1))) {
-                assertTrue(applyAs(r, GATEWAY, new Entry(f, p += 128, p)).isEmpty());
-            }
             applyAs(r, ADMIN, new Entry(openOrdersRequest(5), p += 128, p));
             assertEquals(2, r.demuxer.preConfigOrderRejectCount());
-            assertEquals(3, r.demuxer.legacyLaneRejectCount());
             assertEquals(0, r.demuxer.unauthorizedRejectCount());
             assertEquals(List.of(5L), served);
             assertNull(r.h.engine.getEngineConfig());

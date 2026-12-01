@@ -1224,9 +1224,9 @@ public class AppClusteredService implements ClusteredService {
                     .counter("match_dark_command_releases_total",
                             "Record 4 release frames applied but not journaled because the settlement journal is off on this node",
                             eventPublisher::getDarkCommandReleaseCount)
-                    .counter("match_legacy_lane_rejects_total",
-                            "Legacy CreateOrder/CancelOrder/UpdateOrder frames, refused always (their lane closed with behaviour 1)",
-                            sbeDemuxer::legacyLaneRejectCount)
+                    .counter("match_ingress_unknown_template_drops_total",
+                            "Ingress frames of a template this build does not serve (retired ids 1-3 and 28, egress-only or unknown ids), dropped without mutation, journal or egress",
+                            sbeDemuxer::unknownTemplateDropCount)
                     .counter("match_dark_command_outcomes_total",
                             "Durable command outcomes applied but not journaled because the settlement journal is off on this node; OMS cannot resolve them from this node",
                             eventPublisher::getDarkCommandOutcomeCount)

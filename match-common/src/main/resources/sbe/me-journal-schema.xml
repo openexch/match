@@ -8,7 +8,7 @@
     by a published set, so the rename and the unit are a new version.
 
     Replaces schema 3 (settlement-journal-schema.xml, kept byte-identical for the frozen
-    bridge/loadgen) and the schema 1 JournalCommandOutcome (template 28, RESERVED) on the
+    bridge/loadgen) and the schema 1 JournalCommandOutcome (template 28, retired) on the
     ME journal stream. Own execution and package so nothing collides with schema 1 or 3.
 
     Every record starts with journalSeq @0, meEpoch @8, egressSeq @16 so any reader extracts

@@ -135,12 +135,38 @@ public class AeronGatewayTest {
             .blockLength(10)
             .templateId(9999)
             .schemaId(1)
-            .version(2);
+            .version(MessageHeaderEncoder.SCHEMA_VERSION);
 
         gateway.onMessage(0L, 0L, buffer, 0, MessageHeaderEncoder.ENCODED_LENGTH + 10, null);
 
         assertEquals(0, listener.bookSnapshots.get());
         assertEquals(0, listener.tradesBatches.get());
+        gateway.close();
+    }
+
+    /** A frame below the clean-genesis floor (v13) or of another schema is dropped before any decode, and counted. */
+    @Test
+    public void testOnMessage_PreV13OrForeignSchema_DroppedAndCounted() {
+        AeronGateway gateway = new AeronGateway();
+        TestListener listener = new TestListener();
+        gateway.setEgressListener(listener);
+
+        UnsafeBuffer buffer = encodeBookSnapshot(1, 12345L);
+        int length = getEncodedLength(buffer, BookSnapshotEncoder.BLOCK_LENGTH, 0, 0);
+        new MessageHeaderEncoder().wrap(buffer, 0).version(12);
+        gateway.onMessage(0L, 0L, buffer, 0, length, null);
+        assertEquals("a v12 snapshot never reaches the listener", 0, listener.bookSnapshots.get());
+        assertEquals(1, gateway.getEgressSchemaDrops());
+
+        new MessageHeaderEncoder().wrap(buffer, 0).version(MessageHeaderEncoder.SCHEMA_VERSION).schemaId(4);
+        gateway.onMessage(0L, 0L, buffer, 0, length, null);
+        assertEquals(0, listener.bookSnapshots.get());
+        assertEquals(2, gateway.getEgressSchemaDrops());
+
+        new MessageHeaderEncoder().wrap(buffer, 0).schemaId(MessageHeaderEncoder.SCHEMA_ID);
+        gateway.onMessage(0L, 0L, buffer, 0, length, null);
+        assertEquals("the same frame at v13 is served", 1, listener.bookSnapshots.get());
+        assertEquals(2, gateway.getEgressSchemaDrops());
         gateway.close();
     }
 

@@ -35,7 +35,7 @@ import java.util.TreeMap;
  * producer sequence, bound through {@link MeIdentity#restore} with meEpoch {@link #G}:
  * config FRESH journalSeq 1, trade 2, terminal 3, command.first 4, command.conflict 5, release
  * 6, egressSeq non-decreasing in seq order (64, 128, 128, 192, 256, 640), behaviour 2 on records
- * 3 and 5, maxWireVersion 12. A behaviour-2 ME never re-journals an equal duplicate, so the
+ * 3 and 5, maxWireVersion 13, cluster times in epoch microseconds. A behaviour-2 ME never re-journals an equal duplicate, so the
  * schema-4 retry fixture is replaced by a CONFLICT in the commandRejection shape (orderId 0,
  * status -1, reason 0, result 2, appliedPosition = egressSeq).</p>
  */
@@ -60,14 +60,14 @@ public final class MeJournalFixtureDump {
         final Map<String, byte[]> out = new TreeMap<>();
 
         out.put(CONFIG, single(j -> j.appendEngineConfig(
-                1L, 64L, 1L, 2L /* behaviour 2 */, 100_000L, 12, 0 /* FRESH */)));
+                1L, 64L, 1L, 2L /* behaviour 2 */, 100_000L, 13, 0 /* FRESH */)));
 
         out.put(TRADE, single(j -> j.appendTrade(
                 2L, 128L, 1L, 1, 91L, 11L, 92L, 12L,
-                12_345_678_901_234L, 123_456_789L, true, 1_700_000_000_123L, 101L, 102L)));
+                12_345_678_901_234L, 123_456_789L, true, 1_700_000_000_123_000L, 101L, 102L)));
 
         out.put(TERMINAL, single(j -> j.appendTerminal(
-                3L, 128L, 91L, 11L, 1, 2 /* FILLED */, 1_700_000_000_123L, 101L, 0 /* NONE */)));
+                3L, 128L, 91L, 11L, 1, 2 /* FILLED */, 1_700_000_000_123_000L, 101L, 0 /* NONE */)));
 
         final DurableOrderIntent intent = new DurableOrderIntent(17L, 1L, 100L, 9001L, 0L,
                 5_900_000_000_000L, 100_000_000L, 0L, 1, 0 /* CREATE */, 0 /* LIMIT */, 0 /* BID */,

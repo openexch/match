@@ -4,6 +4,7 @@ package com.match.infrastructure.persistence;
 import com.match.application.engine.Engine;
 import com.match.application.orderbook.MatchingEngine;
 import com.match.domain.FixedPoint;
+import com.match.domain.enums.OrderType;
 import com.match.infrastructure.generated.*;
 import org.agrona.concurrent.UnsafeBuffer;
 import org.junit.Before;
@@ -494,9 +495,10 @@ public class SbeDemuxerTest {
         assertEquals(80, SbeDemuxer.minimumBlockLength(DurableOrderCommandDecoder.TEMPLATE_ID));
         assertEquals(35, SbeDemuxer.minimumBlockLength(EngineConfigDecoder.TEMPLATE_ID));
         assertEquals(8, SbeDemuxer.minimumBlockLength(ReleaseCommandIdsDecoder.TEMPLATE_ID));
-        assertEquals(CreateOrderDecoder.BLOCK_LENGTH, SbeDemuxer.minimumBlockLength(CreateOrderDecoder.TEMPLATE_ID));
-        assertEquals(CancelOrderDecoder.BLOCK_LENGTH, SbeDemuxer.minimumBlockLength(CancelOrderDecoder.TEMPLATE_ID));
-        assertEquals(UpdateOrderDecoder.BLOCK_LENGTH, SbeDemuxer.minimumBlockLength(UpdateOrderDecoder.TEMPLATE_ID));
+        assertEquals(8, SbeDemuxer.minimumBlockLength(RequestOpenOrdersSnapshotDecoder.TEMPLATE_ID));
+        for (final int retired : BehaviourTwoLog.RETIRED_TEMPLATES) {
+            assertEquals("retired template " + retired + " is not decoded", 0, SbeDemuxer.minimumBlockLength(retired));
+        }
     }
 
     // The CREATE keeps tif 2 with expectedOldRemaining 0 and stays applied;

@@ -2,10 +2,6 @@
 package com.match.infrastructure.persistence;
 
 import com.match.domain.FixedPoint;
-import com.match.infrastructure.generated.CreateOrderEncoder;
-import com.match.infrastructure.generated.MessageHeaderEncoder;
-import com.match.infrastructure.generated.OrderSide;
-import com.match.infrastructure.generated.OrderType;
 import com.match.infrastructure.metrics.NodeMetrics;
 import com.match.infrastructure.metrics.NodeMetricsServer;
 import com.openexchange.cluster.auth.ClusterSessionClass;
