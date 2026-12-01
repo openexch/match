@@ -119,7 +119,14 @@ final class MemberProcess implements AutoCloseable {
                 "MATCH_ENGINE_BOOK_CAPACITY", "METRICS_PORT", "AERON_DIR"}) {
             pb.environment().remove(name);
         }
-        pb.environment().putAll(env);
+        // a null value removes the setting from the child's environment (a test of a missing setting)
+        env.forEach((name, value) -> {
+            if (value == null) {
+                pb.environment().remove(name);
+            } else {
+                pb.environment().put(name, value);
+            }
+        });
         final Path log = work.resolve("engine.log");
         final Process engine = pb.redirectErrorStream(true).redirectOutput(log.toFile()).start();
         return new MemberProcess(engine, driver, log, work, aeronBase);
@@ -136,6 +143,8 @@ final class MemberProcess implements AutoCloseable {
                 "--add-opens=java.base/jdk.internal.misc=ALL-UNNAMED",
                 "--add-opens=java.base/java.nio=ALL-UNNAMED",
                 "--add-opens=java.base/sun.nio.ch=ALL-UNNAMED",
+                // the archives' record checksum (CRC-32C) needs it
+                "--add-opens=java.base/java.util.zip=ALL-UNNAMED",
                 "-Xmx512m", "-Daeron.threading.mode=SHARED", "-Daeron.archive.threading.mode=SHARED",
                 "-Daeron.archive.segment.file.length=4194304"));
     }

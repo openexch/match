@@ -100,6 +100,19 @@ All knobs are environment variables (most also accept a system property). The fu
 
 Invalid values are refused at startup rather than silently defaulted.
 
+### Archive boot: record checksums, tail repair, host restart
+
+Every archive a member launches, the cluster archive and the settlement journal archive, passes cluster-kit's `ArchiveBoot` before any launch: CRC-32C record checksums, the profile's file sync level, an exclusive lock on the directory, the repair of a torn tail after a hard stop, and after a host restart (another kernel boot id) a check of the newest segments. A shape it cannot explain refuses the boot with exit 78 and one line, `[ARCHIVE-TAIL] REFUSED reason=<NAME> ... step=<manual step>`; no refused boot changes a file. Archive directories written by an earlier build have no format marker and are refused (`ARCHIVE_NO_CHECKSUM_MARKER`): such a member starts from an empty directory. The JVM needs `--add-opens java.base/java.util.zip=ALL-UNNAMED` (the launcher passes it).
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `ARCHIVE_FILE_SYNC_LEVEL` | none, required | `0`, `1` or `2`: the file sync level of the cluster archive and the consensus module; the settlement journal archive runs at least at 1 |
+| `ARCHIVE_HOST_RESTART_VERIFY` | none, required | `recent` (the newest segments) or `all`: what is checked after a host restart |
+| `ARCHIVE_HOST_RESTART_MIN_SEGMENTS` | none, required | `1..1024`: how many newest segments `recent` checks at least |
+| `ARCHIVE_EVIDENCE_MAX_BYTES` | none, required | `0..2^40`: the bound on removed bytes kept as evidence in `oe-tail-evidence/` beside the archive |
+
+At level 0 a member whose host restarted cuts its log at the first lost write, rejoins and catches up, and stays flagged until an operator acknowledges the possible loss with `java -cp <jar> com.openexchange.cluster.ArchiveLossAck <archiveDir> --operator <name> --note <text>`: while `oe-host-restart-loss.pending` exists, `/metrics` carries `match_archive_host_restart_loss_unacked{archive="match"} 1` and `/health` an `archive_host_restart_loss:` text; readiness is unchanged. A cut of the settlement journal after a host restart is refused (`HOST_RESTART_CUT_UNSUPPORTED_KIND`, reseed the member). `/metrics` also carries this boot's counts, labelled `archive` (`match`, `match-journal`) and `kind`: `match_archive_tail_repairs_total`, `_tail_stop_set_total`, `_host_restart_verifications_total`, `_host_restart_cuts_total`, `_host_restart_cut_bytes_total`, and the gauge `match_archive_host_restart_cut_position{archive,recording}`. Every repair is recorded in `oe-tail-repairs.log` in the archive directory.
+
 ### Log retention and catch-up
 
 The pruner and the cluster watchdogs come from cluster-kit; the engine arms them on every node in both driver modes, with no setting of its own. A value outside its range refuses the boot. The retention floor applies when `SNAPSHOT_PRUNE_ENABLED` is on (the default). Details in cluster-kit's README ("Log retention and a member that was away", "Rejoin and peer reachability").

@@ -203,7 +203,16 @@
                             --add-opens java.base/jdk.internal.misc=ALL-UNNAMED
                             --add-opens java.base/java.nio=ALL-UNNAMED
                             --add-opens java.base/sun.nio.ch=ALL-UNNAMED
+                            --add-opens java.base/java.util.zip=ALL-UNNAMED
                         </argLine>
+                        <!-- The archive durability settings every member reads at boot, with the values every
+                             profile carries; they have no default. Child processes of the tests inherit them. -->
+                        <environmentVariables>
+                            <ARCHIVE_FILE_SYNC_LEVEL>0</ARCHIVE_FILE_SYNC_LEVEL>
+                            <ARCHIVE_HOST_RESTART_VERIFY>recent</ARCHIVE_HOST_RESTART_VERIFY>
+                            <ARCHIVE_HOST_RESTART_MIN_SEGMENTS>2</ARCHIVE_HOST_RESTART_MIN_SEGMENTS>
+                            <ARCHIVE_EVIDENCE_MAX_BYTES>268435456</ARCHIVE_EVIDENCE_MAX_BYTES>
+                        </environmentVariables>
                     </configuration>
                 </plugin>
                 <plugin>
