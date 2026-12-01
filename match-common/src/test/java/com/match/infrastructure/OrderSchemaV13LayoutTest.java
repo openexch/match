@@ -23,7 +23,8 @@ import static org.junit.Assert.assertEquals;
  * order-schema v13: units in the time field names and a cluster time on the book frames. Every renamed field keeps its
  * offset (the bytes of every other template are those of v12); BookSnapshot and BookDelta append {@code clusterTimeMs}
  * at the end of the root block. A v13 book frame read by the v12 generated decoders (test-source copies) yields every
- * v12 field and group; a v12 book frame read by the v13 decoder yields the SBE null for {@code clusterTimeMs}.
+ * v12 field and group; a v12 BookSnapshot or BookDelta read by the v13 decoder yields the SBE null for
+ * {@code clusterTimeMs} and every other field and group.
  */
 public class OrderSchemaV13LayoutTest {
 
@@ -131,6 +132,35 @@ public class OrderSchemaV13LayoutTest {
         assertEquals(4_096, d.bookVersion());
         assertEquals("no cluster time before v13", BookSnapshotDecoder.clusterTimeMsNullValue(), d.clusterTimeMs());
         assertEquals(2, d.bids().count());
+    }
+
+    @Test
+    public void aV12BookDeltaThroughTheV13DecoderYieldsTheSbeNull() {
+        encodeDelta();
+        // A v12 producer: block 44, version 12, the changes group straight after the 44-byte root. The test sources
+        // carry the v12 decoders only, so the v12 frame is the v13 one without its appended field.
+        final byte[] v13 = new byte[1024];
+        buffer.getBytes(0, v13);
+        final UnsafeBuffer v12 = new UnsafeBuffer(new byte[1024]);
+        v12.putBytes(0, v13, 0, 8 + 44);
+        v12.putBytes(8 + 44, v13, 8 + 52, 1024 - 8 - 52);
+        new MessageHeaderEncoder().wrap(v12, 0).blockLength(44).templateId(BookDeltaEncoder.TEMPLATE_ID)
+                .schemaId(1).version(12);
+        // the v12 decoder reads it as v12 wrote it: the frame is a real v12 frame
+        final com.match.infrastructure.generated.v12.BookDeltaDecoder old =
+                new com.match.infrastructure.generated.v12.BookDeltaDecoder().wrap(v12, 8, 44, 12);
+        assertEquals(4_224, old.bookVersion());
+        assertEquals(BookUpdateType.DELETE_LEVEL, old.changes().next().updateType());
+        final BookDeltaDecoder d = new BookDeltaDecoder().wrapAndApplyHeader(v12, 0, new MessageHeaderDecoder());
+        assertEquals(1_800_000_000_000L, d.sentAtMs());
+        assertEquals(4_224, d.bookVersion());
+        assertEquals(4_096, d.fromVersion());
+        assertEquals("no cluster time before v13", BookDeltaDecoder.clusterTimeMsNullValue(), d.clusterTimeMs());
+        final BookDeltaDecoder.ChangesDecoder changes = d.changes();
+        assertEquals(1, changes.count());
+        final BookDeltaDecoder.ChangesDecoder change = changes.next();
+        assertEquals(100, change.price());
+        assertEquals(BookUpdateType.DELETE_LEVEL, change.updateType());
     }
 
     @Test

@@ -9,8 +9,11 @@
     <!-- v13: units in the time field names. A *ClusterTimeMs / clusterTimeMs field holds epoch
          milliseconds of cluster time: the engine's clamped log time, max(previous, entry timestamp),
          deterministic across members. A sentAtMs field holds epoch milliseconds of the publisher's
-         wall clock (leader-local, not deterministic). Renames do not change bytes; BookSnapshot and
-         BookDelta gain clusterTimeMs at the end of their root block (sinceVersion 13). -->
+         wall clock (leader-local, not deterministic), with one exception: the OrderStatusBatch the
+         engine emits for an order rejected before the first EngineConfig (the pre-config reject) is
+         encoded inside the log callback with the CLUSTER time in sentAtMs too, so that frame is
+         identical on every member. Renames do not change bytes; BookSnapshot and BookDelta gain
+         clusterTimeMs at the end of their root block (sinceVersion 13). -->
     <types>
         <composite name="messageHeader" description="Message identifiers and length of message root">
             <type name="blockLength" primitiveType="uint16"/>
@@ -230,8 +233,9 @@
              across replicas and never regresses across restarts/failovers.
              Chains snapshots and deltas for client-side stitching. -->
         <field name="bookVersion" id="5" type="int64" sinceVersion="4"/>
-        <!-- v13: the clamped log time of the last change of the book (a restored book: the log time
-             of the snapshot it was restored from, as bookVersion is its position). -->
+        <!-- v13: the clamped log time of the command that set bookVersion. Both ride the ME snapshot,
+             so a restored member and one that never restarted publish the same pair for a quiet
+             market. 0 with bookVersion 0 (a market no command has touched). -->
         <field name="clusterTimeMs" id="6" type="int64" sinceVersion="13" description="epoch ms of cluster time"/>
         <group name="bids" id="10" dimensionType="groupSizeEncoding">
             <field name="price" id="1" type="int64"/>
@@ -296,7 +300,10 @@
 
     <sbe:message name="OrderStatusBatch" id="24" description="Batch of order status updates">
         <field name="marketId" id="1" type="int32"/>
-        <field name="sentAtMs" id="2" type="int64" description="epoch ms of the publisher's wall clock"/>
+        <!-- The publisher's wall clock, except in the pre-config reject frame (an order rejected before
+             the first EngineConfig): there sentAtMs carries the cluster time, equal to the entry's
+             clusterTimeMs, because that frame is encoded in the log callback on every member. -->
+        <field name="sentAtMs" id="2" type="int64" description="epoch ms of the publisher's wall clock (pre-config reject: of cluster time)"/>
         <group name="orders" id="10" dimensionType="groupSizeEncoding">
             <field name="orderId" id="1" type="int64"/>
             <field name="userId" id="2" type="int64"/>
