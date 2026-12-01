@@ -208,6 +208,7 @@ public class EngineDriverLifecycleProcessTest {
                 "--add-opens=java.base/jdk.internal.misc=ALL-UNNAMED",
                 "--add-opens=java.base/java.nio=ALL-UNNAMED",
                 "--add-opens=java.base/sun.nio.ch=ALL-UNNAMED",
+                "--add-opens=java.base/java.util.zip=ALL-UNNAMED",
                 "-Xmx512m", "-Daeron.threading.mode=SHARED", "-Daeron.archive.threading.mode=SHARED",
                 "-Daeron.archive.segment.file.length=1048576"));
     }

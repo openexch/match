@@ -343,6 +343,7 @@ public class MeJournalHoleAfterSnapshotDrillTest {
                 "--add-opens", "java.base/jdk.internal.misc=ALL-UNNAMED",
                 "--add-opens", "java.base/java.nio=ALL-UNNAMED",
                 "--add-opens", "java.base/sun.nio.ch=ALL-UNNAMED",
+                "--add-opens", "java.base/java.util.zip=ALL-UNNAMED",
                 "-Daeron.dir=" + new File(shmRoot, "aeron").getAbsolutePath(),
                 "-cp", System.getProperty("java.class.path"),
                 MeJournalDrillNodeMain.class.getName(), holdFile(node).getAbsolutePath()));

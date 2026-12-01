@@ -58,6 +58,11 @@ public class AeronCluster {
         try {
             run(lifecycle);
         } catch (final Throwable t) {
+            if (t instanceof com.openexchange.cluster.ArchiveBoot.Refused refused) {
+                // An archive refusal (a setting of the profile, or what is on disk): exit 78 with its one line,
+                // reason and manual step. Nothing on disk was changed.
+                lifecycle.fatal(refused.exitCode(), refused.line());
+            }
             if (t instanceof ClusterConfig.SettingRefusedException refused) {
                 // A removed setting (S4 R-C3): exit 78, which the units never restart. The first recorded
                 // stop wins, so startupFailed below prints the trace and keeps 78.
@@ -107,6 +112,19 @@ public class AeronCluster {
                 com.openexchange.cluster.MemberCompat.fatalOnRefusal(lifecycle, build));
         com.openexchange.cluster.MemberCompat.bootCheck(lifecycle, clusterConfig.consensusModuleContext().clusterDir(),
                 clusterConfig.memberCompat(), build);
+
+        // The archive boot, before anything is launched: the four durability settings of the profile (no default: a
+        // missing or malformed one refuses with 78), then both archives (the member's and the settlement journal's)
+        // prepared: record checksums, the profile's sync level, the tail repair after a hard stop and the check after
+        // a host restart. The boot holds each archive's lock for the life of this process.
+        final com.openexchange.cluster.ArchiveDurability durability = com.openexchange.cluster.ArchiveDurability.fromEnv();
+        final java.util.function.Consumer<String> archiveLog = AeronCluster::archiveLine;
+        final MatchArchiveBoot archiveBoot = MatchArchiveBoot.prepare(clusterConfig, journalRuntime, durability, build,
+                archiveLog, TransportConfig.driverMode() == DriverMode.EXTERNAL
+                        ? MatchArchiveBoot.externalDriverPeers(clusterConfig, TransportConfig.aeronDir(nodeId),
+                                archiveLog)
+                        : null);
+        appService.archiveBoot(archiveBoot);
 
         // Route Aeron driver/archive/consensus/service errors to the application logger so
         // operators see them in node{N}.log instead of just the cluster mark file. Without
@@ -179,10 +197,27 @@ public class AeronCluster {
         //await DNS resolution of all the hostnames
         hostAddresses.forEach(AeronCluster::awaitDnsResolution);
 
-        if (driverMode == DriverMode.EXTERNAL) {
-            launchWithExternalDriver(clusterConfig, nodeId, lifecycle, journalRuntime);
+        try {
+            if (driverMode == DriverMode.EXTERNAL) {
+                launchWithExternalDriver(clusterConfig, nodeId, lifecycle, journalRuntime, archiveBoot);
+            } else {
+                launchWithEmbeddedDriver(clusterConfig, lifecycle, journalRuntime, driverTimeouts, archiveBoot);
+            }
+        } finally {
+            // after every archive closed: the member archive's lock (the journal runtime releases its own)
+            archiveBoot.close();
+        }
+    }
+
+    /**
+     * A line of the archive boot: a refusal or a host-restart cut at ERROR (the cut may have removed log this member
+     * had acknowledged), everything else as status.
+     */
+    private static void archiveLine(final String line) {
+        if (line.contains(" REFUSED ") || line.contains("[ARCHIVE-HOST-RESTART] CUT ")) {
+            log.error("%s", line);
         } else {
-            launchWithEmbeddedDriver(clusterConfig, lifecycle, journalRuntime, driverTimeouts);
+            log.status(line);
         }
     }
 
@@ -197,7 +232,8 @@ public class AeronCluster {
      */
     private static void launchWithExternalDriver(
             final ClusterConfig clusterConfig, final int nodeId, final EngineLifecycle lifecycle,
-            final com.match.infrastructure.journal.SettlementJournalRuntime journalRuntime) {
+            final com.match.infrastructure.journal.SettlementJournalRuntime journalRuntime,
+            final MatchArchiveBoot archiveBoot) {
         final String aeronDir = TransportConfig.aeronDir(nodeId);
         log.info("Driver mode EXTERNAL: connecting to media driver at %s", aeronDir);
         final long driverWaitMs = EngineLifecycle.driverWaitMs();
@@ -216,8 +252,9 @@ public class AeronCluster {
                         journalRuntime == null ? null
                                 : journalRuntime.start(aeronDir, clusterConfig.archiveContext().errorHandler());
                 Archive ignored = Archive.launch(clusterConfig.archiveContext());
-                ConsensusModule ignored1 = watchQuorum(lifecycle, ConsensusModule.launch(
-                        clusterConfig.consensusModuleContext().terminationHook(lifecycle::onClusterTermination)));
+                ConsensusModule ignored1 = watchQuorum(lifecycle, verified(archiveBoot, clusterConfig,
+                        ConsensusModule.launch(clusterConfig.consensusModuleContext()
+                                .terminationHook(lifecycle::onClusterTermination))), archiveBoot);
                 ClusteredServiceContainer ignored2 = ClusteredServiceContainer.launch(
                         clusterConfig.clusteredServiceContext().terminationHook(lifecycle::onClusterTermination)))
         {
@@ -233,11 +270,12 @@ public class AeronCluster {
     private static void launchWithEmbeddedDriver(
             final ClusterConfig clusterConfig, final EngineLifecycle lifecycle,
             final com.match.infrastructure.journal.SettlementJournalRuntime journalRuntime,
-            final TransportConfig.DriverTimeouts driverTimeouts) {
+            final TransportConfig.DriverTimeouts driverTimeouts, final MatchArchiveBoot archiveBoot) {
         log.info("Embedded driver client liveness %d ms, publication unblock %d ms",
                 driverTimeouts.clientLivenessMs(), driverTimeouts.publicationUnblockMs());
         try (
-                ClusteredMediaDriver ignored = watchQuorum(lifecycle, ClusteredMediaDriver.launch(
+                ClusteredMediaDriver ignored = watchQuorum(lifecycle, verified(archiveBoot, clusterConfig,
+                        ClusteredMediaDriver.launch(
                         embeddedDriverTimeouts(clusterConfig.mediaDriverContext(), driverTimeouts)
                             // Directory management
                             .dirDeleteOnStart(true)
@@ -258,7 +296,8 @@ public class AeronCluster {
                             // MTU for reduced system calls
                             .mtuLength(8192),  // 8KB MTU
                         clusterConfig.archiveContext(),
-                        clusterConfig.consensusModuleContext().terminationHook(lifecycle::onClusterTermination)));
+                        clusterConfig.consensusModuleContext().terminationHook(lifecycle::onClusterTermination))),
+                        archiveBoot);
                 // Journal archive is a driver client: start only after ClusteredMediaDriver is up.
                 com.match.infrastructure.journal.SettlementJournalRuntime ignoredJournal =
                         journalRuntime == null ? null
@@ -288,15 +327,35 @@ public class AeronCluster {
      * (after the DNS wait and the external-driver wait, before the service container): exit 1 when no leader is
      * ever known within ENGINE_QUORUM_WAIT_MS. Returns the module so it stays in the try-with-resources.
      */
-    private static ConsensusModule watchQuorum(final EngineLifecycle lifecycle, final ConsensusModule module) {
-        lifecycle.watchQuorum(module.context());
+    private static ConsensusModule watchQuorum(final EngineLifecycle lifecycle, final ConsensusModule module,
+                                               final MatchArchiveBoot archiveBoot) {
+        // with the member archive: a member that cut its log after a host restart and can no longer catch up exits
+        // 78 naming the cut (a restart cannot bring the cut range back)
+        lifecycle.watchQuorum(module.context(), archiveBoot.archiveDir());
         return module;
     }
 
     /** Embedded mode: the consensus module inside the clustered media driver. */
-    private static ClusteredMediaDriver watchQuorum(final EngineLifecycle lifecycle, final ClusteredMediaDriver driver) {
-        lifecycle.watchQuorum(driver.consensusModule().context());
+    private static ClusteredMediaDriver watchQuorum(final EngineLifecycle lifecycle, final ClusteredMediaDriver driver,
+                                                    final MatchArchiveBoot archiveBoot) {
+        lifecycle.watchQuorum(driver.consensusModule().context(), archiveBoot.archiveDir());
         return driver;
+    }
+
+    /**
+     * After the member archive and the consensus module launched (external mode: the archive launched just before):
+     * the archive boot's post-launch check. A mismatch throws (an engine fault, exit 1); the launched components are
+     * closed by the caller's try-with-resources.
+     */
+    private static <T extends AutoCloseable> T verified(final MatchArchiveBoot archiveBoot,
+                                                        final ClusterConfig clusterConfig, final T launched) {
+        try {
+            archiveBoot.verifyAfterLaunch(clusterConfig);
+        } catch (final RuntimeException e) {
+            org.agrona.CloseHelper.quietClose(launched);
+            throw e;
+        }
+        return launched;
     }
 
     /***
