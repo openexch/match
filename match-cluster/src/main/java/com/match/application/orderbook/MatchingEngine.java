@@ -42,10 +42,9 @@ public interface MatchingEngine {
     boolean canFillCompletely(boolean isBuy, long price, long quantity);
 
     /**
-     * Process a market order. Sell: sized by {@code quantity}. Buy: spends {@code budget};
-     * a buy with {@code quantity > 0} is also bounded by that quantity, and a
-     * buy with {@code quantity <= 0} is unbounded (budget only, the behaviour-1 sweep). Returns
-     * match count.
+     * Process a market order. Sell: sized by {@code quantity}. Buy: spends {@code budget}, bounded
+     * by {@code quantity}; a buy with {@code quantity <= 0} matches nothing (the engine admits a
+     * market buy only with its bound). Returns match count.
      */
     int processMarketOrder(long orderId, long userId, boolean isBuy, long quantity, long budget);
 

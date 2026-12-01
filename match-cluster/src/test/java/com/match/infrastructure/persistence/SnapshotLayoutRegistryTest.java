@@ -24,10 +24,6 @@ import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
 
-import static com.match.infrastructure.persistence.BehaviourTwoLog.cancelOrder;
-import static com.match.infrastructure.persistence.BehaviourTwoLog.createOrder;
-import static com.match.infrastructure.persistence.BehaviourTwoLog.durableCreateIdHigh17;
-import static com.match.infrastructure.persistence.BehaviourTwoLog.engineConfig;
 import static com.match.infrastructure.persistence.DurableLedgerV2Test.appliedOrderId;
 import static com.match.infrastructure.persistence.DurableLedgerV2Test.cancel;
 import static com.match.infrastructure.persistence.DurableLedgerV2Test.create;
@@ -40,11 +36,12 @@ import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 /**
- * Snapshot layouts across builds. Committed images of both layouts this build carries (envelope 3 at behaviour 1,
- * envelope 4 at behaviour 2, each with a non-zero time trailer: book clocks and log time) are the fixtures: each equals a replay of its log, restores under this build, and the
- * restored state is the state a replay reaches. The envelope-4 image also restores under a build that already knows
- * a next layout. The layout a build writes follows the recorded behaviour version, so two builds on one cluster
- * write the same bytes. A layout older than the previous one and an unknown envelope version are refused by name.
+ * Snapshot layouts across builds. The committed image of the one layout this build carries (envelope 4 at
+ * behaviour 2, with a non-zero time trailer: book clocks and log time) is the fixture: it equals a replay of its log,
+ * restores under this build, and the restored state is the state a replay reaches. It also restores under a build
+ * that already knows a next layout. The layout a build writes follows the recorded behaviour version, so two builds
+ * on one cluster write the same bytes. The committed envelope-3 image (behaviour 1, retired) is refused by name, as
+ * is every other layout older than the previous one and an unknown envelope version.
  *
  * <p>The fixtures are in the machine's native byte order, as every snapshot is (little-endian on every supported
  * platform). Rewrite them only for a deliberate layout change: {@code -Dsnapshot.layout.golden.write=true}.</p>
@@ -52,6 +49,7 @@ import static org.junit.Assert.assertTrue;
 public class SnapshotLayoutRegistryTest {
 
     private static final Path DIR = Path.of("src", "test", "resources", "snapshot-layouts");
+    /** A behaviour-1 image written by the last build that ran behaviour 1: refused by this build. */
     private static final Path GOLDEN_1 = DIR.resolve("match-envelope3-behaviour1.image");
     private static final Path GOLDEN_2 = DIR.resolve("match-envelope4-behaviour2.image");
     private static final int BID = 0, ASK = 1;
@@ -65,10 +63,10 @@ public class SnapshotLayoutRegistryTest {
         @Override
         public int write(final Engine engine, final long timerCorrelationId, final MutableDirectBuffer dst) {
             final ExpandableArrayBuffer inner = new ExpandableArrayBuffer();
-            final int length = SnapshotCodec.LAYOUTS.readerFor(innerVersion(engine)).codec().write(engine, timerCorrelationId, inner);
+            final int length = SnapshotCodec.LAYOUTS.readerFor(SnapshotCodec.ENVELOPE_V4).codec().write(engine, timerCorrelationId, inner);
             dst.putBytes(0, inner, 0, length);
             dst.putInt(SnapshotCodec.ENVELOPE_VERSION_OFFSET, ENVELOPE_5);
-            dst.putLong(length, innerVersion(engine)); // a trailer naming the body it wraps
+            dst.putLong(length, SnapshotCodec.ENVELOPE_V4); // a trailer naming the body it wraps
             return length + 8;
         }
 
@@ -82,10 +80,6 @@ public class SnapshotLayoutRegistryTest {
             final int inner = (int) src.getLong(offset + length - 8);
             new UnsafeBuffer(body).putInt(SnapshotCodec.ENVELOPE_VERSION_OFFSET, inner);
             return SnapshotCodec.LAYOUTS.readerFor(inner).codec().read(new UnsafeBuffer(body), 0, body.length, engine);
-        }
-
-        private int innerVersion(final Engine engine) {
-            return SnapshotCodec.recordedBehavior(engine) >= 2 ? SnapshotCodec.ENVELOPE_V4 : SnapshotCodec.ENVELOPE_V3;
         }
     };
 
@@ -145,45 +139,21 @@ public class SnapshotLayoutRegistryTest {
         return out;
     }
 
-    /** The behaviour-1 log: legacy-lane orders and one durable create, so the v1 ledger block has an entry. */
-    private static Run behaviourOne() {
-        final Run r = DurableLedgerV2Test.freshWith(engineConfig(1, 1, 0, 0, 100_000));
-        for (int i = 0; i < 6; i++) {
-            r.send(createOrder(100 + i, 9_001 + i, i % 2, 59_000 + (i % 2) * 2_000 + i * 10, 1 + i));
-        }
-        r.send(durableCreateIdHigh17(1, 200, 9_100, BID, 58_000, 1));
-        r.send(createOrder(300, 9_200, BID, 61_000, 0.5)); // crosses the best ask: a partial fill
-        return r;
-    }
-
-    private static List<byte[]> behaviourOneTail(final Run r) {
-        final List<byte[]> out = new ArrayList<>();
-        out.addAll(r.send(createOrder(301, 9_201, ASK, 59_000, 0.25)));
-        out.addAll(r.send(durableCreateIdHigh17(1, 200, 9_100, BID, 58_000, 1))); // a resend
-        out.addAll(r.send(cancelOrder(100, 1)));
-        return out;
-    }
-
     // --------------------------------------------------------------------------------------------- the fixtures
 
     @Test
     public void theCommittedImagesAreTheSnapshotsOfTheirLogs() throws IOException {
-        try (Run two = behaviourTwo(); Run one = behaviourOne()) {
+        try (Run two = behaviourTwo()) {
             final byte[] image2 = image(SnapshotCodec.LAYOUTS, two.engine());
-            final byte[] image1 = image(SnapshotCodec.LAYOUTS, one.engine());
             if (Boolean.getBoolean("snapshot.layout.golden.write")) {
                 Files.createDirectories(DIR);
                 Files.write(GOLDEN_2, image2);
-                Files.write(GOLDEN_1, image1);
             }
             final byte[] golden2 = Files.readAllBytes(GOLDEN_2);
-            final byte[] golden1 = Files.readAllBytes(GOLDEN_1);
             assertSameImage("envelope 4 moved: a replay of the fixture's log no longer writes the committed image", golden2, image2);
-            assertSameImage("envelope 3 moved: a replay of the fixture's log no longer writes the committed image", golden1, image1);
             assertEquals(4, version(golden2));
-            assertEquals(3, version(golden1));
+            assertEquals("the retired fixture is envelope 3", 3, version(Files.readAllBytes(GOLDEN_1)));
             assertTrue("the behaviour-2 image holds resting legs", DurableLedgerV2Test.resting(two.engine()) >= 3);
-            assertTrue("the behaviour-1 image holds a v1 ledger entry", one.engine().commandLedger().size() >= 1);
             // the comparison can fail: one changed byte in the expected image is named
             final byte[] drifted = golden2.clone();
             drifted[40] ^= 0x01;
@@ -199,9 +169,8 @@ public class SnapshotLayoutRegistryTest {
      */
     @Test
     public void theCommittedImagesCarryANonZeroTimeTrailer() throws IOException {
-        try (Run two = behaviourTwo(); Run one = behaviourOne()) {
+        try (Run two = behaviourTwo()) {
             assertTimeTrailer("envelope 4", Files.readAllBytes(GOLDEN_2), two);
-            assertTimeTrailer("envelope 3", Files.readAllBytes(GOLDEN_1), one);
         }
     }
 
@@ -237,17 +206,26 @@ public class SnapshotLayoutRegistryTest {
 
     @Test
     public void theEnvelope4ImageRestoresUnderThisBuild() throws IOException {
-        assertRestoresLikeAReplay(SnapshotCodec.LAYOUTS, GOLDEN_2, true);
+        assertRestoresLikeAReplay(SnapshotCodec.LAYOUTS, GOLDEN_2);
     }
 
+    /** A behaviour-1 image is refused by its envelope version, before any byte of it is decoded. */
     @Test
-    public void theEnvelope3ImageRestoresUnderThisBuild() throws IOException {
-        assertRestoresLikeAReplay(SnapshotCodec.LAYOUTS, GOLDEN_1, false);
+    public void theEnvelope3ImageIsRefusedByThisBuild() throws IOException {
+        final byte[] golden1 = Files.readAllBytes(GOLDEN_1);
+        try (Replica r = new Replica()) {
+            final String text = assertThrows(IllegalStateException.class, () -> SnapshotCodec.deserialize(
+                    SnapshotCodec.LAYOUTS, new UnsafeBuffer(golden1), 0, golden1.length, r.h.engine)).getMessage();
+            assertTrue(text, text.contains("matching snapshot layout v3 (tag 3) refused: older than the previous layout;"
+                    + " this build reads only v4"));
+            assertTrue("nothing installed", r.h.engine.isVirgin());
+            assertEquals("not even the log time", 0L, r.h.engine.logTime());
+        }
     }
 
     @Test
     public void theEnvelope4ImageRestoresUnderABuildThatKnowsTheNextLayout() throws IOException {
-        assertRestoresLikeAReplay(NEXT_BUILD, GOLDEN_2, true);
+        assertRestoresLikeAReplay(NEXT_BUILD, GOLDEN_2);
     }
 
     // ----------------------------------------------------------------------------------- two builds, one cluster
@@ -292,9 +270,8 @@ public class SnapshotLayoutRegistryTest {
         // the retired log-time-less layouts are refused by this build the same way
         final String retired = refusal(SnapshotCodec.LAYOUTS, reversioned(golden2, 2));
         assertTrue(retired, retired.contains("matching snapshot layout v2 (tag 2) refused: older than the previous layout;"
-                + " this build reads only v4 and v3"));
-        // the images are fine: this build restores both
-        assertSameImage("envelope 3 intact", golden1, image(SnapshotCodec.LAYOUTS, restored(SnapshotCodec.LAYOUTS, golden1).h.engine));
+                + " this build reads only v4"));
+        // the envelope-4 image is fine: this build restores it
         assertSameImage("envelope 4 intact", golden2, image(SnapshotCodec.LAYOUTS, restored(SnapshotCodec.LAYOUTS, golden2).h.engine));
     }
 
@@ -304,7 +281,7 @@ public class SnapshotLayoutRegistryTest {
         for (final int unknown : new int[] {ENVELOPE_5, 0, -1, 99, Integer.MIN_VALUE}) {
             final String text = refusal(SnapshotCodec.LAYOUTS, reversioned(golden2, unknown));
             assertTrue(text, text.contains("matching snapshot layout tag " + unknown
-                    + " refused: unknown to this build, which reads only v4 and v3"));
+                    + " refused: unknown to this build, which reads only v4"));
         }
         // a real envelope-5 image, as a next build would write it, reaches a member still on this build
         try (Run r = behaviourTwo()) {
@@ -332,15 +309,10 @@ public class SnapshotLayoutRegistryTest {
         final byte[] golden2 = Files.readAllBytes(GOLDEN_2);
         final byte[] golden1 = Files.readAllBytes(GOLDEN_1);
         final String twoAsOne = refusal(SnapshotCodec.LAYOUTS, reversioned(golden2, 3));
-        assertTrue(twoAsOne, twoAsOne.contains("envelope-3"));
+        assertTrue(twoAsOne, twoAsOne.contains("layout v3 (tag 3) refused"));
+        // a behaviour-1 body relabelled envelope 4: its config block has no identity block after it
         final String oneAsTwo = refusal(SnapshotCodec.LAYOUTS, reversioned(golden1, 4));
         assertTrue(oneAsTwo, oneAsTwo.contains("envelope 4"));
-        // and a writer is never handed an engine of another behaviour
-        try (Run r = behaviourTwo()) {
-            final String writer = assertThrows(IllegalStateException.class, () -> written(
-                    SnapshotCodec.LAYOUTS.previous().codec(), r.engine())).getMessage();
-            assertTrue(writer, writer.contains("the envelope-3 writer was handed a behaviour-2 engine"));
-        }
     }
 
     @Test
@@ -350,12 +322,13 @@ public class SnapshotLayoutRegistryTest {
             if (EngineConfigStateMachine.supportsBehaviour(behavior)) {
                 supported++;
                 assertTrue("behaviour " + behavior, SnapshotCodec.LAYOUTS.writes(behavior));
-                assertEquals(behavior == 1 ? 3 : 4, SnapshotCodec.LAYOUTS.writtenBy(behavior).version());
+                assertEquals(4, SnapshotCodec.LAYOUTS.writtenBy(behavior).version());
             }
         }
-        assertEquals("behaviours 1 and 2", 2, supported);
-        // no recorded config counts as behaviour 1
-        assertEquals(1L, SnapshotCodec.recordedBehavior(Engine.deferredUntilConfig()));
+        assertEquals("behaviour 2 only", 1, supported);
+        assertTrue("behaviour 1 is retired", !EngineConfigStateMachine.supportsBehaviour(1));
+        // before the genesis the image is the current layout's
+        assertEquals(4, SnapshotCodec.layoutFor(SnapshotCodec.LAYOUTS, Engine.deferredUntilConfig()).version());
     }
 
     // -------------------------------------------------------------------------------------------------- helpers
@@ -364,10 +337,10 @@ public class SnapshotLayoutRegistryTest {
      * The committed image restored on {@code build} is the state a replay of its log reaches on that build: equal
      * image bytes, equal state hash, and the same journal frames and image after more log.
      */
-    private static void assertRestoresLikeAReplay(final SnapshotLayouts<SnapshotCodec.Layout> build, final Path fixture,
-                                                  final boolean two) throws IOException {
+    private static void assertRestoresLikeAReplay(final SnapshotLayouts<SnapshotCodec.Layout> build, final Path fixture)
+            throws IOException {
         final byte[] golden = Files.readAllBytes(fixture);
-        try (Run replayed = two ? behaviourTwo() : behaviourOne(); Replica restoredReplica = restored(build, golden)) {
+        try (Run replayed = behaviourTwo(); Replica restoredReplica = restored(build, golden)) {
             final Run restored = new Run(restoredReplica);
             restored.position = replayed.position;
             restored.timestamp = replayed.timestamp;
@@ -379,8 +352,8 @@ public class SnapshotLayoutRegistryTest {
                     stateHash(fromRestore));
             assertEquals("SHA-256 of the image", sha256(fromReplay), sha256(fromRestore));
 
-            final List<byte[]> expected = two ? behaviourTwoTail(replayed) : behaviourOneTail(replayed);
-            final List<byte[]> actual = two ? behaviourTwoTail(restored) : behaviourOneTail(restored);
+            final List<byte[]> expected = behaviourTwoTail(replayed);
+            final List<byte[]> actual = behaviourTwoTail(restored);
             assertTrue("the continuation produced journal frames", expected.size() >= 3);
             BehaviourTwoLog.assertFramesEqual("the log continues identically after the restore", expected, actual);
             assertSameImage("and reaches the same image", image(build, replayed.engine()), image(build, restored.engine()));

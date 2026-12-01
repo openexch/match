@@ -15,24 +15,11 @@ import static com.match.application.engine.EngineConfigStateMachine.Decision.*;
 import static org.junit.Assert.*;
 
 /**
- * Decision-table cases the other EngineConfig tests leave implicit — row 5 with differing v12
- * values and the first-match precedence of rows 10-14 when several conditions hold at once. (Rows 3
- * and 4 were deleted with the legacy launch mode, S4.)
+ * Decision-table cases the other EngineConfig tests leave implicit: the first-match precedence of
+ * rows 10-14 when several conditions hold at once. (Rows 3 and 4 were deleted with the legacy launch
+ * mode, S4; row 5, a recorded behaviour 1, with behaviour 1.)
  */
 public class EngineConfigTablePrecedenceReviewTest {
-
-    // Row 5: at R = 1 the four stay excluded, so a t = 1 v12 re-send with other v12 values is a DUPLICATE.
-    @Test
-    public void duplicateAtOneIgnoresTheFour() {
-        try (BehaviourTwoHarness h = BehaviourTwoHarness.configMode()) {
-            assertEquals(FRESH_LEGACY, h.apply(config(1, 1, 0, 0, 100_000), 64L));
-            final EngineConfigState before = h.engine.getEngineConfig();
-            assertEquals(DUPLICATE, h.apply(config(1, 1, 99, 14, 5), 128L));
-            assertSame(before, h.engine.getEngineConfig());
-            assertEquals(1, h.sm.duplicateCount());
-            assertTrue(h.drain().isEmpty());
-        }
-    }
 
     // Rows 10-14, first match wins: downgrade > switch > genesis > change > ceiling.
     @Test
@@ -42,8 +29,9 @@ public class EngineConfigTablePrecedenceReviewTest {
         try (BehaviourTwoHarness h = BehaviourTwoHarness.configMode()) {
             h.apply(fresh2(), 64L);
             h.drain();
-            // t < R with every other field different too -> DOWNGRADE (row 10).
-            assertEquals(REJECTED_DOWNGRADE, h.apply(EngineConfigState.of(2, EngineConfigState.IMPL_ARRAY, 8192,
+            // t < R with every other field different too: t 1 is structurally invalid (row 0) before the
+            // downgrade row (row 10 needs a recorded behaviour above 2, which this build never records).
+            assertEquals(REJECTED_INVALID, h.apply(EngineConfigState.of(2, EngineConfigState.IMPL_ARRAY, 8192,
                     100, 0, otherMarket, 1, 7, 0, 0), 128L));
             // t > R with another genesis and a lowered... (t 3 at ceiling 13) -> SWITCH (row 11).
             assertEquals(REJECTED_SWITCH, h.apply(EngineConfigState.of(2, EngineConfigState.IMPL_ARRAY, 8192,

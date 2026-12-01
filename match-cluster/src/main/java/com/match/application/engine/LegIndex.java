@@ -9,10 +9,9 @@ import org.agrona.collections.Long2LongHashMap;
  * snapshot restore go through here, so the two maps cannot drift; the raw map is exposed read-only
  * (the serializer iterates it) and is never mutated outside this class.
  *
- * <p>Maintained in both behaviours. In behaviour 1 the count is unobservable (no output reads it).
- * In behaviour 2 every resting leg carries {@code omsOrderId = idHigh >= 1} and the keys are in
- * bijection with the resting legs (an invariant), so {@link #count} is the {@code LEG_LIVE} input of
- * an {@code ORDER} release.</p>
+ * <p>Every resting leg carries {@code omsOrderId = idHigh >= 1} and the keys are in bijection with
+ * the resting legs (an invariant), so {@link #count} is the {@code LEG_LIVE} input of an
+ * {@code ORDER} release.</p>
  *
  * <p>Single-threaded (service thread). Allocation-free after warm-up: both maps are agrona primitive
  * maps whose removal compacts the chain in place; only a resize allocates.</p>
@@ -50,7 +49,7 @@ public final class LegIndex {
         return orderIdToOmsOrderId.get(orderId);
     }
 
-    /** Number of mapped orderIds (resting legs, behaviour 2) carrying {@code omsOrderId}. */
+    /** Number of mapped orderIds (resting legs) carrying {@code omsOrderId}. */
     public long count(long omsOrderId) {
         return legCount.get(omsOrderId);
     }

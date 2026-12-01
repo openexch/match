@@ -6,7 +6,7 @@ package com.match.domain.commands;
  * the behaviour-2 durable path reads an intent without allocating a record per frame. The demuxer
  * fills one reusable mutable implementation per frame ({@link MutableDurableIntent});
  * {@link DurableOrderIntent} implements it too (its accessors already carry these names), so tests
- * and the behaviour-1 path can hand a record to the same code.
+ * can hand a record to the same code.
  *
  * <p>Implementations are read only during the call they are passed to; a callee that needs the
  * values later copies them (never retains the view).</p>

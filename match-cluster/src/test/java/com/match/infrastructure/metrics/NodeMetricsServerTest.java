@@ -123,7 +123,7 @@ public class NodeMetricsServerTest {
         // EngineConfigCanonicalHashTest).
         EngineConfigStateMachine sm = new EngineConfigStateMachine(Engine.deferredUntilConfig(),
                 () -> fail("failFast must not fire here"), null);
-        sm.onEngineConfig(EngineConfigState.of(7, EngineConfigState.IMPL_ARRAY, 4096, 100, 0,
+        sm.onEngineConfig(com.match.application.engine.TestEngines.config(7, EngineConfigState.IMPL_ARRAY, 4096, 100, 0,
                 new EngineConfigState.MarketDef[]{
                         new EngineConfigState.MarketDef(42, "ZZZ-USD", 1_000_000_000L, 2_000_000_000L, 1_000_000L),
                         new EngineConfigState.MarketDef(7, "AAA-USD", 500_000_000L, 1_500_000_000L, 500_000L),

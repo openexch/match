@@ -102,7 +102,7 @@ public class JournalSeqSpliceDeterminismTest {
                 assertEquals(at + ": restore binds the block's nextJournalSeq", restoredNext,
                         current.h.engine.meIdentity().nextJournalSeq());
                 assertTrue(at + ": dense == meIdentity.isBound() after the restore",
-                        current.h.engine.isJournalSeqDense() && current.h.engine.meIdentity().isBound());
+                        current.h.engine.meIdentity().isBound());
                 final int to = c + 1 < cuts.length ? cuts[c + 1] : log.size();
                 final List<byte[]> b = current.apply(log, cuts[c], to);
                 if (!b.isEmpty()) {

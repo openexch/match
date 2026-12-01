@@ -37,9 +37,6 @@ public class DirectMatchingEngine implements MatchingEngine {
     // remaining (i.e. the taker was terminated at the cap). Reset at the start of each order.
     private boolean matchLimitReached;
 
-    // The current market buy is bounded by its quantity.
-    private boolean buyBounded;
-
     // Order books (bid and ask sides)
     private final DirectIndexOrderBook askBook;
     private final DirectIndexOrderBook bidBook;
@@ -239,15 +236,15 @@ public class DirectMatchingEngine implements MatchingEngine {
         if (isBuy) {
             // Market buy - spend budget
             takerRemainingBudget = budget;
-            // Quantity > 0 bounds the buy (behaviour 2); quantity <= 0
-            // is the behaviour-1 budget-only sweep, structurally unchanged (the bound never reads).
-            buyBounded = quantity > 0;
-            if (buyBounded) {
-                takerRemainingQty = quantity;
+            // The quantity bounds the buy; the engine admits a market buy only with quantity > 0,
+            // so a buy without one matches nothing.
+            takerRemainingQty = quantity;
+            if (quantity <= 0) {
+                return 0;
             }
             int priceIdx = makerBook.getBestPriceIndex();
 
-            while (priceIdx >= 0 && takerRemainingBudget > 0 && (!buyBounded || takerRemainingQty > 0)) {
+            while (priceIdx >= 0 && takerRemainingBudget > 0 && takerRemainingQty > 0) {
                 long levelPrice = makerBook.getBasePrice() +
                     (long) priceIdx * makerBook.getTickSize();
 
@@ -317,8 +314,8 @@ public class DirectMatchingEngine implements MatchingEngine {
      * Match market buy at a price level (budget-based)
      */
     private void matchMarketBuyAtLevel(DirectIndexOrderBook book, int priceIdx, long price) {
-        // With a bound, the cap check below is reached only while quantity remains.
-        while (takerRemainingBudget > 0 && (!buyBounded || takerRemainingQty > 0) && book.getOrderCount(priceIdx) > 0) {
+        // The cap check below is reached only while quantity remains.
+        while (takerRemainingBudget > 0 && takerRemainingQty > 0 && book.getOrderCount(priceIdx) > 0) {
             // Stop matching if limit reached to prevent unbounded execution
             if (matchCount >= maxMatchesPerOrder) {
                 // match#93: cap fired mid-sweep with crossing liquidity still here — terminate at cap.
@@ -345,9 +342,7 @@ public class DirectMatchingEngine implements MatchingEngine {
                 break;
             }
             long matchQty = Math.min(maxBuyQty, makerQty);
-            if (buyBounded) {
-                matchQty = Math.min(matchQty, takerRemainingQty);
-            }
+            matchQty = Math.min(matchQty, takerRemainingQty);
 
             if (matchQty <= 0) break;
 
@@ -365,9 +360,7 @@ public class DirectMatchingEngine implements MatchingEngine {
 
             // Update
             takerRemainingBudget -= cost;
-            if (buyBounded) {
-                takerRemainingQty -= matchQty;
-            }
+            takerRemainingQty -= matchQty;
             book.reduceOrderQuantity(makerOrderId, matchQty);
         }
     }

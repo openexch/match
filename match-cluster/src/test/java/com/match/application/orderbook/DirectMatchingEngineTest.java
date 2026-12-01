@@ -215,9 +215,9 @@ public class DirectMatchingEngineTest {
         // Place ask at $100
         engine.processLimitOrder(1L, 100L, false, FixedPoint.fromDouble(100.0), FixedPoint.fromDouble(10.0));
 
-        // Market buy with $500 budget → should buy 5.0 units
+        // Market buy bounded at 10 units with a $500 budget → the budget stops it at 5.0 units
         long budget = FixedPoint.fromDouble(500.0);
-        int matches = engine.processMarketOrder(2L, 101L, true, 0, budget);
+        int matches = engine.processMarketOrder(2L, 101L, true, FixedPoint.fromDouble(10.0), budget);
 
         assertEquals(1, matches);
         assertEquals(5.0, FixedPoint.toDouble(engine.getMatchQuantity(0)), 0.01);

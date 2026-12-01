@@ -1,7 +1,8 @@
 # Place a bid (order 1), update it to a higher price (cancel order 1 + re-place as order 2),
 # then an ask matches the updated order.
+GENESIS behaviour=2
 MARKET BTC_USD
 CLOCK 1000
-CREATE u=100 side=BID type=LIMIT px=60000.0 qty=1.0
-UPDATE u=100 order=1 side=BID px=61000.0 qty=1.0
-CREATE u=200 side=ASK type=LIMIT px=61000.0 qty=1.0
+DCREATE u=100 side=BID px=60000.0 qty=1.0 oms=1 attempt=0
+DUPDATE u=100 order=1 side=BID px=61000.0 qty=1.0 oms=1 attempt=1 exp=1.0
+DCREATE u=200 side=ASK px=61000.0 qty=1.0 oms=3 attempt=0

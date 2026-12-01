@@ -99,9 +99,11 @@ public class SnapshotChunkingTransportTest {
         long oid = 1;
         for (int i = 0; i < BID_ORDERS; i++, oid++) {
             btc.addOrderNoMatch(oid, 100_000 + oid, true, fp(60_000.0), fp(1.0));   // resting BIDs (FIFO)
+            orig.legIndex().put(oid, 900_000 + oid);                                // each leg's omsOrderId (R11)
         }
         for (int i = 0; i < ASK_ORDERS; i++, oid++) {
             eth.addOrderNoMatch(oid, 100_000 + oid, false, fp(3_000.0), fp(2.0));   // resting ASKs
+            orig.legIndex().put(oid, 900_000 + oid);
         }
         // Pin a non-trivial generator so the round-trip proves the scalar, not just 0 == 0.
         orig.setOrderIdGenerator(ORDER_ID_GEN_IN);
@@ -163,7 +165,7 @@ public class SnapshotChunkingTransportTest {
                     expectedBytes, Arrays.copyOf(accum.byteArray(), accumLen[0]));
 
             // ---- 6. Decode the reassembled payload and assert FULL state equality ----
-            final Engine restored = com.match.application.engine.TestEngines.withCompiledMarkets();
+            final Engine restored = Engine.deferredUntilConfig();
             final SnapshotCodec.Decoded decoded = SnapshotCodec.deserialize(accum, 0, accumLen[0], restored);
 
             assertEquals("orderId generator", ORDER_ID_GEN_IN, restored.getOrderIdGenerator());

@@ -1,6 +1,7 @@
 # LIMIT_MAKER that does not cross rests (NEW); one that would cross the spread is REJECTED.
+GENESIS behaviour=2
 MARKET BTC_USD
 CLOCK 1000
-CREATE u=100 side=ASK type=LIMIT px=70000.0 qty=1.0
-CREATE u=200 side=BID type=LIMIT_MAKER px=60000.0 qty=1.0
-CREATE u=300 side=BID type=LIMIT_MAKER px=70000.0 qty=1.0
+DCREATE u=100 side=ASK px=70000.0 qty=1.0 oms=1 attempt=0
+DCREATE u=200 side=BID type=LIMIT_MAKER px=60000.0 qty=1.0 oms=2 attempt=0
+DCREATE u=300 side=BID type=LIMIT_MAKER px=70000.0 qty=1.0 oms=3 attempt=0

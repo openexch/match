@@ -47,10 +47,11 @@ public class SnapshotStateHashTest {
 
     private static List<Entry> log(final int orders) {
         final List<Entry> out = new ArrayList<>();
-        out.add(new Entry(engineConfig(1, 1, 0, 0, 100_000), 64L, 1_000L));
+        out.add(new Entry(engineConfig(1, 2, com.match.application.engine.BehaviourTwoHarness.G, 13, 50_000), 64L,
+                1_000L));
         long p = 192;
         for (int i = 0; i < orders; i++) {
-            out.add(new Entry(createOrder(100 + i, 9_001 + i, i % 2, 59_000 + (i % 2) * 2_000 + i * 10, 1 + i),
+            out.add(new Entry(durableCreate(0, 100 + i, 9_001 + i, i % 2, 59_000 + (i % 2) * 2_000 + i * 10, 1 + i),
                     p += 128, p));
         }
         return out;
@@ -131,8 +132,11 @@ public class SnapshotStateHashTest {
         // The negative control of the equality above: the hash is not blind to a one-command divergence.
         final List<Entry> log = log(8);
         try (Replica a = replicaOf(log); Replica b = replicaOf(log)) {
-            b.apply(new Entry(createOrder(999, 19_999, 0, 59_500, 1), 1_000_000L, 1_000_000L));
+            b.apply(new Entry(durableCreate(0, 999, 19_999, 0, 59_500, 1), 1_000_000L, 1_000_000L));
             assertNotEquals("one extra applied command", hashOf(a.snapshot()), hashOf(b.snapshot()));
+            // The command itself moved the state, not only the log time its entry carried.
+            assertFalse("the extra command applied", java.util.Arrays.equals(
+                    LaunchModeServices.stateWithoutLogTime(a.snapshot()), LaunchModeServices.stateWithoutLogTime(b.snapshot())));
         }
     }
 
@@ -153,30 +157,29 @@ public class SnapshotStateHashTest {
 
     @Test
     public void marketsIterateInOneOrderWhicheverWayANodeBuiltItsEngines() {
-        // A legacy-launched node builds its engines from MarketConfig.ALL_MARKETS in the constructor; a
-        // config-mode node builds them from the normalized (marketId-ascending) config, here declared in reverse;
-        // a restored config-mode node builds them from the image's config block. The snapshot writes markets in
-        // the engines map's iteration order, so all three must agree for equal states to hash equal.
+        // A node builds its engines from the normalized (marketId-ascending) config, whatever order the producer
+        // declared (here in reverse); a restored node builds them from the image's config block. The snapshot
+        // writes markets in the engines map's iteration order, so both must agree for equal states to hash equal.
         final EngineConfigState.MarketDef[] declared = new EngineConfigState.MarketDef[MarketConfig.ALL_MARKETS.length];
+        final EngineConfigState.MarketDef[] ascending = new EngineConfigState.MarketDef[MarketConfig.ALL_MARKETS.length];
         for (int i = 0; i < declared.length; i++) {
             final MarketConfig m = MarketConfig.ALL_MARKETS[declared.length - 1 - i];
             declared[i] = new EngineConfigState.MarketDef(m.marketId, m.symbol, m.basePrice, m.maxPrice, m.tickSize);
+            ascending[declared.length - 1 - i] = declared[i];
         }
-        final EngineConfigState config = EngineConfigState.of(1, EngineConfigState.IMPL_ARRAY, 4_096, 100, 0, declared);
-
-        final Engine legacy = com.match.application.engine.TestEngines.withCompiledMarkets("array");
-        legacy.setEngineConfig(config);
-        final Engine configMode = Engine.deferredUntilConfig();
-        configMode.createEnginesFromConfig(config);
-        final byte[] legacyImage = image(legacy);
+        final Engine reversed = com.match.application.engine.TestEngines.withGenesis(
+                com.match.application.engine.TestEngines.config(1, EngineConfigState.IMPL_ARRAY, 4_096, 100, 0, declared));
+        final Engine inOrder = com.match.application.engine.TestEngines.withGenesis(
+                com.match.application.engine.TestEngines.config(1, EngineConfigState.IMPL_ARRAY, 4_096, 100, 0, ascending));
+        final byte[] reversedImage = image(reversed);
         final Engine restored = Engine.deferredUntilConfig();
-        SnapshotCodec.deserialize(new UnsafeBuffer(legacyImage), 0, legacyImage.length, restored);
+        SnapshotCodec.deserialize(new UnsafeBuffer(reversedImage), 0, reversedImage.length, restored);
 
-        assertArrayEquals("config mode vs legacy", marketOrder(legacy), marketOrder(configMode));
-        assertArrayEquals("restored vs legacy", marketOrder(legacy), marketOrder(restored));
-        assertArrayEquals("equal state, equal bytes (config mode)", legacyImage, image(configMode));
-        assertArrayEquals("equal state, equal bytes (restored)", legacyImage, image(restored));
-        assertEquals(hashOf(legacyImage), hashOf(image(configMode)));
+        assertArrayEquals("declared in reverse vs in order", marketOrder(inOrder), marketOrder(reversed));
+        assertArrayEquals("restored vs in order", marketOrder(inOrder), marketOrder(restored));
+        assertArrayEquals("equal state, equal bytes (declared in reverse)", image(inOrder), reversedImage);
+        assertArrayEquals("equal state, equal bytes (restored)", image(inOrder), image(restored));
+        assertEquals(hashOf(image(inOrder)), hashOf(reversedImage));
     }
 
     private static TimerManager timerManagerOf(final AppClusteredService s) throws Exception {

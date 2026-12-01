@@ -373,12 +373,12 @@ public class MeOffBoxRetentionClusterTest {
     }
 
     /**
-     * A behaviour-1 cluster records no genesis id, so a watermark can never be matched to it: under
-     * {@code required} it is UNBOUND and holds its whole log. {@code required} needs behaviour 2 or more.
+     * A cluster before its genesis records no genesis id, so a watermark can never be matched to it: under
+     * {@code required} it is UNBOUND and holds its whole log. {@code required} needs a recorded genesis.
      */
     @Test(timeout = 600_000)
-    public void aBehaviourOneClusterUnderRequiredIsUnboundAndHolds() throws Exception {
-        try (Story s = new Story(24_000, "offbox-behaviour-one", OffBoxWatermark.Mode.REQUIRED).start(false)) {
+    public void aClusterBeforeItsGenesisUnderRequiredIsUnboundAndHolds() throws Exception {
+        try (Story s = new Story(24_000, "offbox-pre-genesis", OffBoxWatermark.Mode.REQUIRED).start(false)) {
             // allowed stays 0 for every member: the files below must not release anything
             for (int id = 0; id < MeClusterHarness.MEMBERS; id++) {
                 tool(0, "set", "--cluster-dir", s.clusterDir(id).getAbsolutePath(), "--engine", "match",
@@ -396,7 +396,7 @@ public class MeOffBoxRetentionClusterTest {
                 assertTrue(m.prunerLastError(), m.prunerLastError().contains("off-box watermark UNBOUND"));
                 assertEquals("3", series(m, "match_retention_offbox_state"));
             }
-            System.out.println("GREEN behaviour 1 under required: UNBOUND, log start 0 on every member");
+            System.out.println("GREEN before the genesis under required: UNBOUND, log start 0 on every member");
         }
     }
 }

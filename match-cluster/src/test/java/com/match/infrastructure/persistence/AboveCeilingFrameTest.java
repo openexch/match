@@ -108,10 +108,9 @@ public class AboveCeilingFrameTest {
     }
 
     @Test
-    public void behaviourOneKeepsTheSchemaGate() {
+    public void beforeTheGenesisTheSchemaGateDecides() {
         try (Replica r = new Replica()) {
-            r.apply(new Entry(engineConfig(1, 1, 0, 0, 100_000), 64L, 1_000L));
-            assertEquals(1L, r.h.engine.getEngineConfig().behaviorVersion);
+            assertNull("no config recorded: no ceiling", r.h.engine.getEngineConfig());
             r.apply(new Entry(withHeaderVersion(durable(7, 0, 100, 9001, 0, 0, 59_000, 1, 0, 0), 14), POS, TS));
             assertEquals(1, r.demuxer.schemaRejectCount());
             assertEquals(0, r.demuxer.aboveCeilingInvalidCount());
@@ -145,9 +144,12 @@ public class AboveCeilingFrameTest {
             assertEquals(0, v14Jar.demuxer.schemaRejectCount());
         }
         // Control: with ceiling 14 recorded the later jar applies the v14 frame (the seam is
-        // not a drop of everything above 13).
+        // not a drop of everything above 13). The genesis records 13 (this build refuses a genesis above the
+        // ceiling its state machine decodes); the BUMP to 14 after it is replicated.
         try (Replica v14Jar = new Replica(com.match.application.engine.Engine.deferredUntilConfig(), 14)) {
-            v14Jar.apply(new Entry(engineConfig(1, 2, G, 14, 50_000), 64L, 1_000L));
+            v14Jar.apply(new Entry(engineConfig(1, 2, G, 13, 50_000), 64L, 1_000L));
+            v14Jar.apply(new Entry(engineConfig(2, 2, G, 14, 50_000), 96L, 1_000L));
+            assertEquals(14L, v14Jar.h.engine.getEngineConfig().maxWireVersion);
             final List<byte[]> f = v14Jar.apply(new Entry(v14, POS, TS));
             assertEquals(DurableCommandOutcome.APPLIED, BehaviourTwoHarness.record3(f.get(0)).result());
             assertEquals(1, v14Jar.h.engine.ledgerV2().size());

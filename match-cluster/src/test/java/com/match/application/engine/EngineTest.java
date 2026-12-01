@@ -44,13 +44,14 @@ public class EngineTest {
         return cmd;
     }
 
+    /** A market buy bounded at 1000 units, so the budget is what stops it. */
     private CreateOrderCommand createMarketBuyCmd(long userId, double totalPrice) {
         CreateOrderCommand cmd = new CreateOrderCommand();
         cmd.setUserId(userId);
         cmd.setOrderSide(OrderSide.BID);
         cmd.setOrderType(OrderType.MARKET);
         cmd.setPrice(0);
-        cmd.setQuantity(0);
+        cmd.setQuantity(FixedPoint.fromDouble(1000.0));
         cmd.setTotalPrice(FixedPoint.fromDouble(totalPrice));
         return cmd;
     }
@@ -169,7 +170,7 @@ public class EngineTest {
     @Test
     public void testAcceptOrder_LimitBuyNoMatch_AddedToBook() {
         CreateOrderCommand cmd = createLimitCmd(100, OrderSide.BID, 100000.0, 1.0);
-        engine.acceptOrder(Engine.MARKET_BTC_USD, Engine.CMD_CREATE, cmd, System.nanoTime());
+        com.match.application.engine.TestEngines.accept(engine, Engine.MARKET_BTC_USD, Engine.CMD_CREATE, cmd, System.nanoTime());
 
         MatchingEngine btcEngine = engine.getEngine(Engine.MARKET_BTC_USD);
         assertFalse(btcEngine.isBidEmpty());
@@ -179,7 +180,7 @@ public class EngineTest {
     @Test
     public void testAcceptOrder_LimitSellNoMatch_AddedToBook() {
         CreateOrderCommand cmd = createLimitCmd(100, OrderSide.ASK, 100000.0, 1.0);
-        engine.acceptOrder(Engine.MARKET_BTC_USD, Engine.CMD_CREATE, cmd, System.nanoTime());
+        com.match.application.engine.TestEngines.accept(engine, Engine.MARKET_BTC_USD, Engine.CMD_CREATE, cmd, System.nanoTime());
 
         MatchingEngine btcEngine = engine.getEngine(Engine.MARKET_BTC_USD);
         assertTrue(btcEngine.isBidEmpty());
@@ -192,11 +193,11 @@ public class EngineTest {
     public void testAcceptOrder_LimitFullMatch() {
         // Place ask
         CreateOrderCommand askCmd = createLimitCmd(100, OrderSide.ASK, 100000.0, 1.0);
-        engine.acceptOrder(Engine.MARKET_BTC_USD, Engine.CMD_CREATE, askCmd, System.nanoTime());
+        com.match.application.engine.TestEngines.accept(engine, Engine.MARKET_BTC_USD, Engine.CMD_CREATE, askCmd, System.nanoTime());
 
         // Place matching bid
         CreateOrderCommand bidCmd = createLimitCmd(101, OrderSide.BID, 100000.0, 1.0);
-        engine.acceptOrder(Engine.MARKET_BTC_USD, Engine.CMD_CREATE, bidCmd, System.nanoTime());
+        com.match.application.engine.TestEngines.accept(engine, Engine.MARKET_BTC_USD, Engine.CMD_CREATE, bidCmd, System.nanoTime());
 
         MatchingEngine btcEngine = engine.getEngine(Engine.MARKET_BTC_USD);
         // Both sides should be empty after full match
@@ -208,11 +209,11 @@ public class EngineTest {
     public void testAcceptOrder_LimitPartialMatch() {
         // Place ask with qty 5
         CreateOrderCommand askCmd = createLimitCmd(100, OrderSide.ASK, 100000.0, 5.0);
-        engine.acceptOrder(Engine.MARKET_BTC_USD, Engine.CMD_CREATE, askCmd, System.nanoTime());
+        com.match.application.engine.TestEngines.accept(engine, Engine.MARKET_BTC_USD, Engine.CMD_CREATE, askCmd, System.nanoTime());
 
         // Place bid with qty 3 — partial match
         CreateOrderCommand bidCmd = createLimitCmd(101, OrderSide.BID, 100000.0, 3.0);
-        engine.acceptOrder(Engine.MARKET_BTC_USD, Engine.CMD_CREATE, bidCmd, System.nanoTime());
+        com.match.application.engine.TestEngines.accept(engine, Engine.MARKET_BTC_USD, Engine.CMD_CREATE, bidCmd, System.nanoTime());
 
         MatchingEngine btcEngine = engine.getEngine(Engine.MARKET_BTC_USD);
         // Ask should still have remaining, bid consumed
@@ -226,26 +227,27 @@ public class EngineTest {
     public void testAcceptOrder_MarketBuy() {
         // Place ask at 100000
         CreateOrderCommand askCmd = createLimitCmd(100, OrderSide.ASK, 100000.0, 2.0);
-        engine.acceptOrder(Engine.MARKET_BTC_USD, Engine.CMD_CREATE, askCmd, System.nanoTime());
+        com.match.application.engine.TestEngines.accept(engine, Engine.MARKET_BTC_USD, Engine.CMD_CREATE, askCmd, System.nanoTime());
 
         // Market buy with budget for 1 unit (100000)
         CreateOrderCommand marketCmd = createMarketBuyCmd(101, 100000.0);
-        engine.acceptOrder(Engine.MARKET_BTC_USD, Engine.CMD_CREATE, marketCmd, System.nanoTime());
+        com.match.application.engine.TestEngines.accept(engine, Engine.MARKET_BTC_USD, Engine.CMD_CREATE, marketCmd, System.nanoTime());
 
         MatchingEngine btcEngine = engine.getEngine(Engine.MARKET_BTC_USD);
-        // Ask should still have 1 remaining
+        // Ask should still have 1 remaining: the budget bought exactly one unit
         assertFalse(btcEngine.isAskEmpty());
+        assertEquals(FixedPoint.fromDouble(1.0), btcEngine.getAskOrders()[3]);
     }
 
     @Test
     public void testAcceptOrder_MarketSell() {
         // Place bid at 100000
         CreateOrderCommand bidCmd = createLimitCmd(100, OrderSide.BID, 100000.0, 5.0);
-        engine.acceptOrder(Engine.MARKET_BTC_USD, Engine.CMD_CREATE, bidCmd, System.nanoTime());
+        com.match.application.engine.TestEngines.accept(engine, Engine.MARKET_BTC_USD, Engine.CMD_CREATE, bidCmd, System.nanoTime());
 
         // Market sell 3 units
         CreateOrderCommand marketCmd = createMarketSellCmd(101, 3.0);
-        engine.acceptOrder(Engine.MARKET_BTC_USD, Engine.CMD_CREATE, marketCmd, System.nanoTime());
+        com.match.application.engine.TestEngines.accept(engine, Engine.MARKET_BTC_USD, Engine.CMD_CREATE, marketCmd, System.nanoTime());
 
         MatchingEngine btcEngine = engine.getEngine(Engine.MARKET_BTC_USD);
         // Bid should still have 2 remaining
@@ -256,7 +258,7 @@ public class EngineTest {
     public void testAcceptOrder_MarketOrderOnEmptyBook() {
         // Market sell on empty book — should not throw
         CreateOrderCommand marketCmd = createMarketSellCmd(101, 5.0);
-        engine.acceptOrder(Engine.MARKET_BTC_USD, Engine.CMD_CREATE, marketCmd, System.nanoTime());
+        com.match.application.engine.TestEngines.accept(engine, Engine.MARKET_BTC_USD, Engine.CMD_CREATE, marketCmd, System.nanoTime());
 
         MatchingEngine btcEngine = engine.getEngine(Engine.MARKET_BTC_USD);
         assertTrue(btcEngine.isBidEmpty());
@@ -269,7 +271,7 @@ public class EngineTest {
     public void testAcceptOrder_LimitMaker_PlacedWhenNoCross() {
         // Empty book — limit maker should be placed
         CreateOrderCommand cmd = createLimitMakerCmd(100, OrderSide.BID, 100000.0, 1.0);
-        engine.acceptOrder(Engine.MARKET_BTC_USD, Engine.CMD_CREATE, cmd, System.nanoTime());
+        com.match.application.engine.TestEngines.accept(engine, Engine.MARKET_BTC_USD, Engine.CMD_CREATE, cmd, System.nanoTime());
 
         MatchingEngine btcEngine = engine.getEngine(Engine.MARKET_BTC_USD);
         assertFalse(btcEngine.isBidEmpty());
@@ -279,11 +281,11 @@ public class EngineTest {
     public void testAcceptOrder_LimitMaker_RejectedWhenWouldCross() {
         // Place ask at 100000
         CreateOrderCommand askCmd = createLimitCmd(100, OrderSide.ASK, 100000.0, 1.0);
-        engine.acceptOrder(Engine.MARKET_BTC_USD, Engine.CMD_CREATE, askCmd, System.nanoTime());
+        com.match.application.engine.TestEngines.accept(engine, Engine.MARKET_BTC_USD, Engine.CMD_CREATE, askCmd, System.nanoTime());
 
         // Limit maker buy at 100000 — would cross → rejected
         CreateOrderCommand makerCmd = createLimitMakerCmd(101, OrderSide.BID, 100000.0, 1.0);
-        engine.acceptOrder(Engine.MARKET_BTC_USD, Engine.CMD_CREATE, makerCmd, System.nanoTime());
+        com.match.application.engine.TestEngines.accept(engine, Engine.MARKET_BTC_USD, Engine.CMD_CREATE, makerCmd, System.nanoTime());
 
         MatchingEngine btcEngine = engine.getEngine(Engine.MARKET_BTC_USD);
         // Bid should still be empty (order rejected)
@@ -296,11 +298,11 @@ public class EngineTest {
     public void testAcceptOrder_LimitMakerSell_PlacedWhenNoCross() {
         // Place bid at 99000
         CreateOrderCommand bidCmd = createLimitCmd(100, OrderSide.BID, 99000.0, 1.0);
-        engine.acceptOrder(Engine.MARKET_BTC_USD, Engine.CMD_CREATE, bidCmd, System.nanoTime());
+        com.match.application.engine.TestEngines.accept(engine, Engine.MARKET_BTC_USD, Engine.CMD_CREATE, bidCmd, System.nanoTime());
 
         // Limit maker sell at 100000 — would not cross
         CreateOrderCommand makerCmd = createLimitMakerCmd(101, OrderSide.ASK, 100000.0, 1.0);
-        engine.acceptOrder(Engine.MARKET_BTC_USD, Engine.CMD_CREATE, makerCmd, System.nanoTime());
+        com.match.application.engine.TestEngines.accept(engine, Engine.MARKET_BTC_USD, Engine.CMD_CREATE, makerCmd, System.nanoTime());
 
         MatchingEngine btcEngine = engine.getEngine(Engine.MARKET_BTC_USD);
         assertFalse(btcEngine.isAskEmpty());
@@ -311,11 +313,11 @@ public class EngineTest {
     public void testAcceptOrder_LimitMakerSell_RejectedWhenWouldCross() {
         // Place bid at 100000
         CreateOrderCommand bidCmd = createLimitCmd(100, OrderSide.BID, 100000.0, 1.0);
-        engine.acceptOrder(Engine.MARKET_BTC_USD, Engine.CMD_CREATE, bidCmd, System.nanoTime());
+        com.match.application.engine.TestEngines.accept(engine, Engine.MARKET_BTC_USD, Engine.CMD_CREATE, bidCmd, System.nanoTime());
 
         // Limit maker sell at 100000 — would cross
         CreateOrderCommand makerCmd = createLimitMakerCmd(101, OrderSide.ASK, 100000.0, 1.0);
-        engine.acceptOrder(Engine.MARKET_BTC_USD, Engine.CMD_CREATE, makerCmd, System.nanoTime());
+        com.match.application.engine.TestEngines.accept(engine, Engine.MARKET_BTC_USD, Engine.CMD_CREATE, makerCmd, System.nanoTime());
 
         MatchingEngine btcEngine = engine.getEngine(Engine.MARKET_BTC_USD);
         assertTrue(btcEngine.isAskEmpty()); // rejected
@@ -332,7 +334,7 @@ public class EngineTest {
         engine.setEventPublisher(sink);
         long before = engine.getInvalidQuantityRejectCount();
 
-        engine.acceptOrder(Engine.MARKET_BTC_USD, Engine.CMD_CREATE,
+        com.match.application.engine.TestEngines.accept(engine, Engine.MARKET_BTC_USD, Engine.CMD_CREATE,
             createLimitCmd(100, OrderSide.BID, 60000.0, 0.0), 1000L);
 
         EngineEvent.Status s = lastStatus(sink);
@@ -348,7 +350,7 @@ public class EngineTest {
         engine.setEventPublisher(sink);
         long before = engine.getInvalidQuantityRejectCount();
 
-        engine.acceptOrder(Engine.MARKET_BTC_USD, Engine.CMD_CREATE,
+        com.match.application.engine.TestEngines.accept(engine, Engine.MARKET_BTC_USD, Engine.CMD_CREATE,
             createLimitCmd(100, OrderSide.ASK, 60000.0, -1.0), 1000L);
 
         EngineEvent.Status s = lastStatus(sink);
@@ -365,7 +367,7 @@ public class EngineTest {
         engine.setEventPublisher(sink);
         long before = engine.getInvalidQuantityRejectCount();
 
-        engine.acceptOrder(Engine.MARKET_BTC_USD, Engine.CMD_CREATE,
+        com.match.application.engine.TestEngines.accept(engine, Engine.MARKET_BTC_USD, Engine.CMD_CREATE,
             createLimitMakerCmd(100, OrderSide.BID, 60000.0, 0.0), 1000L);
 
         EngineEvent.Status s = lastStatus(sink);
@@ -381,11 +383,11 @@ public class EngineTest {
         // (INVALID_QUANTITY) and skip the sweep — not silently look like a no-liquidity reject.
         RecordingEventSink sink = new RecordingEventSink();
         engine.setEventPublisher(sink);
-        engine.acceptOrder(Engine.MARKET_BTC_USD, Engine.CMD_CREATE,
+        com.match.application.engine.TestEngines.accept(engine, Engine.MARKET_BTC_USD, Engine.CMD_CREATE,
             createLimitCmd(100, OrderSide.ASK, 60000.0, 1.0), 1000L);
         long before = engine.getInvalidQuantityRejectCount();
 
-        engine.acceptOrder(Engine.MARKET_BTC_USD, Engine.CMD_CREATE,
+        com.match.application.engine.TestEngines.accept(engine, Engine.MARKET_BTC_USD, Engine.CMD_CREATE,
             createMarketBuyCmd(200, 0.0), 1000L);
 
         EngineEvent.Status s = lastStatus(sink);
@@ -401,11 +403,11 @@ public class EngineTest {
     public void testMarketSellZeroQuantity_RejectedWithInvalidQuantity_LiquidityUntouched() {
         RecordingEventSink sink = new RecordingEventSink();
         engine.setEventPublisher(sink);
-        engine.acceptOrder(Engine.MARKET_BTC_USD, Engine.CMD_CREATE,
+        com.match.application.engine.TestEngines.accept(engine, Engine.MARKET_BTC_USD, Engine.CMD_CREATE,
             createLimitCmd(100, OrderSide.BID, 60000.0, 1.0), 1000L);
         long before = engine.getInvalidQuantityRejectCount();
 
-        engine.acceptOrder(Engine.MARKET_BTC_USD, Engine.CMD_CREATE,
+        com.match.application.engine.TestEngines.accept(engine, Engine.MARKET_BTC_USD, Engine.CMD_CREATE,
             createMarketSellCmd(200, 0.0), 1000L);
 
         EngineEvent.Status s = lastStatus(sink);
@@ -423,13 +425,13 @@ public class EngineTest {
 
         // Rest a live bid for 2.0 @ 60000.
         long startId = engine.getOrderIdGenerator();
-        engine.acceptOrder(Engine.MARKET_BTC_USD, Engine.CMD_CREATE,
+        com.match.application.engine.TestEngines.accept(engine, Engine.MARKET_BTC_USD, Engine.CMD_CREATE,
             createLimitCmd(100, OrderSide.BID, 60000.0, 2.0), 1000L);
         assertFalse(engine.getEngine(Engine.MARKET_BTC_USD).isBidEmpty());
         long before = engine.getInvalidQuantityRejectCount();
 
         // UPDATE that order to qty=0 — must REJECT the amend and leave the OLD order resting.
-        engine.acceptOrder(Engine.MARKET_BTC_USD, Engine.CMD_UPDATE,
+        com.match.application.engine.TestEngines.accept(engine, Engine.MARKET_BTC_USD, Engine.CMD_UPDATE,
             createUpdateCmd(100, startId, OrderSide.BID, 60000.0, 0.0), 1000L);
 
         EngineEvent.Status s = lastStatus(sink);
@@ -441,7 +443,7 @@ public class EngineTest {
             engine.getEngine(Engine.MARKET_BTC_USD).isBidEmpty());
 
         // Prove the surviving order still matches: a market sell of 2.0 fully consumes it.
-        engine.acceptOrder(Engine.MARKET_BTC_USD, Engine.CMD_CREATE,
+        com.match.application.engine.TestEngines.accept(engine, Engine.MARKET_BTC_USD, Engine.CMD_CREATE,
             createMarketSellCmd(200, 2.0), 1000L);
         assertTrue("surviving order should have matched and emptied the book",
             engine.getEngine(Engine.MARKET_BTC_USD).isBidEmpty());
@@ -458,15 +460,15 @@ public class EngineTest {
         engine.setEventPublisher(sink);
 
         // Resting SELL ask @60000; post-only BUY @59000 rests (does not cross).
-        engine.acceptOrder(Engine.MARKET_BTC_USD, Engine.CMD_CREATE,
+        com.match.application.engine.TestEngines.accept(engine, Engine.MARKET_BTC_USD, Engine.CMD_CREATE,
             createLimitCmd(100, OrderSide.ASK, 60000.0, 5.0), 1000L);
         long makerId = engine.getOrderIdGenerator();
-        engine.acceptOrder(Engine.MARKET_BTC_USD, Engine.CMD_CREATE,
+        com.match.application.engine.TestEngines.accept(engine, Engine.MARKET_BTC_USD, Engine.CMD_CREATE,
             createLimitMakerCmd(200, OrderSide.BID, 59000.0, 5.0), 1000L);
         assertFalse("post-only bid should rest", engine.getEngine(Engine.MARKET_BTC_USD).isBidEmpty());
 
         // Amend the post-only bid UP to 61000 — now it WOULD cross the 60000 ask.
-        engine.acceptOrder(Engine.MARKET_BTC_USD, Engine.CMD_UPDATE,
+        com.match.application.engine.TestEngines.accept(engine, Engine.MARKET_BTC_USD, Engine.CMD_UPDATE,
             updateLimitMakerCmd(200, makerId, OrderSide.BID, 61000.0, 5.0), 1000L);
 
         EngineEvent.Status s = lastStatus(sink);
@@ -479,7 +481,7 @@ public class EngineTest {
         assertFalse("the rejected amend must not have traded", hasTrade(sink));
 
         // The surviving bid is still tradable at its ORIGINAL price: a market sell fills @59000.
-        engine.acceptOrder(Engine.MARKET_BTC_USD, Engine.CMD_CREATE,
+        com.match.application.engine.TestEngines.accept(engine, Engine.MARKET_BTC_USD, Engine.CMD_CREATE,
             createMarketSellCmd(300, 5.0), 1000L);
         EngineEvent.Trade t = firstTrade(sink);
         assertNotNull("surviving post-only bid must still match", t);
@@ -494,15 +496,15 @@ public class EngineTest {
         engine.setEventPublisher(sink);
 
         // Ask @60000; post-only BUY @59000 rests.
-        engine.acceptOrder(Engine.MARKET_BTC_USD, Engine.CMD_CREATE,
+        com.match.application.engine.TestEngines.accept(engine, Engine.MARKET_BTC_USD, Engine.CMD_CREATE,
             createLimitCmd(100, OrderSide.ASK, 60000.0, 1.0), 1000L);
         long makerId = engine.getOrderIdGenerator();
-        engine.acceptOrder(Engine.MARKET_BTC_USD, Engine.CMD_CREATE,
+        com.match.application.engine.TestEngines.accept(engine, Engine.MARKET_BTC_USD, Engine.CMD_CREATE,
             createLimitMakerCmd(200, OrderSide.BID, 59000.0, 1.0), 1000L);
         long newId = engine.getOrderIdGenerator(); // the replacement will take this id
 
         // Amend UP to 59500 — still below the 60000 ask, so it does NOT cross: CANCELLED(old)+NEW(new).
-        engine.acceptOrder(Engine.MARKET_BTC_USD, Engine.CMD_UPDATE,
+        com.match.application.engine.TestEngines.accept(engine, Engine.MARKET_BTC_USD, Engine.CMD_UPDATE,
             updateLimitMakerCmd(200, makerId, OrderSide.BID, 59500.0, 1.0), 1000L);
 
         assertFalse("a non-crossing post-only amend must not trade", hasTrade(sink));
@@ -544,17 +546,17 @@ public class EngineTest {
 
         // Fill the 59000 bid level to its 64-order cap (post-only, empty ask book → none cross).
         for (int i = 0; i < 64; i++) {
-            directEngine.acceptOrder(Engine.MARKET_BTC_USD, Engine.CMD_CREATE,
+            com.match.application.engine.TestEngines.accept(directEngine, Engine.MARKET_BTC_USD, Engine.CMD_CREATE,
                 createLimitMakerCmd(1000 + i, OrderSide.BID, 59000.0, 1.0), 1000L);
         }
         // One more post-only bid at a DIFFERENT level (58000), which we then try to move onto 59000.
         long movingId = directEngine.getOrderIdGenerator();
-        directEngine.acceptOrder(Engine.MARKET_BTC_USD, Engine.CMD_CREATE,
+        com.match.application.engine.TestEngines.accept(directEngine, Engine.MARKET_BTC_USD, Engine.CMD_CREATE,
             createLimitMakerCmd(200, OrderSide.BID, 58000.0, 1.0), 1000L);
 
         // Amend it to 59000 (non-crossing: no asks). The cancel frees its 58000 slot, but the 59000
         // level is already full → addOrderNoMatch returns LEVEL_FULL → loud REJECTED (old gone).
-        directEngine.acceptOrder(Engine.MARKET_BTC_USD, Engine.CMD_UPDATE,
+        com.match.application.engine.TestEngines.accept(directEngine, Engine.MARKET_BTC_USD, Engine.CMD_UPDATE,
             updateLimitMakerCmd(200, movingId, OrderSide.BID, 59000.0, 1.0), 1000L);
 
         EngineEvent.Status s = lastStatus(sink);
@@ -574,14 +576,14 @@ public class EngineTest {
         RecordingEventSink sink = new RecordingEventSink();
         engine.setEventPublisher(sink);
 
-        engine.acceptOrder(Engine.MARKET_BTC_USD, Engine.CMD_CREATE,
+        com.match.application.engine.TestEngines.accept(engine, Engine.MARKET_BTC_USD, Engine.CMD_CREATE,
             createLimitCmd(100, OrderSide.ASK, 60000.0, 1.0), 1000L);
         long bidId = engine.getOrderIdGenerator();
-        engine.acceptOrder(Engine.MARKET_BTC_USD, Engine.CMD_CREATE,
+        com.match.application.engine.TestEngines.accept(engine, Engine.MARKET_BTC_USD, Engine.CMD_CREATE,
             createLimitCmd(200, OrderSide.BID, 59000.0, 1.0), 1000L);
 
         // Plain LIMIT amend (createUpdateCmd leaves the type absent → LIMIT path) UP to 60000: crosses.
-        engine.acceptOrder(Engine.MARKET_BTC_USD, Engine.CMD_UPDATE,
+        com.match.application.engine.TestEngines.accept(engine, Engine.MARKET_BTC_USD, Engine.CMD_UPDATE,
             createUpdateCmd(200, bidId, OrderSide.BID, 60000.0, 1.0), 1000L);
 
         assertTrue("plain LIMIT amend that crosses must still execute", hasTrade(sink));
@@ -600,14 +602,14 @@ public class EngineTest {
         // Place a limit buy — will get orderId 1
         CreateOrderCommand createCmd = createLimitCmd(100, OrderSide.BID, 100000.0, 1.0);
         long startId = engine.getOrderIdGenerator();
-        engine.acceptOrder(Engine.MARKET_BTC_USD, Engine.CMD_CREATE, createCmd, System.nanoTime());
+        com.match.application.engine.TestEngines.accept(engine, Engine.MARKET_BTC_USD, Engine.CMD_CREATE, createCmd, System.nanoTime());
 
         MatchingEngine btcEngine = engine.getEngine(Engine.MARKET_BTC_USD);
         assertFalse(btcEngine.isBidEmpty());
 
         // Cancel using the generated order ID
         CancelOrderCommand cancelCmd = createCancelCmd(100, startId);
-        engine.acceptOrder(Engine.MARKET_BTC_USD, Engine.CMD_CANCEL, cancelCmd, System.nanoTime());
+        com.match.application.engine.TestEngines.accept(engine, Engine.MARKET_BTC_USD, Engine.CMD_CANCEL, cancelCmd, System.nanoTime());
 
         assertTrue(btcEngine.isBidEmpty());
     }
@@ -616,8 +618,8 @@ public class EngineTest {
     public void testAcceptOrder_Cancel_NonExistent() {
         // Cancel a non-existent order — should not throw
         CancelOrderCommand cancelCmd = createCancelCmd(100, 9999);
-        engine.acceptOrder(Engine.MARKET_BTC_USD, Engine.CMD_CANCEL, cancelCmd, System.nanoTime());
-        // No exception = pass
+        assertEquals("refused UNKNOWN_LEG before the book", com.match.domain.commands.DurableCommandOutcome.UNKNOWN_LEG,
+            com.match.application.engine.TestEngines.accept(engine, Engine.MARKET_BTC_USD, Engine.CMD_CANCEL, cancelCmd, System.nanoTime()));
     }
 
     // ==================== Unknown Market ====================
@@ -625,8 +627,11 @@ public class EngineTest {
     @Test
     public void testAcceptOrder_UnknownMarket_SilentlyIgnored() {
         CreateOrderCommand cmd = createLimitCmd(100, OrderSide.BID, 100.0, 1.0);
-        // Should not throw
-        engine.acceptOrder(999, Engine.CMD_CREATE, cmd, System.nanoTime());
+        // Should not throw; refused UNKNOWN_MARKET, no order id consumed
+        long before = engine.getOrderIdGenerator();
+        assertEquals(com.match.domain.commands.DurableCommandOutcome.UNKNOWN_MARKET,
+            com.match.application.engine.TestEngines.accept(engine, 999, Engine.CMD_CREATE, cmd, System.nanoTime()));
+        assertEquals(before, engine.getOrderIdGenerator());
     }
 
     // ==================== Order ID Generation ====================
@@ -635,12 +640,12 @@ public class EngineTest {
     public void testOrderIdGenerator_Increments() {
         long id1 = engine.getOrderIdGenerator();
         CreateOrderCommand cmd1 = createLimitCmd(100, OrderSide.ASK, 100000.0, 1.0);
-        engine.acceptOrder(Engine.MARKET_BTC_USD, Engine.CMD_CREATE, cmd1, System.nanoTime());
+        com.match.application.engine.TestEngines.accept(engine, Engine.MARKET_BTC_USD, Engine.CMD_CREATE, cmd1, System.nanoTime());
         long id2 = engine.getOrderIdGenerator();
         assertEquals(id1 + 1, id2);
 
         CreateOrderCommand cmd2 = createLimitCmd(101, OrderSide.ASK, 100001.0, 1.0);
-        engine.acceptOrder(Engine.MARKET_BTC_USD, Engine.CMD_CREATE, cmd2, System.nanoTime());
+        com.match.application.engine.TestEngines.accept(engine, Engine.MARKET_BTC_USD, Engine.CMD_CREATE, cmd2, System.nanoTime());
         long id3 = engine.getOrderIdGenerator();
         assertEquals(id2 + 1, id3);
     }
@@ -655,7 +660,7 @@ public class EngineTest {
     public void testOrderIdGenerator_SnapshotRestore() {
         // Simulate some orders
         CreateOrderCommand cmd = createLimitCmd(100, OrderSide.ASK, 100000.0, 1.0);
-        engine.acceptOrder(Engine.MARKET_BTC_USD, Engine.CMD_CREATE, cmd, System.nanoTime());
+        com.match.application.engine.TestEngines.accept(engine, Engine.MARKET_BTC_USD, Engine.CMD_CREATE, cmd, System.nanoTime());
 
         long savedId = engine.getOrderIdGenerator();
 

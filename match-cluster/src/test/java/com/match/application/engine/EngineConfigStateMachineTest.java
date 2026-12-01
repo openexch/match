@@ -20,7 +20,7 @@ public class EngineConfigStateMachineTest {
     // A config whose markets deliberately do NOT match MarketConfig.ALL_MARKETS, so a fresh
     // accept that consulted the compiled table instead of the config would fail these tests.
     private static EngineConfigState customConfig() {
-        return EngineConfigState.of(1L, EngineConfigState.IMPL_ARRAY, 4096, 100, 0,
+        return com.match.application.engine.TestEngines.config(1L, EngineConfigState.IMPL_ARRAY, 4096, 100, 0,
                 new EngineConfigState.MarketDef[]{
                         // Deliberately unsorted on the way in: of() must normalize by marketId.
                         new EngineConfigState.MarketDef(42, "ZZZ-USD", 1_000_000_000L, 2_000_000_000L, 1_000_000L),
@@ -48,7 +48,7 @@ public class EngineConfigStateMachineTest {
     @Test
     public void freshAcceptCreatesEnginesFromConfigMarketsNotMarketConfig() {
         Fixture f = new Fixture(Engine.deferredUntilConfig());
-        assertFalse("precondition: deferred engine has no engines", f.engine.hasEngines());
+        assertTrue("precondition: deferred engine has no engines", f.engine.getEngines().isEmpty());
 
         f.sm.onEngineConfig(customConfig());
 
@@ -71,7 +71,7 @@ public class EngineConfigStateMachineTest {
     @Test
     public void freshAcceptDirectImplCreatesDirectEngines() {
         Fixture f = new Fixture(Engine.deferredUntilConfig());
-        EngineConfigState direct = EngineConfigState.of(1L, EngineConfigState.IMPL_DIRECT, 0, 100, 8,
+        EngineConfigState direct = com.match.application.engine.TestEngines.config(1L, EngineConfigState.IMPL_DIRECT, 0, 100, 8,
                 new EngineConfigState.MarketDef[]{
                         new EngineConfigState.MarketDef(7, "AAA-USD", 500_000_000L, 1_500_000_000L, 500_000L),
                 });
@@ -105,7 +105,7 @@ public class EngineConfigStateMachineTest {
         f.sm.onEngineConfig(customConfig());
 
         // Same config, markets supplied in the OTHER wire order — normalization makes it equal.
-        EngineConfigState reordered = EngineConfigState.of(1L, EngineConfigState.IMPL_ARRAY, 4096, 100, 0,
+        EngineConfigState reordered = com.match.application.engine.TestEngines.config(1L, EngineConfigState.IMPL_ARRAY, 4096, 100, 0,
                 new EngineConfigState.MarketDef[]{
                         new EngineConfigState.MarketDef(7, "AAA-USD", 500_000_000L, 1_500_000_000L, 500_000L),
                         new EngineConfigState.MarketDef(42, "ZZZ-USD", 1_000_000_000L, 2_000_000_000L, 1_000_000L),
@@ -125,7 +125,7 @@ public class EngineConfigStateMachineTest {
         f.sm.onEngineConfig(first);
         MatchingEngine before = f.engine.getEngine(7);
 
-        EngineConfigState different = EngineConfigState.of(2L, EngineConfigState.IMPL_ARRAY, 8192, 100, 0,
+        EngineConfigState different = com.match.application.engine.TestEngines.config(2L, EngineConfigState.IMPL_ARRAY, 8192, 100, 0,
                 first.markets);
         f.sm.onEngineConfig(different);
 
@@ -143,13 +143,13 @@ public class EngineConfigStateMachineTest {
         Fixture f = new Fixture(Engine.deferredUntilConfig());
 
         // Empty market set — a cluster with no markets cannot create engines.
-        f.sm.onEngineConfig(EngineConfigState.of(1L, EngineConfigState.IMPL_ARRAY, 4096, 100, 0,
+        f.sm.onEngineConfig(com.match.application.engine.TestEngines.config(1L, EngineConfigState.IMPL_ARRAY, 4096, 100, 0,
                 new EngineConfigState.MarketDef[0]));
         // array impl must not carry a per-level cap (the array book has none).
-        f.sm.onEngineConfig(EngineConfigState.of(1L, EngineConfigState.IMPL_ARRAY, 4096, 100, 64,
+        f.sm.onEngineConfig(com.match.application.engine.TestEngines.config(1L, EngineConfigState.IMPL_ARRAY, 4096, 100, 64,
                 customConfig().markets));
         // Duplicate marketId.
-        f.sm.onEngineConfig(EngineConfigState.of(1L, EngineConfigState.IMPL_ARRAY, 4096, 100, 0,
+        f.sm.onEngineConfig(com.match.application.engine.TestEngines.config(1L, EngineConfigState.IMPL_ARRAY, 4096, 100, 0,
                 new EngineConfigState.MarketDef[]{
                         new EngineConfigState.MarketDef(7, "AAA-USD", 500_000_000L, 1_500_000_000L, 500_000L),
                         new EngineConfigState.MarketDef(7, "BBB-USD", 500_000_000L, 1_500_000_000L, 500_000L),
@@ -158,7 +158,7 @@ public class EngineConfigStateMachineTest {
         assertEquals("every invalid config rejected", 3, f.sm.rejectCount());
         assertEquals(0, f.sm.acceptedCount());
         assertNull("nothing recorded", f.engine.getEngineConfig());
-        assertFalse("nothing created", f.engine.hasEngines());
+        assertTrue("nothing created", f.engine.getEngines().isEmpty());
         assertEquals(0, f.failFastInvocations.get());
     }
 

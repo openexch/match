@@ -43,19 +43,19 @@ public class SettlementJournalRingCarriesOnlySchema4Test {
         engine.setEventPublisher(publisher);
         try {
             engine.setCurrentLogPosition(128);
-            // A resting bid, a crossing ask (trade + FILLED terminals), a retry, a cancel.
-            engine.acceptDurable(new DurableOrderIntent(17, 1, 100, 9001, 0, PRICE, QTY, 0, 1, 0, 0, 0), 1000);
+            // Core-shaped ids. A resting bid, a crossing ask (trade + FILLED terminals), a retry, a cancel.
+            engine.acceptDurable(new DurableOrderIntent(9001, 0, 100, 9001, 0, PRICE, QTY, 0, 1, 0, 0, 0), 1000);
             engine.setCurrentLogPosition(256);
-            engine.acceptDurable(new DurableOrderIntent(17, 2, 200, 9002, 0, PRICE, QTY, 0, 1, 0, 0, 1), 1001);
+            engine.acceptDurable(new DurableOrderIntent(9002, 0, 200, 9002, 0, PRICE, QTY, 0, 1, 0, 0, 1), 1001);
             engine.setCurrentLogPosition(384);
-            engine.acceptDurable(new DurableOrderIntent(17, 2, 200, 9002, 0, PRICE, QTY, 0, 1, 0, 0, 1), 1002);
+            engine.acceptDurable(new DurableOrderIntent(9002, 0, 200, 9002, 0, PRICE, QTY, 0, 1, 0, 0, 1), 1002);
             engine.setCurrentLogPosition(512);
             final var resting = engine.acceptDurable(
-                    new DurableOrderIntent(17, 3, 300, 9003, 0, PRICE, QTY, 0, 1, 0, 0, 0), 1003);
+                    new DurableOrderIntent(9003, 0, 300, 9003, 0, PRICE, QTY, 0, 1, 0, 0, 0), 1003);
             engine.setCurrentLogPosition(640);
-            engine.acceptDurable(new DurableOrderIntent(17, 4, 300, 9003, resting.orderId(), 0, 0, 0, 1, 1, 0, 0), 1004);
+            engine.acceptDurable(new DurableOrderIntent(9003, (1 << 2) | 1, 300, 9003, resting.orderId(), 0, 0, 0, 1, 1, 0, 0), 1004);
             journal.appendCommandRelease(0L, 768, 9, 4, 100_000, 1, 1,
-                    new long[] {17}, new long[] {1}, new int[] {0}, new int[] {0}, new int[] {1});
+                    new long[] {9001}, new long[] {1}, new int[] {0}, new int[] {0}, new int[] {1});
             journal.appendEngineConfig(0, 64, 1, 1, 100_000, 12, 0);
 
             final List<int[]> frames = new ArrayList<>(); // {msgType, schemaId, version, templateId}

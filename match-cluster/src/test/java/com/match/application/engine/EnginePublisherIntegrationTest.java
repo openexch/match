@@ -78,13 +78,14 @@ public class EnginePublisherIntegrationTest {
         return cmd;
     }
 
+    /** A market buy bounded at 1.0 with {@code budget}. */
     private CreateOrderCommand marketBuyCmd(long userId, double budget) {
         CreateOrderCommand cmd = new CreateOrderCommand();
         cmd.setUserId(userId);
         cmd.setOrderSide(OrderSide.BID);
         cmd.setOrderType(OrderType.MARKET);
         cmd.setPrice(0);
-        cmd.setQuantity(0);
+        cmd.setQuantity(FixedPoint.fromDouble(1.0));
         cmd.setTotalPrice(FixedPoint.fromDouble(budget));
         return cmd;
     }
@@ -126,7 +127,7 @@ public class EnginePublisherIntegrationTest {
     @Test
     public void limitOrderNoMatchPublishesNewStatus() throws Exception {
         // Submit a limit bid — no opposing order, should be placed on book
-        engine.acceptOrder(MARKET_ID, Engine.CMD_CREATE, limitCmd(100L, OrderSide.BID, 60000.0, 1.0), System.nanoTime());
+        com.match.application.engine.TestEngines.accept(engine, MARKET_ID, Engine.CMD_CREATE, limitCmd(100L, OrderSide.BID, 60000.0, 1.0), System.nanoTime());
         waitForEvents();
 
         List<CapturedEvent> statusEvents = findByType(PublishEventType.ORDER_STATUS_UPDATE);
@@ -137,12 +138,12 @@ public class EnginePublisherIntegrationTest {
     @Test
     public void matchingOrdersPublishTradeAndFilledStatus() throws Exception {
         // Place ask (maker)
-        engine.acceptOrder(MARKET_ID, Engine.CMD_CREATE, limitCmd(100L, OrderSide.ASK, 60000.0, 1.0), System.nanoTime());
+        com.match.application.engine.TestEngines.accept(engine, MARKET_ID, Engine.CMD_CREATE, limitCmd(100L, OrderSide.ASK, 60000.0, 1.0), System.nanoTime());
         waitForEvents();
         handler.events.clear();
 
         // Place matching bid (taker)
-        engine.acceptOrder(MARKET_ID, Engine.CMD_CREATE, limitCmd(200L, OrderSide.BID, 60000.0, 1.0), System.nanoTime());
+        com.match.application.engine.TestEngines.accept(engine, MARKET_ID, Engine.CMD_CREATE, limitCmd(200L, OrderSide.BID, 60000.0, 1.0), System.nanoTime());
         waitForEvents();
 
         List<CapturedEvent> trades = findByType(PublishEventType.TRADE_EXECUTION);
@@ -165,14 +166,14 @@ public class EnginePublisherIntegrationTest {
     @Test
     public void cancelOrderPublishesCancelledStatus() throws Exception {
         // Place bid
-        engine.acceptOrder(MARKET_ID, Engine.CMD_CREATE, limitCmd(100L, OrderSide.BID, 60000.0, 1.0), System.nanoTime());
+        com.match.application.engine.TestEngines.accept(engine, MARKET_ID, Engine.CMD_CREATE, limitCmd(100L, OrderSide.BID, 60000.0, 1.0), System.nanoTime());
         waitForEvents();
 
         long orderId = engine.getOrderIdGenerator() - 1;
         handler.events.clear();
 
         // Cancel it
-        engine.acceptOrder(MARKET_ID, Engine.CMD_CANCEL, cancelCmd(100L, orderId), System.nanoTime());
+        com.match.application.engine.TestEngines.accept(engine, MARKET_ID, Engine.CMD_CANCEL, cancelCmd(100L, orderId), System.nanoTime());
         waitForEvents();
 
         List<CapturedEvent> statuses = findByType(PublishEventType.ORDER_STATUS_UPDATE);
@@ -183,12 +184,12 @@ public class EnginePublisherIntegrationTest {
     @Test
     public void limitMakerThatWouldMatchPublishesRejected() throws Exception {
         // Place ask at 60000
-        engine.acceptOrder(MARKET_ID, Engine.CMD_CREATE, limitCmd(100L, OrderSide.ASK, 60000.0, 1.0), System.nanoTime());
+        com.match.application.engine.TestEngines.accept(engine, MARKET_ID, Engine.CMD_CREATE, limitCmd(100L, OrderSide.ASK, 60000.0, 1.0), System.nanoTime());
         waitForEvents();
         handler.events.clear();
 
         // LIMIT_MAKER bid at 60000 — would cross spread, should be REJECTED
-        engine.acceptOrder(MARKET_ID, Engine.CMD_CREATE, limitMakerCmd(200L, OrderSide.BID, 60000.0, 1.0), System.nanoTime());
+        com.match.application.engine.TestEngines.accept(engine, MARKET_ID, Engine.CMD_CREATE, limitMakerCmd(200L, OrderSide.BID, 60000.0, 1.0), System.nanoTime());
         waitForEvents();
 
         List<CapturedEvent> statuses = findByType(PublishEventType.ORDER_STATUS_UPDATE);
@@ -199,12 +200,12 @@ public class EnginePublisherIntegrationTest {
     @Test
     public void limitMakerThatDoesNotCrossIsAccepted() throws Exception {
         // Place ask at 70000
-        engine.acceptOrder(MARKET_ID, Engine.CMD_CREATE, limitCmd(100L, OrderSide.ASK, 70000.0, 1.0), System.nanoTime());
+        com.match.application.engine.TestEngines.accept(engine, MARKET_ID, Engine.CMD_CREATE, limitCmd(100L, OrderSide.ASK, 70000.0, 1.0), System.nanoTime());
         waitForEvents();
         handler.events.clear();
 
         // LIMIT_MAKER bid at 60000 — won't cross, should be NEW
-        engine.acceptOrder(MARKET_ID, Engine.CMD_CREATE, limitMakerCmd(200L, OrderSide.BID, 60000.0, 1.0), System.nanoTime());
+        com.match.application.engine.TestEngines.accept(engine, MARKET_ID, Engine.CMD_CREATE, limitMakerCmd(200L, OrderSide.BID, 60000.0, 1.0), System.nanoTime());
         waitForEvents();
 
         List<CapturedEvent> statuses = findByType(PublishEventType.ORDER_STATUS_UPDATE);
@@ -215,12 +216,12 @@ public class EnginePublisherIntegrationTest {
     @Test
     public void marketBuyWithBudgetPublishesTradeAndFilled() throws Exception {
         // Place ask at 60000 for 1 BTC
-        engine.acceptOrder(MARKET_ID, Engine.CMD_CREATE, limitCmd(100L, OrderSide.ASK, 60000.0, 1.0), System.nanoTime());
+        com.match.application.engine.TestEngines.accept(engine, MARKET_ID, Engine.CMD_CREATE, limitCmd(100L, OrderSide.ASK, 60000.0, 1.0), System.nanoTime());
         waitForEvents();
         handler.events.clear();
 
         // Market buy with budget of $60000
-        engine.acceptOrder(MARKET_ID, Engine.CMD_CREATE, marketBuyCmd(200L, 60000.0), System.nanoTime());
+        com.match.application.engine.TestEngines.accept(engine, MARKET_ID, Engine.CMD_CREATE, marketBuyCmd(200L, 60000.0), System.nanoTime());
         waitForEvents();
 
         List<CapturedEvent> trades = findByType(PublishEventType.TRADE_EXECUTION);
@@ -233,12 +234,12 @@ public class EnginePublisherIntegrationTest {
     @Test
     public void marketSellPublishesTradeAndFilled() throws Exception {
         // Place bid at 60000 for 1 BTC
-        engine.acceptOrder(MARKET_ID, Engine.CMD_CREATE, limitCmd(100L, OrderSide.BID, 60000.0, 1.0), System.nanoTime());
+        com.match.application.engine.TestEngines.accept(engine, MARKET_ID, Engine.CMD_CREATE, limitCmd(100L, OrderSide.BID, 60000.0, 1.0), System.nanoTime());
         waitForEvents();
         handler.events.clear();
 
         // Market sell 1 BTC
-        engine.acceptOrder(MARKET_ID, Engine.CMD_CREATE, marketSellCmd(200L, 1.0), System.nanoTime());
+        com.match.application.engine.TestEngines.accept(engine, MARKET_ID, Engine.CMD_CREATE, marketSellCmd(200L, 1.0), System.nanoTime());
         waitForEvents();
 
         List<CapturedEvent> trades = findByType(PublishEventType.TRADE_EXECUTION);
@@ -248,12 +249,12 @@ public class EnginePublisherIntegrationTest {
     @Test
     public void partialFillPublishesPartiallyFilledStatus() throws Exception {
         // Place ask for 0.5 BTC at 60000
-        engine.acceptOrder(MARKET_ID, Engine.CMD_CREATE, limitCmd(100L, OrderSide.ASK, 60000.0, 0.5), System.nanoTime());
+        com.match.application.engine.TestEngines.accept(engine, MARKET_ID, Engine.CMD_CREATE, limitCmd(100L, OrderSide.ASK, 60000.0, 0.5), System.nanoTime());
         waitForEvents();
         handler.events.clear();
 
         // Bid for 1 BTC at 60000 — only 0.5 matches, rest on book
-        engine.acceptOrder(MARKET_ID, Engine.CMD_CREATE, limitCmd(200L, OrderSide.BID, 60000.0, 1.0), System.nanoTime());
+        com.match.application.engine.TestEngines.accept(engine, MARKET_ID, Engine.CMD_CREATE, limitCmd(200L, OrderSide.BID, 60000.0, 1.0), System.nanoTime());
         waitForEvents();
 
         List<CapturedEvent> statuses = findByType(PublishEventType.ORDER_STATUS_UPDATE);
@@ -271,19 +272,21 @@ public class EnginePublisherIntegrationTest {
     @Test
     public void marketBuyOnEmptyBookPublishesRejected() throws Exception {
         // Market buy on empty book — no asks to match
-        engine.acceptOrder(MARKET_ID, Engine.CMD_CREATE, marketBuyCmd(200L, 60000.0), System.nanoTime());
+        com.match.application.engine.TestEngines.accept(engine, MARKET_ID, Engine.CMD_CREATE, marketBuyCmd(200L, 60000.0), System.nanoTime());
         waitForEvents();
 
         List<CapturedEvent> statuses = findByType(PublishEventType.ORDER_STATUS_UPDATE);
         assertFalse("Should have order status", statuses.isEmpty());
         assertEquals("Market order on empty book should be REJECTED",
             OrderStatusType.REJECTED, statuses.get(0).orderStatus);
+        assertEquals("for no liquidity, not for its size",
+            com.match.application.orderbook.OrderRejectReason.NO_LIQUIDITY, statuses.get(0).rejectReason);
     }
 
     @Test
     public void marketSellOnEmptyBookPublishesRejected() throws Exception {
         // Market sell on empty book — no bids to match
-        engine.acceptOrder(MARKET_ID, Engine.CMD_CREATE, marketSellCmd(200L, 1.0), System.nanoTime());
+        com.match.application.engine.TestEngines.accept(engine, MARKET_ID, Engine.CMD_CREATE, marketSellCmd(200L, 1.0), System.nanoTime());
         waitForEvents();
 
         List<CapturedEvent> statuses = findByType(PublishEventType.ORDER_STATUS_UPDATE);
@@ -298,7 +301,7 @@ public class EnginePublisherIntegrationTest {
     public void limitOrderOutOfRangePublishesRejected() throws Exception {
         // BTC range is $50K-$150K; $200K is out of range.
         // Must publish REJECTED — not a phantom NEW for an order that never rested.
-        engine.acceptOrder(MARKET_ID, Engine.CMD_CREATE, limitCmd(100L, OrderSide.BID, 200_000.0, 1.0), System.nanoTime());
+        com.match.application.engine.TestEngines.accept(engine, MARKET_ID, Engine.CMD_CREATE, limitCmd(100L, OrderSide.BID, 200_000.0, 1.0), System.nanoTime());
         waitForEvents();
 
         List<CapturedEvent> statuses = findByType(PublishEventType.ORDER_STATUS_UPDATE);
@@ -313,7 +316,7 @@ public class EnginePublisherIntegrationTest {
     public void limitOrderOffTickPublishesRejected() throws Exception {
         // BTC tick is $1; $60,000.50 is off-tick.
         // Must be rejected — not silently rounded down to $60,000.
-        engine.acceptOrder(MARKET_ID, Engine.CMD_CREATE, limitCmd(100L, OrderSide.BID, 60_000.50, 1.0), System.nanoTime());
+        com.match.application.engine.TestEngines.accept(engine, MARKET_ID, Engine.CMD_CREATE, limitCmd(100L, OrderSide.BID, 60_000.50, 1.0), System.nanoTime());
         waitForEvents();
 
         List<CapturedEvent> statuses = findByType(PublishEventType.ORDER_STATUS_UPDATE);
@@ -330,13 +333,13 @@ public class EnginePublisherIntegrationTest {
         Engine engine = engineWith("direct");
         // Fill the $60,000 bid level to capacity (64 orders)
         for (int i = 0; i < 64; i++) {
-            engine.acceptOrder(MARKET_ID, Engine.CMD_CREATE, limitCmd(100L + i, OrderSide.BID, 60_000.0, 1.0), System.nanoTime());
+            com.match.application.engine.TestEngines.accept(engine, MARKET_ID, Engine.CMD_CREATE, limitCmd(100L + i, OrderSide.BID, 60_000.0, 1.0), System.nanoTime());
         }
         waitForEvents();
         handler.events.clear();
 
         // 65th order at the same level must be REJECTED, not phantom NEW
-        engine.acceptOrder(MARKET_ID, Engine.CMD_CREATE, limitCmd(200L, OrderSide.BID, 60_000.0, 1.0), System.nanoTime());
+        com.match.application.engine.TestEngines.accept(engine, MARKET_ID, Engine.CMD_CREATE, limitCmd(200L, OrderSide.BID, 60_000.0, 1.0), System.nanoTime());
         waitForEvents();
 
         List<CapturedEvent> statuses = findByType(PublishEventType.ORDER_STATUS_UPDATE);
@@ -357,13 +360,13 @@ public class EnginePublisherIntegrationTest {
             // Fill the bid pool (capacity 4) at distinct prices — proves it is a book-wide bound,
             // not a per-level one.
             for (int i = 0; i < 4; i++) {
-                engine.acceptOrder(MARKET_ID, Engine.CMD_CREATE, limitCmd(100L + i, OrderSide.BID, 60_000.0 + i, 1.0), System.nanoTime());
+                com.match.application.engine.TestEngines.accept(engine, MARKET_ID, Engine.CMD_CREATE, limitCmd(100L + i, OrderSide.BID, 60_000.0 + i, 1.0), System.nanoTime());
             }
             waitForEvents();
             handler.events.clear();
 
             // One more bid cannot rest (pool exhausted) -> REJECTED, never phantom NEW.
-            engine.acceptOrder(MARKET_ID, Engine.CMD_CREATE, limitCmd(200L, OrderSide.BID, 60_010.0, 1.0), System.nanoTime());
+            com.match.application.engine.TestEngines.accept(engine, MARKET_ID, Engine.CMD_CREATE, limitCmd(200L, OrderSide.BID, 60_010.0, 1.0), System.nanoTime());
             waitForEvents();
 
             List<CapturedEvent> statuses = findByType(PublishEventType.ORDER_STATUS_UPDATE);
@@ -381,7 +384,7 @@ public class EnginePublisherIntegrationTest {
 
     @Test
     public void limitMakerOutOfRangePublishesRejected() throws Exception {
-        engine.acceptOrder(MARKET_ID, Engine.CMD_CREATE, limitMakerCmd(100L, OrderSide.BID, 200_000.0, 1.0), System.nanoTime());
+        com.match.application.engine.TestEngines.accept(engine, MARKET_ID, Engine.CMD_CREATE, limitMakerCmd(100L, OrderSide.BID, 200_000.0, 1.0), System.nanoTime());
         waitForEvents();
 
         List<CapturedEvent> statuses = findByType(PublishEventType.ORDER_STATUS_UPDATE);
@@ -397,19 +400,22 @@ public class EnginePublisherIntegrationTest {
         // The 64-orders-per-level cap is a direct-index-book behavior; pin to that impl.
         Engine engine = engineWith("direct");
         // Construct the edge state directly: a resting ask at $61,000 AND a full
-        // bid level at $61,000 (reachable in production via snapshot restore).
+        // bid level at $61,000 (reachable in production via snapshot restore). Every resting
+        // leg is mapped in the omsMap, as a restore requires (R11 bijection).
         var market = engine.getEngine(MARKET_ID);
         market.addOrderNoMatch(900L, 900L, false, FixedPoint.fromDouble(61_000.0), FixedPoint.fromDouble(0.5));
+        engine.legIndex().put(900L, 900L);
         for (int i = 0; i < 64; i++) {
             market.addOrderNoMatch(1000L + i, 1000L + i, true,
                 FixedPoint.fromDouble(61_000.0), FixedPoint.fromDouble(1.0));
+            engine.legIndex().put(1000L + i, 1000L + i);
         }
         handler.events.clear();
 
         // Taker buy 1.0 at $61,000: fills 0.5 against the ask, remainder cannot
         // rest (level full). Must be terminal CANCELLED with the fill reported —
         // not PARTIALLY_FILLED implying an open order that doesn't exist.
-        engine.acceptOrder(MARKET_ID, Engine.CMD_CREATE, limitCmd(200L, OrderSide.BID, 61_000.0, 1.0), System.nanoTime());
+        com.match.application.engine.TestEngines.accept(engine, MARKET_ID, Engine.CMD_CREATE, limitCmd(200L, OrderSide.BID, 61_000.0, 1.0), System.nanoTime());
         waitForEvents();
 
         List<CapturedEvent> statuses = findByType(PublishEventType.ORDER_STATUS_UPDATE);
@@ -428,7 +434,7 @@ public class EnginePublisherIntegrationTest {
     @Test
     public void updateToInvalidPriceRejectedAndKeepsOriginalOrder() throws Exception {
         // Place a valid bid
-        engine.acceptOrder(MARKET_ID, Engine.CMD_CREATE, limitCmd(100L, OrderSide.BID, 60_000.0, 1.0), System.nanoTime());
+        com.match.application.engine.TestEngines.accept(engine, MARKET_ID, Engine.CMD_CREATE, limitCmd(100L, OrderSide.BID, 60_000.0, 1.0), System.nanoTime());
         waitForEvents();
         long orderId = engine.getOrderIdGenerator() - 1;
         handler.events.clear();
@@ -440,7 +446,7 @@ public class EnginePublisherIntegrationTest {
         cmd.setOrderSide(OrderSide.BID);
         cmd.setPrice(FixedPoint.fromDouble(60_000.50));
         cmd.setQuantity(FixedPoint.fromDouble(2.0));
-        engine.acceptOrder(MARKET_ID, Engine.CMD_UPDATE, cmd, System.nanoTime());
+        com.match.application.engine.TestEngines.accept(engine, MARKET_ID, Engine.CMD_UPDATE, cmd, System.nanoTime());
         waitForEvents();
 
         List<CapturedEvent> statuses = findByType(PublishEventType.ORDER_STATUS_UPDATE);
@@ -464,7 +470,7 @@ public class EnginePublisherIntegrationTest {
     @Test
     public void offTickRejectCarriesPriceOffTickReason() throws Exception {
         // BTC tick is $1; $60,000.50 is off-tick -> REJECTED with PRICE_OFF_TICK on the wire.
-        engine.acceptOrder(MARKET_ID, Engine.CMD_CREATE, limitCmd(100L, OrderSide.BID, 60_000.50, 1.0), System.nanoTime());
+        com.match.application.engine.TestEngines.accept(engine, MARKET_ID, Engine.CMD_CREATE, limitCmd(100L, OrderSide.BID, 60_000.50, 1.0), System.nanoTime());
         waitForEvents();
 
         CapturedEvent s = firstStatus();
@@ -476,7 +482,7 @@ public class EnginePublisherIntegrationTest {
     @Test
     public void outOfRangeRejectCarriesPriceOutOfRangeReason() throws Exception {
         // BTC range is $50K-$150K; $200K is out of range.
-        engine.acceptOrder(MARKET_ID, Engine.CMD_CREATE, limitCmd(100L, OrderSide.BID, 200_000.0, 1.0), System.nanoTime());
+        com.match.application.engine.TestEngines.accept(engine, MARKET_ID, Engine.CMD_CREATE, limitCmd(100L, OrderSide.BID, 200_000.0, 1.0), System.nanoTime());
         waitForEvents();
 
         CapturedEvent s = firstStatus();
@@ -488,11 +494,11 @@ public class EnginePublisherIntegrationTest {
     @Test
     public void limitMakerWouldCrossCarriesWouldCrossReason() throws Exception {
         // Resting ask at 60000; a LIMIT_MAKER bid at 60000 would cross -> REJECTED with WOULD_CROSS.
-        engine.acceptOrder(MARKET_ID, Engine.CMD_CREATE, limitCmd(100L, OrderSide.ASK, 60000.0, 1.0), System.nanoTime());
+        com.match.application.engine.TestEngines.accept(engine, MARKET_ID, Engine.CMD_CREATE, limitCmd(100L, OrderSide.ASK, 60000.0, 1.0), System.nanoTime());
         waitForEvents();
         handler.events.clear();
 
-        engine.acceptOrder(MARKET_ID, Engine.CMD_CREATE, limitMakerCmd(200L, OrderSide.BID, 60000.0, 1.0), System.nanoTime());
+        com.match.application.engine.TestEngines.accept(engine, MARKET_ID, Engine.CMD_CREATE, limitMakerCmd(200L, OrderSide.BID, 60000.0, 1.0), System.nanoTime());
         waitForEvents();
 
         CapturedEvent s = firstStatus();
@@ -504,7 +510,7 @@ public class EnginePublisherIntegrationTest {
     @Test
     public void marketOrderNoLiquidityCarriesNoLiquidityReason() throws Exception {
         // Market buy on an empty book -> REJECTED with NO_LIQUIDITY.
-        engine.acceptOrder(MARKET_ID, Engine.CMD_CREATE, marketBuyCmd(200L, 60000.0), System.nanoTime());
+        com.match.application.engine.TestEngines.accept(engine, MARKET_ID, Engine.CMD_CREATE, marketBuyCmd(200L, 60000.0), System.nanoTime());
         waitForEvents();
 
         CapturedEvent s = firstStatus();
@@ -516,7 +522,7 @@ public class EnginePublisherIntegrationTest {
     @Test
     public void acceptedStatusCarriesNoneReason() throws Exception {
         // A plain resting NEW is not a reject: reason must be NONE (0), not a stale code.
-        engine.acceptOrder(MARKET_ID, Engine.CMD_CREATE, limitCmd(100L, OrderSide.BID, 60000.0, 1.0), System.nanoTime());
+        com.match.application.engine.TestEngines.accept(engine, MARKET_ID, Engine.CMD_CREATE, limitCmd(100L, OrderSide.BID, 60000.0, 1.0), System.nanoTime());
         waitForEvents();
 
         CapturedEvent s = firstStatus();
@@ -530,7 +536,7 @@ public class EnginePublisherIntegrationTest {
         // Create a fresh engine without publisher
         Engine bareEngine = com.match.application.engine.TestEngines.withCompiledMarkets();
         // Should not throw even without publisher
-        bareEngine.acceptOrder(MARKET_ID, Engine.CMD_CREATE, limitCmd(100L, OrderSide.BID, 60000.0, 1.0), System.nanoTime());
+        com.match.application.engine.TestEngines.accept(bareEngine, MARKET_ID, Engine.CMD_CREATE, limitCmd(100L, OrderSide.BID, 60000.0, 1.0), System.nanoTime());
     }
 
     // ==================== Test Handler ====================
@@ -547,14 +553,14 @@ public class EnginePublisherIntegrationTest {
     private void makerFilledCase(Engine e) throws Exception {
         CreateOrderCommand maker = limitCmd(100L, OrderSide.ASK, 60000.0, 1.0);
         maker.setOmsOrderId(111L);
-        e.acceptOrder(MARKET_ID, Engine.CMD_CREATE, maker, System.nanoTime());
+        com.match.application.engine.TestEngines.accept(e, MARKET_ID, Engine.CMD_CREATE, maker, System.nanoTime());
         waitForEvents();
         long makerOrderId = firstStatusOrderId();
         handler.events.clear();
 
         CreateOrderCommand taker = limitCmd(200L, OrderSide.BID, 60000.0, 1.0);
         taker.setOmsOrderId(222L);
-        e.acceptOrder(MARKET_ID, Engine.CMD_CREATE, taker, System.nanoTime());
+        com.match.application.engine.TestEngines.accept(e, MARKET_ID, Engine.CMD_CREATE, taker, System.nanoTime());
         waitForEvents();
 
         boolean makerFilled = false;
@@ -584,12 +590,12 @@ public class EnginePublisherIntegrationTest {
     public void partiallyConsumedMakerGetsNoStatus() throws Exception {
         CreateOrderCommand maker = limitCmd(100L, OrderSide.ASK, 60000.0, 2.0);
         maker.setOmsOrderId(111L);
-        engine.acceptOrder(MARKET_ID, Engine.CMD_CREATE, maker, System.nanoTime());
+        com.match.application.engine.TestEngines.accept(engine, MARKET_ID, Engine.CMD_CREATE, maker, System.nanoTime());
         waitForEvents();
         long makerOrderId = firstStatusOrderId();
         handler.events.clear();
 
-        engine.acceptOrder(MARKET_ID, Engine.CMD_CREATE, limitCmd(200L, OrderSide.BID, 60000.0, 1.0), System.nanoTime());
+        com.match.application.engine.TestEngines.accept(engine, MARKET_ID, Engine.CMD_CREATE, limitCmd(200L, OrderSide.BID, 60000.0, 1.0), System.nanoTime());
         waitForEvents();
 
         for (CapturedEvent ev : findByType(PublishEventType.ORDER_STATUS_UPDATE)) {
@@ -597,7 +603,7 @@ public class EnginePublisherIntegrationTest {
                 makerOrderId, ev.orderId);
         }
         // the maker's terminal arrives when the remainder is consumed
-        engine.acceptOrder(MARKET_ID, Engine.CMD_CREATE, limitCmd(201L, OrderSide.BID, 60000.0, 1.0), System.nanoTime());
+        com.match.application.engine.TestEngines.accept(engine, MARKET_ID, Engine.CMD_CREATE, limitCmd(201L, OrderSide.BID, 60000.0, 1.0), System.nanoTime());
         waitForEvents();
         boolean makerFilled = false;
         for (CapturedEvent ev : findByType(PublishEventType.ORDER_STATUS_UPDATE)) {
@@ -613,7 +619,7 @@ public class EnginePublisherIntegrationTest {
         try {
             CreateOrderCommand create = limitCmd(100L, OrderSide.BID, 59000.0, 1.0);
             create.setOmsOrderId(333L);
-            engine.acceptOrder(MARKET_ID, Engine.CMD_CREATE, create, System.nanoTime());
+            com.match.application.engine.TestEngines.accept(engine, MARKET_ID, Engine.CMD_CREATE, create, System.nanoTime());
             waitForEvents();
             long oldOrderId = firstStatusOrderId();
             handler.events.clear();
@@ -625,7 +631,7 @@ public class EnginePublisherIntegrationTest {
             upd.setOrderType(OrderType.LIMIT);
             upd.setPrice(FixedPoint.fromDouble(58000.0));
             upd.setQuantity(FixedPoint.fromDouble(1.0));
-            engine.acceptOrder(MARKET_ID, Engine.CMD_UPDATE, upd, System.nanoTime());
+            com.match.application.engine.TestEngines.accept(engine, MARKET_ID, Engine.CMD_UPDATE, upd, System.nanoTime());
             waitForEvents();
 
             boolean sawWireCancel = false;
@@ -640,7 +646,7 @@ public class EnginePublisherIntegrationTest {
                 + "replacement's omsOrderId and would strip the order's core hold",
                 0, journal.appendedTerminals());
 
-            engine.acceptOrder(MARKET_ID, Engine.CMD_CANCEL, cancelCmd(100L, newOrderId), System.nanoTime());
+            com.match.application.engine.TestEngines.accept(engine, MARKET_ID, Engine.CMD_CANCEL, cancelCmd(100L, newOrderId), System.nanoTime());
             waitForEvents();
             assertEquals("a real cancel is a money event and must journal its terminal",
                 1, journal.appendedTerminals());

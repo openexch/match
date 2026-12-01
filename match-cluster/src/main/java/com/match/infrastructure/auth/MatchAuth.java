@@ -10,8 +10,8 @@ import com.openexchange.cluster.auth.ClusterSessionClass;
 /**
  * The matching engine's use of the shared cluster-kit v1 authority. Every session authenticates
  * against the node-local key table ({@code ME_AUTH_KEYS} / {@code -Dmatch.auth.keys}); ME clients present
- * {@code ME_AUTH_CREDENTIAL} / {@code -Dmatch.auth.credential}. Classes: GATEWAY (market data, sends no ingress
- * at behaviour 2), FORWARDER (the durable lane), ADMIN (EngineConfig, operator reads) and REPLICA (the backup:
+ * {@code ME_AUTH_CREDENTIAL} / {@code -Dmatch.auth.credential}. Classes: GATEWAY (market data, sends no order
+ * ingress), FORWARDER (the durable lane), ADMIN (EngineConfig, operator reads) and REPLICA (the backup:
  * BackupQuery and nothing else). The ME has no user scope: every key is {@code users=*} and an id
  * list fails the load (ownership is derived from the book).
  *

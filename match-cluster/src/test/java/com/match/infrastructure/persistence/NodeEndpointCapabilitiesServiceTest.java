@@ -62,7 +62,7 @@ public class NodeEndpointCapabilitiesServiceTest {
         s.buildInfo = new BuildInfo("1.2.3-test", "abc1234");
         try {
             s.onStart(c, null);
-            final String constant = " compat=g2.0 wire=9-13 behaviors=1,2 layouts=3,4";
+            final String constant = " compat=g2.0 wire=9-13 behaviors=2 layouts=4";
             for (final String path : new String[] {"/health", "/ready"}) {
                 final String b = body(port, path).strip();
                 final int build = b.indexOf(" version=1.2.3-test build=abc1234");
@@ -80,7 +80,7 @@ public class NodeEndpointCapabilitiesServiceTest {
             final String metrics = body(port, "/metrics");
             for (final String g : new String[] {"match_member_compat_generation 2", "match_member_compat_level 0",
                     "match_supported_min_wire_version 9", "match_supported_max_wire_version 13",
-                    "match_supported_behavior_versions 3"}) {
+                    "match_supported_behavior_versions 2"}) {
                 assertTrue(g + " in " + metrics, metrics.contains("\n" + g + "\n"));
             }
             assertTrue("the launch-mode gauge is gone", !metrics.contains("match_engine_from_config"));

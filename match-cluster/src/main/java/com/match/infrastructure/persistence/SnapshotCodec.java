@@ -35,32 +35,30 @@ import java.util.Arrays;
  *   repeat omsMapCount:           // written in ASCENDING orderId order for cross-replica determinism
  *     [orderId : long][omsOrderId : long]
  *   [engineConfigPresent : byte = 1]   // EngineConfig; the WHOLE block below is written ONLY when a
- *     [configVersion : long]           // config is recorded. With no config NOTHING is appended —
- *     [impl : byte]                    // a config-less snapshot stays bit-for-bit identical to
- *     [bookCapacity : int]             // today's (the red line). Deserialize is trailing-
- *     [maxMatchesPerOrder : int]       // tolerant: clean EOF where this block would start = no
- *     [maxOrdersPerLevel : int]        // config (legacy snapshot), NOT an error.
- *     [numConfigMarkets : int]         // impl byte: 0=array, 1=direct (EngineImpl wire values).
- *     repeat numConfigMarkets:         // markets in ASCENDING marketId order (the normalized form).
+ *     [configVersion : long]           // config is recorded (after the genesis). Before the genesis
+ *     [impl : byte]                    // the payload ends after the omsMap section (then the time
+ *     [bookCapacity : int]             // trailer), and the image must be virgin.
+ *     [maxMatchesPerOrder : int]       // impl byte: 0=array, 1=direct (EngineImpl wire values).
+ *     [maxOrdersPerLevel : int]        // markets in ASCENDING marketId order (the normalized form).
+ *     [numConfigMarkets : int]
+ *     repeat numConfigMarkets:
  *       [marketId : int][symbol : 16 bytes ASCII, NUL-padded]
  *       [minPrice : long][maxPrice : long][tickSize : long]
- * </pre>
- *
- *   [identity marker      : byte = 3]  // ONLY when the recorded behaviorVersion >= 2,
- *     [identityBlockVersion : int = 1]  // immediately after the config block and BEFORE the
- *     [behaviorVersion      : int]      // ledger block (the ledger read consumes to the payload
- *     [commandLedgerCapacity: int]      // end). uint32 values: low 32 bits written, read
- *     [maxWireVersion       : int]      // unsigned. 41 bytes. An image carrying it is ALWAYS
- *     [genesisId            : long]     // wrapped in the durable envelope; with an empty ledger
- *     [meEpoch              : long]     // no marker-2 block follows (the payload ends here).
+ *   [identity marker      : byte = 3]  // ALWAYS with the config block, immediately after it and
+ *     [identityBlockVersion : int = 1]  // BEFORE the ledger block (the ledger read consumes to the
+ *     [behaviorVersion      : int]      // blocks' end). uint32 values: low 32 bits written, read
+ *     [commandLedgerCapacity: int]      // unsigned. 41 bytes.
+ *     [maxWireVersion       : int]
+ *     [genesisId            : long]
+ *     [meEpoch              : long]
  *     [nextJournalSeq       : long]
- *   [ledger marker : byte = 2] ...     // DurableCommandLedger v1, at behaviour 1 ALWAYS, 0 entries allowed
+ *   [ledger marker : byte = 4] ...     // DurableCommandLedgerV2, ALWAYS with the config block (empty too)
  * </pre>
  *
  * <p><b>Note for future tails:</b> every optional block starts with a distinct marker byte:
- * 1 config, 3 identity, 2 ledger v1, 4 ledger v2.</p>
+ * 1 config, 3 identity, 4 ledger v2 (2 was the retired ledger v1).</p>
  *
- * <p><b>Time trailer (envelopes 3 and 4).</b> The payload ends, after the ledger block, with</p>
+ * <p><b>Time trailer.</b> The payload ends, after the ledger block, with</p>
  * <pre>
  *   repeat numBookClocks:              // one per market engine, ASCENDING marketId
  *     [marketId : int][bookVersion : long][bookTime : long]
@@ -69,28 +67,33 @@ import java.util.Arrays;
  * </pre>
  * <p>read from the end backwards ({@link #timeTrailerLength}). A book clock is the market's book version and book
  * cluster time ({@link MatchingEngine#getBookVersion()}, {@link MatchingEngine#getBookTime()}), so a restored
- * member publishes a quiet market with the version and time a member that never restarted publishes. Envelope 3
- * is the envelope-1 body plus the trailer (behaviour 1), envelope 4 the envelope-2 body plus the trailer
- * (behaviour 2). Envelopes 1 and 2 are retired (a clean genesis): an image without the trailer cannot restore a
- * member that clamps and labels its books like the others.</p>
+ * member publishes a quiet market with the version and time a member that never restarted publishes.</p>
  *
- * <p><b>Behaviour 2:</b> at a recorded behaviour >= 2 the image is ALWAYS envelope
- * version 4 and its payload is the positional body (omsMap section included), the config block,
- * the identity block, the ledger v2 block (marker 4, also when empty) and the log time, nothing else.
- * Behaviour 1 is envelope version 3 with the v1 ledger block and the log time, ALWAYS (also with 0 entries and
- * before any config, so no bare image is written and the reader refuses one). The
- * reader accepts envelope 3 only without markers 3 and 4, and envelope 4 only with 1, 3, 4 in that
- * order, and then checks R1-R11 (R11: the omsMap keys and the resting legs are in bijection).</p>
+ * <p><b>One layout, envelope 4.</b> This build runs behaviour 2 only, so every image is envelope version 4: the
+ * positional body (omsMap section included), then, once a config is recorded, the config block, the identity block
+ * and the ledger v2 block (marker 4, also when empty), then the time trailer. Before the genesis the image is the
+ * body and the trailer only, and it must be virgin (no market, no order, an empty omsMap, both id generators at 1,
+ * no book clock); the log time and the timer counter may have moved. The reader checks R1-R11 (R11: the omsMap
+ * keys and the resting legs are in bijection). Envelopes 1 to 3 are retired: envelope 3 was the behaviour-1 layout
+ * (ledger v1), so an image claiming behaviour 1 is refused by its envelope version before anything is decoded, and
+ * an identity block naming behaviour 1 is refused before anything is installed.</p>
  *
  * <pre>
  *   Durable envelope (always; a payload without it is refused):
- *   [DURABLE_MAGIC : long][envelope version : int = 3 | 4][payload length : int][CRC32C : int][payload]</pre>
+ *   [DURABLE_MAGIC : long][envelope version : int = 4][payload length : int][CRC32C : int][payload]</pre>
  *
  * <p><b>Layouts.</b> The envelope version names the image's layout. {@link #LAYOUTS} is the set this build
- * carries: it reads the current layout and the one before it and refuses every other version by name. The
- * layout it WRITES is the one the recorded behaviour version maps to (no recorded config counts as behaviour
- * 1), never a property of the jar, so members running different builds at one log position write identical
- * bytes. An image whose envelope version is not the one its own recorded behaviour writes is refused.</p>
+ * carries; it refuses every other version by name. The layout it WRITES is the one the recorded behaviour version
+ * maps to (the current layout before the genesis), never a property of the jar, so members running different builds
+ * at one log position write identical bytes. An image whose envelope version is not the one its own recorded
+ * behaviour writes is refused.</p>
+ *
+ * <p><b>Parse, then install.</b> The reader decodes and checks the whole image before it touches the engine, which
+ * must be fresh (virgin): the envelope, the blocks R1-R10, then the books filled into engines built from the
+ * recorded config apart from the target (a market the config does not carry, an order a book refuses, the omsMap /
+ * resting-leg bijection R11, the book clocks). Any refusal leaves the engine untouched; once the install starts
+ * nothing refuses the image. The service's node-local check (supported behaviour, wire ceiling) runs after the
+ * install: the image is valid, the jar cannot run it, so the node fails fast and never serves.</p>
  *
  * <p>All scalars use the buffer's native byte order (Agrona default), identical to the
  * historical inline encode/decode.</p>
@@ -107,13 +110,16 @@ public final class SnapshotCodec {
     static final int IDENTITY_BLOCK_VERSION = 1;
     /** Marker + version + 3 ints + 3 longs. */
     static final int IDENTITY_BLOCK_LENGTH = 1 + 4 + 4 + 4 + 4 + 8 + 8 + 8;
-    /** Retired envelope versions: 1 = behaviour 1 (ledger v1), 2 = behaviour >= 2 (ledger v2), no log time. */
+    /**
+     * Retired envelope versions: 1 = behaviour 1 (ledger v1), 2 = behaviour >= 2 (ledger v2), both without the
+     * log time; 3 = the envelope-1 body + log time (behaviour 1, retired with it).
+     */
     static final int ENVELOPE_V1 = 1;
     static final int ENVELOPE_V2 = 2;
-    /** Envelope versions this build writes: 3 = the envelope-1 body + log time, 4 = the envelope-2 body + log time. */
     static final int ENVELOPE_V3 = 3;
+    /** The envelope version this build writes and reads: the envelope-2 body + the time trailer. */
     static final int ENVELOPE_V4 = 4;
-    /** The log time, the last field of an envelope-3 or envelope-4 payload. */
+    /** The log time, the last field of an envelope-4 payload. */
     static final int LOG_TIME_LENGTH = 8;
     /** The fixed end of the time trailer: the book clock count and the log time. */
     static final int TIME_TRAILER_FIXED_LENGTH = 4 + LOG_TIME_LENGTH;
@@ -152,14 +158,14 @@ public final class SnapshotCodec {
     }
 
     /**
-     * The layouts this build carries: envelope 4 is written from behaviour 2 on, envelope 3 at behaviour 1. Both
-     * carry the log time; envelopes 1 and 2 (the same bodies without it) are retired at this clean genesis. A next
-     * layout joins as the current one with the behaviour version that adopts it; envelope 4 then becomes the
-     * previous one and envelope 3 is retired.
+     * The layouts this build carries: envelope 4, written from behaviour 2 on (and before the genesis). Envelope 3
+     * (the behaviour-1 layout) and envelopes 1 and 2 (the bodies without the log time) are retired at this clean
+     * genesis. A next layout joins as the current one with the behaviour version that adopts it; envelope 4 then
+     * becomes the previous one.
      */
     public static final SnapshotLayouts<Layout> LAYOUTS = SnapshotLayouts.<Layout>of("matching snapshot")
             .current(ENVELOPE_V4, ENVELOPE_V4, 2L, envelope(ENVELOPE_V4))
-            .previous(ENVELOPE_V3, ENVELOPE_V3, 1L, envelope(ENVELOPE_V3))
+            .retired(ENVELOPE_V3, ENVELOPE_V3)
             .retired(ENVELOPE_V2, ENVELOPE_V2)
             .retired(ENVELOPE_V1, ENVELOPE_V1)
             .build();
@@ -167,11 +173,10 @@ public final class SnapshotCodec {
     private SnapshotCodec() {
     }
 
-    /** The behaviour version that decides the layout: the recorded one, or 1 while no config is recorded. */
-    static long recordedBehavior(final Engine engine) {
+    /** The layout an engine's image is written in: its recorded behaviour's, the current one before the genesis. */
+    static SnapshotLayouts.Layout<Layout> layoutFor(final SnapshotLayouts<Layout> layouts, final Engine engine) {
         final com.match.application.engine.EngineConfigState config = engine.getEngineConfig();
-        return config == null ? com.match.application.engine.EngineConfigState.DEFAULT_BEHAVIOR_VERSION
-                : config.behaviorVersion;
+        return config == null ? layouts.current() : layouts.writtenBy(config.behaviorVersion);
     }
 
     /**
@@ -219,14 +224,15 @@ public final class SnapshotCodec {
         public final long timerCorrelationId;
         /** False for pre-match#25 snapshots that don't carry the trailing timer counter. */
         public final boolean timerCorrelationIdPresent;
-        /** Orders that could NOT be restored (geometry mismatch / unknown market) — state loss; callers must log. */
+        /** Orders a book could not restore. Always 0 for a returned image: such an order refuses the whole image
+         *  (R11) before anything is installed. */
         public final int rejectedOrders;
         /** Bytes consumed from the payload (for diagnostics). */
         public final int bytesConsumed;
         /** Slice C: true when the snapshot carried an engineConfig block (already restored into
          *  the engine — {@code engine.getEngineConfig()}). False for legacy/config-less snapshots. */
         public final boolean engineConfigPresent;
-        /** True when the image carried the identity block (recorded behaviour >= 2); the
+        /** True when the image carried the identity block (always with a config); the
          *  identity is then already bound on {@code engine.meIdentity()}. */
         public final boolean identityPresent;
 
@@ -262,11 +268,11 @@ public final class SnapshotCodec {
 
     /**
      * {@link #serialize(Engine, long, MutableDirectBuffer)} against a given set of layouts: the layout written is
-     * the one the engine's recorded behaviour version maps to.
+     * the one the engine's recorded behaviour version maps to (the current one before the genesis).
      */
     public static int serialize(SnapshotLayouts<Layout> layouts, Engine engine, long timerCorrelationId,
                                 MutableDirectBuffer dst) {
-        return layouts.writtenBy(recordedBehavior(engine)).codec().write(engine, timerCorrelationId, dst);
+        return layoutFor(layouts, engine).codec().write(engine, timerCorrelationId, dst);
     }
 
     private static int serializeEnvelope(Engine engine, long timerCorrelationId, MutableDirectBuffer dst,
@@ -287,13 +293,14 @@ public final class SnapshotCodec {
         // Iterate exactly as the historical inline encoder did — market order is part of the
         // byte format and must stay stable for byte-identical snapshots.
         //
-        // This is safe only because Engine's constructor puts every MarketConfig.ALL_MARKETS entry in,
-        // in that fixed order, and nothing is ever removed: the table layout is therefore the same on a
-        // node that replayed from genesis and one that restored a snapshot. Make markets lazily created,
-        // dynamically listed, or removable and that stops holding — the snapshot bytes would start
-        // depending on the order markets were first traded, and comparing two nodes' snapshots would
-        // report divergence on books that agree. Sort by marketId here if that day comes. (The core
-        // had exactly this defect in its account/hold maps; see BalanceSnapshotCodec.)
+        // This is safe only because the engines are installed from the recorded config, in its normalized
+        // (marketId-ascending) order, by the genesis and by a restore alike (Engine.installEngines), and
+        // nothing is ever removed: the table layout is therefore the same on a node that replayed from the
+        // genesis and one that restored a snapshot. Make markets lazily created, dynamically listed, or
+        // removable and that stops holding — the snapshot bytes would start depending on the order markets
+        // were first traded, and comparing two nodes' snapshots would report divergence on books that agree.
+        // Sort by marketId here if that day comes. (The core had exactly this defect in its account/hold
+        // maps; see BalanceSnapshotCodec.)
         final Int2ObjectHashMap<MatchingEngine>.KeyIterator keyIt = engines.keySet().iterator();
         while (keyIt.hasNext()) {
             final int marketId = keyIt.nextInt();
@@ -347,11 +354,13 @@ public final class SnapshotCodec {
             pos += 8;
         }
 
-        // Slice C: the engineConfig block — appended ONLY when a config is recorded. With no
-        // config, NOTHING is written here, so a config-less snapshot is bit-for-bit identical to
-        // the pre-EngineConfig format (the red line: no EngineConfig in the log = identical behavior).
+        // Slice C: the engineConfig block — appended ONLY when a config is recorded. Before the
+        // genesis NOTHING is written here (the image is the virgin body and the trailer).
         // Markets are already normalized (marketId-ascending) in EngineConfigState, so these
         // bytes are deterministic across replicas and across serialize passes.
+        if (envelopeVersion != ENVELOPE_V4) {
+            throw new IllegalStateException("[SNAPSHOT] this build writes envelope 4 only, not " + envelopeVersion);
+        }
         final com.match.application.engine.EngineConfigState config = engine.getEngineConfig();
         if (config != null) {
             dst.putByte(pos, (byte) 1);
@@ -382,15 +391,8 @@ public final class SnapshotCodec {
             }
         }
 
-        // The identity block, only at a recorded behaviour >= 2 (a behaviour-1 image is
-        // byte-identical to the original serializer). It forces the envelope, so an older jar meets byte 3
-        // where it expects the ledger marker and fails closed ("Durable snapshot ledger missing").
-        final boolean identityBlock = config != null && config.behaviorVersion >= 2;
-        if (envelopeVersion != (identityBlock ? ENVELOPE_V4 : ENVELOPE_V3)) {
-            throw new IllegalStateException("[SNAPSHOT] the envelope-" + envelopeVersion + " writer was handed a behaviour-"
-                    + recordedBehavior(engine) + " engine: refusing to write a snapshot");
-        }
-        if (identityBlock) {
+        // The identity block, always with the config block.
+        if (config != null) {
             final com.match.application.engine.MeIdentity identity = engine.meIdentity();
             dst.putByte(pos, IDENTITY_MARKER);
             pos += 1;
@@ -410,24 +412,20 @@ public final class SnapshotCodec {
             pos += 8;
         }
 
-        if (identityBlock) {
-            // The ledger v2 block, always (empty too), and envelope 4.
+        if (config != null) {
+            // The ledger v2 block, always with the config (empty too).
             final com.match.application.engine.DurableCommandLedgerV2 ledger = engine.ledgerV2();
             if (ledger == null) {
                 throw new IllegalStateException("[SNAPSHOT] behaviour " + config.behaviorVersion
                         + " engine without a ledger v2: refusing to write a snapshot");
             }
-            if (engine.commandLedger().size() > 0) {
-                throw new IllegalStateException("[SNAPSHOT] behaviour " + config.behaviorVersion
-                        + " engine holds " + engine.commandLedger().size() + " ledger v1 entries");
-            }
             pos = ledger.write(dst, pos);
-        } else {
-            // The v1 ledger block is ALWAYS written at behaviour 1 (0 entries included),
-            // and so is the envelope: a bare image is never written, so the reader can refuse one.
-            pos = engine.commandLedger().write(dst, pos);
+        } else if (!engine.isVirgin()) {
+            // Before the genesis nothing moves but the log time and the timer counter.
+            throw new IllegalStateException("[SNAPSHOT] an engine without a recorded config holds state: refusing to"
+                    + " write a snapshot");
         }
-        // The time trailer ends the payload (envelopes 3 and 4): the book clocks, their count, the log time.
+        // The time trailer ends the payload: the book clocks, their count, the log time.
         pos = writeBookClocks(engine, dst, pos);
         dst.putLong(pos, engine.logTime());
         pos += LOG_TIME_LENGTH;
@@ -477,9 +475,15 @@ public final class SnapshotCodec {
                     + "): refusing a bare or foreign snapshot image");
         }
         final int envelopeVersion = src.getInt(offset + ENVELOPE_VERSION_OFFSET);
-        final Decoded decoded = layouts.readerFor(envelopeVersion).codec().read(src, offset, length, engine);
+        final SnapshotLayouts.Layout<Layout> carried = layouts.readerFor(envelopeVersion);
+        final Decoded decoded = carried.codec().read(src, offset, length, engine);
         // the behaviour version the image itself recorded decides which layout it had to be written in
-        layouts.requireWrittenBy(envelopeVersion, recordedBehavior(engine));
+        if (carried != layoutFor(layouts, engine)) {
+            throw new IllegalStateException("matching snapshot layout v" + carried.version() + " does not belong to "
+                    + (engine.getEngineConfig() == null ? "an image before the genesis, which is written in v"
+                    + layouts.current().version() : "behaviour " + engine.getEngineConfig().behaviorVersion
+                    + ", which writes v" + layoutFor(layouts, engine).version()));
+        }
         return decoded;
     }
 
@@ -494,22 +498,28 @@ public final class SnapshotCodec {
             throw new IllegalStateException("snapshot envelope magic missing (length=" + length
                     + "): refusing a bare or foreign snapshot image");
         }
-        final boolean durableEnvelope = true;
-        // Envelope 4 = a behaviour >= 2 image (ledger v2, R1-R11); envelope 3 = behaviour 1 (ledger v1).
-        final boolean envelopeV2 = durableEnvelope && src.getInt(offset + 8) == ENVELOPE_V4;
-        if (durableEnvelope) {
-            final int envelopeVersion = src.getInt(offset + 8);
-            if (envelopeVersion != expectedEnvelopeVersion || src.getInt(offset+12)!=length-20)
-                throw new IllegalStateException("Unsupported/truncated durable snapshot");
+        final int envelopeVersion = src.getInt(offset + ENVELOPE_VERSION_OFFSET);
+        if (envelopeVersion != expectedEnvelopeVersion || envelopeVersion != ENVELOPE_V4
+                || src.getInt(offset + ENVELOPE_LENGTH_OFFSET) != length - ENVELOPE_HEADER_LENGTH)
+            throw new IllegalStateException("Unsupported/truncated durable snapshot");
+        {
             byte[] payload = new byte[length-20]; src.getBytes(offset+20,payload);
             var crc = new java.util.zip.CRC32C(); crc.update(payload,0,payload.length);
             if ((int)crc.getValue()!=src.getInt(offset+ENVELOPE_CRC_OFFSET)) throw new IllegalStateException("Corrupt durable snapshot");
-            offset+=20; length-=20;
+        }
+        offset += ENVELOPE_HEADER_LENGTH;
+        length -= ENVELOPE_HEADER_LENGTH;
+        // The engine is restored only into a fresh one: nothing it holds can survive or mix with the image.
+        if (!engine.isVirgin()) {
+            throw new IllegalStateException("[SNAPSHOT] restore needs a fresh engine (no config, no engines, no ledger,"
+                    + " unbound identity, initial id generators, empty omsMap)");
         }
         if (length < TIME_TRAILER_FIXED_LENGTH) {
             throw new IllegalStateException("[SNAPSHOT] envelope " + expectedEnvelopeVersion + " payload of " + length
                     + " bytes has no time trailer (corrupt snapshot)");
         }
+
+        // ---- parse (the engine is not touched) ----
         // The time trailer, read from the end; every block before it ends at `end`.
         final long logTime = src.getLong(offset + length - LOG_TIME_LENGTH);
         final int bookClockCount = src.getInt(offset + length - TIME_TRAILER_FIXED_LENGTH);
@@ -523,41 +533,19 @@ public final class SnapshotCodec {
 
         final long orderIdGen = src.getLong(pos);
         pos += 8;
-        engine.setOrderIdGenerator(orderIdGen);
-
         final long tradeIdGen = src.getLong(pos);
         pos += 8;
-        engine.setTradeIdGenerator(tradeIdGen);
-
         final int numMarkets = src.getInt(pos);
         pos += 4;
 
-        // Slice C: on a config-mode node the engine map is EMPTY here — its engines can only be
-        // built from the engineConfig block, which sits AFTER the market books in the byte
-        // layout. Park each market's book arrays and restore them once the config has rebuilt
-        // the engines. On a legacy node (engines exist) parking never happens and an unknown
-        // market keeps today's exact skip behavior.
-        final boolean enginesWereEmpty = !engine.hasEngines();
-        final java.util.ArrayList<long[][]> parkedBooks = new java.util.ArrayList<>(); // {bid, ask}
-        final java.util.ArrayList<Integer> parkedMarketIds = new java.util.ArrayList<>();
-
-        int rejected = 0;
+        // Each market's book arrays, restored once the config has built the engines (the config block sits
+        // AFTER the market books in the byte layout).
+        final int[] bookMarketIds = new int[Math.max(0, numMarkets)];
+        final long[][] bookBids = new long[bookMarketIds.length][];
+        final long[][] bookAsks = new long[bookMarketIds.length][];
         for (int m = 0; m < numMarkets; m++) {
-            final int marketId = src.getInt(pos);
+            bookMarketIds[m] = src.getInt(pos);
             pos += 4;
-
-            final MatchingEngine matchingEngine = engine.getEngine(marketId);
-            if (matchingEngine == null && !enginesWereEmpty) {
-                // Unknown market in this build — skip its bytes to keep parsing aligned.
-                final int numBidOrders = src.getInt(pos);
-                pos += 4;
-                pos += numBidOrders * 4 * 8;
-                final int numAskOrders = src.getInt(pos);
-                pos += 4;
-                pos += numAskOrders * 4 * 8;
-                continue;
-            }
-
             final int numBidOrders = src.getInt(pos);
             pos += 4;
             final long[] bidOrders = new long[numBidOrders * 4];
@@ -565,7 +553,6 @@ public final class SnapshotCodec {
                 bidOrders[i] = src.getLong(pos);
                 pos += 8;
             }
-
             final int numAskOrders = src.getInt(pos);
             pos += 4;
             final long[] askOrders = new long[numAskOrders * 4];
@@ -573,15 +560,8 @@ public final class SnapshotCodec {
                 askOrders[i] = src.getLong(pos);
                 pos += 8;
             }
-
-            if (matchingEngine == null) {
-                // Config-mode fresh restore: engines don't exist yet — park until the config
-                // block (below) has rebuilt them.
-                parkedMarketIds.add(marketId);
-                parkedBooks.add(new long[][]{bidOrders, askOrders});
-                continue;
-            }
-            rejected += matchingEngine.restoreFromSnapshot(bidOrders, askOrders);
+            bookBids[m] = bidOrders;
+            bookAsks[m] = askOrders;
         }
 
         long timerCorrelationId = 0;
@@ -592,243 +572,181 @@ public final class SnapshotCodec {
             timerPresent = true;
         }
 
-        // v9: restore the orderId -> omsOrderId map, written ascending by serialize(). Cleared
-        // first so a reused engine can't retain stale entries. Guarded like the trailing timer field
-        // so a hand-built partial buffer (unit tests) or a pre-v9 snapshot lacking this section
-        // decodes cleanly; a real v9 snapshot always carries at least the 4-byte count. Restored
-        // directly into the engine — no Decoded field is needed.
-        // Written through LegIndex (clear + restore per pair), never into the
-        // raw map. Envelope 2 (R11): the section is mandatory, its keys strictly ascending and its
-        // values >= 1; the bijection with the resting legs is checked once the books are restored.
-        final com.match.application.engine.LegIndex legIndex = engine.legIndex();
-        legIndex.clear();
-        int omsMapCount = -1;
-        if (envelopeV2 && end - pos < 4) {
+        // v9: the orderId -> omsOrderId map, written ascending by serialize(). R11: the section is mandatory, its
+        // keys strictly ascending and its values >= 1; the bijection with the resting legs is checked once the books
+        // are restored.
+        if (end - pos < 4) {
             throw new IllegalStateException("[SNAPSHOT] R11: envelope 4 without the omsMap section (corrupt snapshot)");
         }
-        if (pos + 4 <= end) {
-            omsMapCount = src.getInt(pos);
-            pos += 4;
-            if (envelopeV2 && (omsMapCount < 0 || (long) omsMapCount * 16 > end - pos)) {
-                throw new IllegalStateException("[SNAPSHOT] R11: omsMap count " + omsMapCount + " out of range (corrupt snapshot)");
-            }
-            long previousKey = 0;
-            for (int i = 0; i < omsMapCount; i++) {
-                final long orderId = src.getLong(pos);
-                pos += 8;
-                final long omsOrderId = src.getLong(pos);
-                pos += 8;
-                if (envelopeV2) {
-                    if (i > 0 && orderId <= previousKey) {
-                        throw new IllegalStateException("[SNAPSHOT] R11: omsMap keys not strictly ascending at "
-                                + i + " (orderId " + orderId + ") (corrupt snapshot)");
-                    }
-                    if (omsOrderId < 1) {
-                        throw new IllegalStateException("[SNAPSHOT] R11: omsMap value " + omsOrderId + " for orderId "
-                                + orderId + " (corrupt snapshot)");
-                    }
-                    previousKey = orderId;
-                }
-                legIndex.restore(orderId, omsOrderId);
-            }
+        final int omsMapCount = src.getInt(pos);
+        pos += 4;
+        if (omsMapCount < 0 || (long) omsMapCount * 16 > end - pos) {
+            throw new IllegalStateException("[SNAPSHOT] R11: omsMap count " + omsMapCount + " out of range (corrupt snapshot)");
         }
-
-        // The trailing engineConfig block. TRAILING-TOLERANT: clean EOF here means the
-        // snapshot predates EngineConfig or was taken with no config recorded — NOT an error. A
-        // present byte of 0 is likewise "explicitly no config". Only present byte 1 carries the
-        // block; a truncated block then fails loudly (buffer bounds), which is correct for a
-        // corrupt snapshot.
-        boolean engineConfigPresent = false;
-        boolean identityPresent = false;
-        boolean ledgerV2Restored = false;
-        if (envelopeV2 && !(pos + 1 <= end && src.getByte(pos) == 1)) {
-            throw new IllegalStateException("[SNAPSHOT] envelope 4 without the engineConfig block (marker 1)"
-                    + " (corrupt snapshot)");
-        }
-        if (pos + 1 <= end && src.getByte(pos) == IDENTITY_MARKER) {
-            throw new IllegalStateException("[SNAPSHOT] identity block without a preceding engineConfig"
-                    + " block (corrupt snapshot)");
-        }
-        if (pos + 1 <= end && src.getByte(pos) == 1) {
-            pos += 1;
-            final long configVersion = src.getLong(pos);
+        final long[] omsKeys = new long[omsMapCount];
+        final long[] omsValues = new long[omsMapCount];
+        for (int i = 0; i < omsMapCount; i++) {
+            final long orderId = src.getLong(pos);
             pos += 8;
-            final byte implByte = src.getByte(pos);
-            pos += 1;
-            final long bookCapacity = src.getInt(pos);
-            pos += 4;
-            final long maxMatchesPerOrder = src.getInt(pos);
-            pos += 4;
-            final long maxOrdersPerLevel = src.getInt(pos);
-            pos += 4;
-            final int numConfigMarkets = src.getInt(pos);
-            pos += 4;
-            final com.match.application.engine.EngineConfigState.MarketDef[] defs =
-                    new com.match.application.engine.EngineConfigState.MarketDef[numConfigMarkets];
-            for (int i = 0; i < numConfigMarkets; i++) {
-                final int marketId = src.getInt(pos);
-                pos += 4;
-                final String symbol = getPaddedSymbol(src, pos);
-                pos += SYMBOL_LENGTH;
-                final long minPrice = src.getLong(pos);
-                pos += 8;
-                final long maxPrice = src.getLong(pos);
-                pos += 8;
-                final long tickSize = src.getLong(pos);
-                pos += 8;
-                defs[i] = new com.match.application.engine.EngineConfigState.MarketDef(
-                        marketId, symbol, minPrice, maxPrice, tickSize);
+            final long omsOrderId = src.getLong(pos);
+            pos += 8;
+            if (i > 0 && orderId <= omsKeys[i - 1]) {
+                throw new IllegalStateException("[SNAPSHOT] R11: omsMap keys not strictly ascending at "
+                        + i + " (orderId " + orderId + ") (corrupt snapshot)");
             }
-            // Reader order: the identity block directly follows the config
-            // block and is parsed BEFORE the config is built, so the engines are created from the
-            // 10-field config and the identity is bound only after them.
-            long behaviorVersion = com.match.application.engine.EngineConfigState.DEFAULT_BEHAVIOR_VERSION;
-            long commandLedgerCapacity =
-                    com.match.application.engine.EngineConfigState.DEFAULT_COMMAND_LEDGER_CAPACITY;
-            long genesisId = com.match.application.engine.EngineConfigState.DEFAULT_GENESIS_ID;
-            long maxWireVersion = com.match.application.engine.EngineConfigState.DEFAULT_MAX_WIRE_VERSION;
-            long meEpoch = 0;
-            long nextJournalSeq = 0;
-            if (pos + 1 <= end && src.getByte(pos) == IDENTITY_MARKER) {
-                if (!durableEnvelope) {
-                    throw new IllegalStateException("[SNAPSHOT] identity block in an image without the"
-                            + " durable envelope (no CRC, no end check): corrupt snapshot");
-                }
-                if (!envelopeV2) {
-                    // An envelope-3 image with the identity block is never written.
-                    throw new IllegalStateException("[SNAPSHOT] identity block (marker 3) in an envelope-3"
-                            + " image: a behaviour >= 2 image is envelope 4 with a ledger v2 block (corrupt or"
-                            + " pre-ledger-v2 snapshot)");
-                }
-                if (end - pos < IDENTITY_BLOCK_LENGTH) {
-                    throw new IllegalStateException("[SNAPSHOT] truncated identity block: "
-                            + (end - pos) + " of " + IDENTITY_BLOCK_LENGTH + " bytes");
-                }
-                pos += 1;
-                final int blockVersion = src.getInt(pos);
-                pos += 4;
-                behaviorVersion = src.getInt(pos) & 0xFFFFFFFFL;
-                pos += 4;
-                commandLedgerCapacity = src.getInt(pos) & 0xFFFFFFFFL;
-                pos += 4;
-                maxWireVersion = src.getInt(pos) & 0xFFFFFFFFL;
-                pos += 4;
-                genesisId = src.getLong(pos);
-                pos += 8;
-                meEpoch = src.getLong(pos);
-                pos += 8;
-                nextJournalSeq = src.getLong(pos);
-                pos += 8;
-                if (blockVersion != IDENTITY_BLOCK_VERSION) {
-                    throw new IllegalStateException("[SNAPSHOT] unsupported identity block version "
-                            + blockVersion);
-                }
-                if (behaviorVersion < 2) {
-                    throw new IllegalStateException("[SNAPSHOT] identity block with behaviorVersion "
-                            + behaviorVersion + " < 2 (corrupt snapshot)");
-                }
-                if (meEpoch != genesisId) {
-                    throw new IllegalStateException("[SNAPSHOT] identity block meEpoch " + meEpoch
-                            + " != genesisId " + genesisId + " (corrupt snapshot)");
-                }
-                if (nextJournalSeq < 2) {
-                    throw new IllegalStateException("[SNAPSHOT] identity block nextJournalSeq "
-                            + nextJournalSeq + " < 2 (corrupt snapshot)");
-                }
-                identityPresent = true;
+            if (omsOrderId < 1) {
+                throw new IllegalStateException("[SNAPSHOT] R11: omsMap value " + omsOrderId + " for orderId "
+                        + orderId + " (corrupt snapshot)");
             }
-
-            final com.match.application.engine.EngineConfigState config =
-                    com.match.application.engine.EngineConfigState.of(configVersion,
-                            implByte == 1 ? com.match.application.engine.EngineConfigState.IMPL_DIRECT
-                                          : com.match.application.engine.EngineConfigState.IMPL_ARRAY,
-                            bookCapacity, maxMatchesPerOrder, maxOrdersPerLevel, defs,
-                            behaviorVersion, commandLedgerCapacity, genesisId, maxWireVersion);
-            engineConfigPresent = true;
-
-            // A recorded config was validated at accept time (S-a..S-c), so an invalid one here
-            // means snapshot corruption: fail the boot loudly in both launch modes rather than
-            // build or record a half-wrong engine. A structurally valid but unsupported value
-            // (behaviour 3, ceiling 13) is restored; the node-local check then halts the node.
-            final String invalid = config.invalidReason();
-            if (invalid != null) {
-                throw new IllegalStateException(
-                        "[SNAPSHOT] engineConfig block is invalid (corrupt snapshot?): " + invalid);
-            }
-
-            if (enginesWereEmpty) {
-                // Config-mode fresh-from-snapshot: rebuild the engines from the recorded config —
-                // identically to the original creation (same normalized market order) — then
-                // restore the parked books.
-                engine.createEnginesFromConfig(config);
-                for (int i = 0; i < parkedMarketIds.size(); i++) {
-                    final int marketId = parkedMarketIds.get(i);
-                    final MatchingEngine me = engine.getEngine(marketId);
-                    final long[][] books = parkedBooks.get(i);
-                    if (me == null) {
-                        // A market with books in the snapshot but absent from the recorded config
-                        // — state loss; count every order loudly, never drop silently.
-                        final int lost = books[0].length / 4 + books[1].length / 4;
-                        rejected += lost;
-                        System.err.println("[SNAPSHOT] ERROR: market " + marketId + " has " + lost
-                                + " order(s) in the snapshot but is NOT in the recorded engineConfig"
-                                + " — orders dropped (state loss)");
-                        continue;
-                    }
-                    rejected += me.restoreFromSnapshot(books[0], books[1]);
-                }
-            } else {
-                // Legacy-mode (env-built) engines restoring a config-bearing snapshot: record the
-                // declared truth without recreating anything (the adopt shape). Whether THIS node
-                // matches it is the caller's cross-check (AppClusteredService fail-fast).
-                engine.setEngineConfig(config);
-            }
-            // Only now bind the identity, in both branches.
-            if (identityPresent) {
-                // Through the engine, which turns dense journalSeq allocation on.
-                engine.restoreIdentity(meEpoch, nextJournalSeq, behaviorVersion);
-            }
-            if (envelopeV2) {
-                if (!identityPresent) {
-                    throw new IllegalStateException("[SNAPSHOT] envelope 4 without the identity block (marker 3)"
-                            + " after the config block (corrupt snapshot)");
-                }
-                // R1-R10: the ledger v2 block ends the payload.
-                engine.restoreLedgerV2(com.match.application.engine.DurableCommandLedgerV2.read(
-                        src, pos, end, commandLedgerCapacity));
-                pos = end;
-                ledgerV2Restored = true;
-            }
-        } else if (enginesWereEmpty && !parkedMarketIds.isEmpty()) {
-            // A deferred node restoring an image that has market books but NO config block: this build
-            // creates engines only from a recorded EngineConfig, so there is nothing to restore the books
-            // into. Refused (the node stops); the way out is a clean genesis. An image without books
-            // (nothing to lose) still restores.
-            int lost = 0;
-            for (final long[][] books : parkedBooks) {
-                lost += books[0].length / 4 + books[1].length / 4;
-            }
-            throw new IllegalStateException("[SNAPSHOT] refused: the image carries " + lost + " order(s) in "
-                    + parkedMarketIds.size() + " market(s) and no engineConfig block; this build creates engines"
-                    + " only from a recorded EngineConfig (a clean genesis is required)");
+            omsKeys[i] = orderId;
+            omsValues[i] = omsOrderId;
         }
 
-        if (ledgerV2Restored) {
-            engine.commandLedger().clear();
-            checkLegBijection(engine, omsMapCount, rejected);
-        } else if (durableEnvelope && pos < end && src.getByte(pos) == com.match.application.engine.DurableCommandLedgerV2.MARKER) {
-            throw new IllegalStateException("[SNAPSHOT] ledger v2 block (marker 4) in an envelope-3 image (corrupt snapshot)");
-        } else if (pos < end && src.getByte(pos) == 2) pos = engine.commandLedger().read(src,pos,end);
-        else {
-            // Inside envelope 3 the v1 ledger block is mandatory (it is why the envelope exists).
-            if (durableEnvelope) throw new IllegalStateException("Durable snapshot ledger missing");
-            engine.commandLedger().clear();
+        if (pos == end) {
+            // No config block: an image taken before the genesis. It must be virgin; anything it would restore
+            // besides the log time and the timer counter would be state with no config to own it.
+            if (orderIdGen != 1L || tradeIdGen != 1L || numMarkets != 0 || omsMapCount != 0 || bookClockCount != 0) {
+                throw new IllegalStateException("[SNAPSHOT] refused: an image without an engineConfig block must be"
+                        + " virgin, this one holds orderIdGenerator=" + orderIdGen + " tradeIdGenerator=" + tradeIdGen
+                        + " markets=" + numMarkets + " omsMap=" + omsMapCount + " bookClocks=" + bookClockCount
+                        + " (a clean genesis is required)");
+            }
+            if (!timerPresent) {
+                throw new IllegalStateException("[SNAPSHOT] envelope 4 without the timer counter (corrupt snapshot)");
+            }
+            engine.restoreLogTime(logTime);
+            return new Decoded(orderIdGen, tradeIdGen, timerCorrelationId, true, 0,
+                    offset + length - originalOffset, false, false);
         }
-        if (durableEnvelope && pos!=end) throw new IllegalStateException("Durable snapshot has trailing bytes");
-        restoreBookClocks(src, end, bookClockCount, engine, enginesWereEmpty);
+        if (src.getByte(pos) != 1) {
+            throw new IllegalStateException("[SNAPSHOT] envelope 4: byte " + src.getByte(pos) + " where the"
+                    + " engineConfig block (marker 1) or the end of the blocks must be (corrupt snapshot)");
+        }
+        pos += 1;
+        final long configVersion = src.getLong(pos);
+        pos += 8;
+        final byte implByte = src.getByte(pos);
+        pos += 1;
+        final long bookCapacity = src.getInt(pos);
+        pos += 4;
+        final long maxMatchesPerOrder = src.getInt(pos);
+        pos += 4;
+        final long maxOrdersPerLevel = src.getInt(pos);
+        pos += 4;
+        final int numConfigMarkets = src.getInt(pos);
+        pos += 4;
+        final com.match.application.engine.EngineConfigState.MarketDef[] defs =
+                new com.match.application.engine.EngineConfigState.MarketDef[numConfigMarkets];
+        for (int i = 0; i < numConfigMarkets; i++) {
+            final int marketId = src.getInt(pos);
+            pos += 4;
+            final String symbol = getPaddedSymbol(src, pos);
+            pos += SYMBOL_LENGTH;
+            final long minPrice = src.getLong(pos);
+            pos += 8;
+            final long maxPrice = src.getLong(pos);
+            pos += 8;
+            final long tickSize = src.getLong(pos);
+            pos += 8;
+            defs[i] = new com.match.application.engine.EngineConfigState.MarketDef(
+                    marketId, symbol, minPrice, maxPrice, tickSize);
+        }
+        // The identity block directly follows the config block, always.
+        if (!(pos + 1 <= end && src.getByte(pos) == IDENTITY_MARKER)) {
+            throw new IllegalStateException("[SNAPSHOT] envelope 4 without the identity block (marker 3)"
+                    + " after the config block (corrupt snapshot)");
+        }
+        if (end - pos < IDENTITY_BLOCK_LENGTH) {
+            throw new IllegalStateException("[SNAPSHOT] truncated identity block: "
+                    + (end - pos) + " of " + IDENTITY_BLOCK_LENGTH + " bytes");
+        }
+        pos += 1;
+        final int blockVersion = src.getInt(pos);
+        pos += 4;
+        final long behaviorVersion = src.getInt(pos) & 0xFFFFFFFFL;
+        pos += 4;
+        final long commandLedgerCapacity = src.getInt(pos) & 0xFFFFFFFFL;
+        pos += 4;
+        final long maxWireVersion = src.getInt(pos) & 0xFFFFFFFFL;
+        pos += 4;
+        final long genesisId = src.getLong(pos);
+        pos += 8;
+        final long meEpoch = src.getLong(pos);
+        pos += 8;
+        final long nextJournalSeq = src.getLong(pos);
+        pos += 8;
+        if (blockVersion != IDENTITY_BLOCK_VERSION) {
+            throw new IllegalStateException("[SNAPSHOT] unsupported identity block version "
+                    + blockVersion);
+        }
+        if (behaviorVersion < com.match.application.engine.EngineConfigState.MIN_BEHAVIOR_VERSION) {
+            throw new IllegalStateException("[SNAPSHOT] refused: the image records behaviorVersion "
+                    + behaviorVersion + "; behaviour 1 is retired and this build restores behaviour "
+                    + com.match.application.engine.EngineConfigState.MIN_BEHAVIOR_VERSION
+                    + " or later only (nothing was installed)");
+        }
+        if (meEpoch != genesisId) {
+            throw new IllegalStateException("[SNAPSHOT] identity block meEpoch " + meEpoch
+                    + " != genesisId " + genesisId + " (corrupt snapshot)");
+        }
+        if (nextJournalSeq < 2) {
+            throw new IllegalStateException("[SNAPSHOT] identity block nextJournalSeq "
+                    + nextJournalSeq + " < 2 (corrupt snapshot)");
+        }
+
+        final com.match.application.engine.EngineConfigState config =
+                com.match.application.engine.EngineConfigState.of(configVersion,
+                        implByte == 1 ? com.match.application.engine.EngineConfigState.IMPL_DIRECT
+                                      : com.match.application.engine.EngineConfigState.IMPL_ARRAY,
+                        bookCapacity, maxMatchesPerOrder, maxOrdersPerLevel, defs,
+                        behaviorVersion, commandLedgerCapacity, genesisId, maxWireVersion);
+        // A recorded config was validated at accept time, so an invalid one here means snapshot corruption: fail
+        // the boot loudly rather than build or record a half-wrong engine. A structurally valid but unsupported
+        // value (behaviour 3, ceiling 13) is restored; the node-local check then halts the node.
+        final String invalid = config.invalidReason();
+        if (invalid != null) {
+            throw new IllegalStateException(
+                    "[SNAPSHOT] engineConfig block is invalid (corrupt snapshot?): " + invalid);
+        }
+        // R1-R10: the ledger v2 block ends the blocks.
+        final com.match.application.engine.DurableCommandLedgerV2 ledger =
+                com.match.application.engine.DurableCommandLedgerV2.read(src, pos, end, commandLedgerCapacity);
+
+        // The books, built and filled apart from the engine: a market the config does not carry, an order a book
+        // refuses (R11), a broken leg bijection (R11) or a wrong book clock refuses the image here, before the
+        // engine is touched.
+        final Int2ObjectHashMap<MatchingEngine> books = Engine.buildEngines(config);
+        for (int m = 0; m < numMarkets; m++) {
+            final MatchingEngine me = books.get(bookMarketIds[m]);
+            if (me == null) {
+                throw new IllegalStateException("[SNAPSHOT] market " + bookMarketIds[m] + " has "
+                        + (bookBids[m].length / 4 + bookAsks[m].length / 4) + " order(s) in the snapshot but is not"
+                        + " in the recorded engineConfig (corrupt snapshot)");
+            }
+            final int refused = me.restoreFromSnapshot(bookBids[m], bookAsks[m]);
+            if (refused != 0) {
+                throw new IllegalStateException("[SNAPSHOT] R11: " + refused + " order(s) refused by the book of"
+                        + " market " + bookMarketIds[m] + " at restore (corrupt snapshot)");
+            }
+        }
+        checkLegBijection(books, omsKeys);
+        restoreBookClocks(src, end, bookClockCount, books);
+
+        // ---- install (the image parsed and checked whole; nothing below refuses it) ----
+        engine.setOrderIdGenerator(orderIdGen);
+        engine.setTradeIdGenerator(tradeIdGen);
+        final com.match.application.engine.LegIndex legIndex = engine.legIndex();
+        for (int i = 0; i < omsMapCount; i++) {
+            legIndex.restore(omsKeys[i], omsValues[i]);
+        }
+        // The engines in the recorded config's normalized market order, as the original creation did.
+        engine.installEngines(config, books);
+        // Only now bind the identity, through the engine, then install the ledger.
+        engine.restoreIdentity(meEpoch, nextJournalSeq, behaviorVersion);
+        engine.restoreLedgerV2(ledger);
         engine.restoreLogTime(logTime);
         return new Decoded(orderIdGen, tradeIdGen, timerCorrelationId, timerPresent,
-                rejected, offset + length - originalOffset, engineConfigPresent, identityPresent);
+                0, offset + length - originalOffset, true, true);
     }
 
     /** Write one book clock per market engine, ascending marketId, then their count. */
@@ -855,12 +773,15 @@ public final class SnapshotCodec {
     }
 
     /**
-     * Restore the book clocks once the engines exist. Strictly ascending marketIds; on a config-built engine
-     * set (the production path) the clocks name exactly the engines, anything else is a corrupt image. Around
-     * test-factory engines (the removed legacy mode) a clock of an unknown market is skipped, as its book is.
+     * Set the book clocks on the books built from the config (not yet installed). Strictly ascending marketIds;
+     * the clocks name exactly the config-built engines, anything else is a corrupt image.
      */
-    private static void restoreBookClocks(final DirectBuffer src, int pos, final int count, final Engine engine,
-                                          final boolean enginesWereEmpty) {
+    private static void restoreBookClocks(final DirectBuffer src, int pos, final int count,
+                                          final Int2ObjectHashMap<MatchingEngine> books) {
+        if (count != books.size()) {
+            throw new IllegalStateException("[SNAPSHOT] " + count + " book clock(s) for "
+                    + books.size() + " market engine(s) (corrupt snapshot)");
+        }
         int previous = Integer.MIN_VALUE;
         for (int i = 0; i < count; i++) {
             final int marketId = src.getInt(pos);
@@ -872,20 +793,13 @@ public final class SnapshotCodec {
                         + " (market " + marketId + ") (corrupt snapshot)");
             }
             previous = marketId;
-            final MatchingEngine me = engine.getEngine(marketId);
+            final MatchingEngine me = books.get(marketId);
             if (me == null) {
-                if (enginesWereEmpty) {
-                    throw new IllegalStateException("[SNAPSHOT] book clock for market " + marketId
-                            + " without a market engine (corrupt snapshot)");
-                }
-                continue;
+                throw new IllegalStateException("[SNAPSHOT] book clock for market " + marketId
+                        + " without a market engine (corrupt snapshot)");
             }
             me.setBookVersion(bookVersion);
             me.setBookTime(bookTime);
-        }
-        if (enginesWereEmpty && count != engine.getEngines().size()) {
-            throw new IllegalStateException("[SNAPSHOT] " + count + " book clock(s) for "
-                    + engine.getEngines().size() + " market engine(s) (corrupt snapshot)");
         }
     }
 
@@ -903,17 +817,13 @@ public final class SnapshotCodec {
     }
 
     /**
-     * R11 (envelope 4, both directions of the omsMap / resting-leg bijection): every book restored every order, the number
-     * of resting orders over all books equals the omsMap count, and every key rests on some book,
-     * so keys and resting legs are in bijection (the keys are already strictly ascending).
+     * R11 (both directions of the omsMap / resting-leg bijection) over the restored books, before anything is
+     * installed: the number of resting orders over all books equals the omsMap count, and every key rests on some
+     * book, so keys and resting legs are in bijection (the keys are already strictly ascending).
      */
-    private static void checkLegBijection(Engine engine, int omsMapCount, int rejectedOrders) {
-        if (rejectedOrders != 0) {
-            throw new IllegalStateException("[SNAPSHOT] R11: " + rejectedOrders + " order(s) refused by a book at"
-                    + " restore (corrupt snapshot)");
-        }
+    private static void checkLegBijection(final Int2ObjectHashMap<MatchingEngine> engines, final long[] omsKeys) {
+        final int omsMapCount = omsKeys.length;
         long resting = 0;
-        final Int2ObjectHashMap<MatchingEngine> engines = engine.getEngines();
         final Int2ObjectHashMap<MatchingEngine>.ValueIterator values = engines.values().iterator();
         while (values.hasNext()) {
             final MatchingEngine me = values.next();
@@ -923,9 +833,7 @@ public final class SnapshotCodec {
             throw new IllegalStateException("[SNAPSHOT] R11: " + resting + " resting order(s) but " + omsMapCount
                     + " omsMap key(s): a resting leg without a key or a key without a leg (corrupt snapshot)");
         }
-        final Long2LongHashMap.KeyIterator keys = engine.getOrderIdToOmsOrderId().keySet().iterator();
-        while (keys.hasNext()) {
-            final long orderId = keys.nextValue();
+        for (final long orderId : omsKeys) {
             boolean rests = false;
             final Int2ObjectHashMap<MatchingEngine>.ValueIterator it = engines.values().iterator();
             while (it.hasNext() && !rests) {

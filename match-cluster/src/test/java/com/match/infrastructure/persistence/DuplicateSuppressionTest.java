@@ -2,7 +2,6 @@
 package com.match.infrastructure.persistence;
 
 import com.match.application.engine.BehaviourTwoHarness;
-import com.match.application.engine.DurableCommandLedger;
 import com.match.application.engine.Engine;
 import com.match.domain.FixedPoint;
 import com.match.domain.commands.DurableCommandOutcome;
@@ -179,6 +178,45 @@ public class DuplicateSuppressionTest {
                 assertEquals(3, templateId(fa.get(0)));
                 assertEquals(3L, journalSeqOf(fa.get(0)));
                 assertArrayEquals(a.snapshot(), b.snapshot());
+            }
+        }
+    }
+
+    /**
+     * A retry with the same command id that differs from the recorded intent only in timeInForce (a CREATE) or only
+     * in expectedOldRemaining (an UPDATE) is a CONFLICT, journaled, never a suppressed duplicate: both fields are
+     * part of the recorded intent. The same on a member restored from a snapshot taken before the retries: the
+     * restored ledger carries both fields, and the CONFLICT records are byte-equal to the live ones.
+     */
+    @Test
+    public void aRetryDifferingOnlyInTifOrExpectedOldRemainingIsAConflictLiveAndAfterARestore() {
+        final long remaining = FixedPoint.fromDouble(1);
+        final byte[] create = durable(0, 0, 100, 9101, 0, 0, 59_000, 1, 0, 0L);
+        final byte[] tifRetry = durable(0, 0, 100, 9101, 0, 0, 59_000, 1, 1, 0L); // IOC instead of GTC
+        try (Replica live = fresh()) {
+            final long leg = DurableLedgerV2Test.appliedOrderId(live.apply(new Entry(create, 192L, 1_001L)));
+            final byte[] update = durable(0, 2, 100, 9101, leg, 0, 59_100, 2, 0, remaining);
+            final byte[] eorRetry = durable(0, 2, 100, 9101, leg, 0, 59_100, 2, 0, remaining - 1);
+            DurableLedgerV2Test.appliedOrderId(live.apply(new Entry(update, 320L, 1_002L)));
+            // Control: an equal retry of either is a suppressed duplicate (no frame).
+            assertEquals(List.of(), live.apply(new Entry(create, 448L, 1_003L)));
+            assertEquals(List.of(), live.apply(new Entry(update, 576L, 1_004L)));
+            final byte[] image = live.snapshot();
+
+            final List<byte[]> liveTif = live.apply(new Entry(tifRetry, 704L, 1_005L));
+            final List<byte[]> liveEor = live.apply(new Entry(eorRetry, 832L, 1_006L));
+            assertEquals(DurableCommandOutcome.CONFLICT, DurableLedgerV2Test.only3(liveTif).result());
+            assertEquals(DurableCommandOutcome.CONFLICT, DurableLedgerV2Test.only3(liveEor).result());
+            assertEquals("never recorded", 2, live.h.engine.ledgerV2().size());
+
+            try (Replica restored = Replica.restoredFrom(image)) {
+                final List<byte[]> restoredTif = restored.apply(new Entry(tifRetry, 704L, 1_005L));
+                final List<byte[]> restoredEor = restored.apply(new Entry(eorRetry, 832L, 1_006L));
+                assertEquals(DurableCommandOutcome.CONFLICT, DurableLedgerV2Test.only3(restoredTif).result());
+                assertEquals(DurableCommandOutcome.CONFLICT, DurableLedgerV2Test.only3(restoredEor).result());
+                assertFramesEqual("the TIF retry after the restore", liveTif, restoredTif);
+                assertFramesEqual("the expectedOldRemaining retry after the restore", liveEor, restoredEor);
+                assertEquals(2, restored.h.engine.ledgerV2().size());
             }
         }
     }

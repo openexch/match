@@ -164,7 +164,7 @@ public class MeJournalSchemaLayoutTest {
         journal.appendTerminal(0L, 1L, 4L, 5L, 3, 3, 10L, 11L, 0);
         journal.appendCommandOutcome(0L, 1L, new com.match.domain.commands.DurableCommandOutcome(
                 new com.match.domain.commands.DurableOrderIntent(1L, 2L, 3L, 4L, 0L, 5L, 6L, 0L, 7, 0, 0, 0),
-                1L, 2L, 3L, 0, 0, false, 0), 1);
+                1L, 2L, 3L, 0, 0, false, 0), 1, 100_000);
         final int n = SettlementJournal.MAX_RELEASE_ENTRIES;
         journal.appendCommandRelease(0L, 1L, 2L, 0, 100_000, 0, n,
                 new long[n], new long[n], new int[n], new int[n], new int[n]);

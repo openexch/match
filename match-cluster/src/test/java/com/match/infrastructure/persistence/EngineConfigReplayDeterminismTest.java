@@ -34,7 +34,6 @@ public class EngineConfigReplayDeterminismTest {
         Replica() {
             demuxer.setEngineConfigHandler(sm::onEngineConfig);
             // The reject handler is egress-only (no replicated state); a no-op stands in for it.
-            demuxer.setPreConfigOrderRejectHandler((m, u, o, b, t) -> { });
         }
 
         void apply(List<byte[]> frames) {
@@ -61,8 +60,11 @@ public class EngineConfigReplayDeterminismTest {
                 .bookCapacity(bookCapacity)
                 .maxMatchesPerOrder(100)
                 .maxOrdersPerLevel(0)
-                // v12: an unset behaviorVersion is 0, which behaviour versioning refuses.
-                .behaviorVersion(1);
+                // v12: the behaviour-2 genesis values (an unset behaviorVersion is 0, which is refused).
+                .behaviorVersion(2)
+                .commandLedgerCapacity(1_000)
+                .genesisId(com.match.application.engine.BehaviourTwoHarness.G)
+                .maxWireVersion(13);
         EngineConfigEncoder.MarketsEncoder group = encoder.marketsCount(2);
         group.next().marketId(1)
                 .symbol("BTC-USD")
@@ -80,19 +82,9 @@ public class EngineConfigReplayDeterminismTest {
 
     private static byte[] createOrderFrame(long userId, int marketId, boolean isBuy,
                                            long omsOrderId, double price, double qty) {
-        UnsafeBuffer buffer = new UnsafeBuffer(new byte[256]);
-        MessageHeaderEncoder headerEncoder = new MessageHeaderEncoder();
-        CreateOrderEncoder encoder = new CreateOrderEncoder();
-        encoder.wrapAndApplyHeader(buffer, 0, headerEncoder);
-        encoder.userId(userId);
-        encoder.price(FixedPoint.fromDouble(price));
-        encoder.quantity(FixedPoint.fromDouble(qty));
-        encoder.marketId(marketId);
-        encoder.orderType(OrderType.LIMIT);
-        encoder.orderSide(isBuy ? OrderSide.BID : OrderSide.ASK);
-        encoder.omsOrderId(omsOrderId);
-        return Arrays.copyOf(buffer.byteArray(),
-                MessageHeaderEncoder.ENCODED_LENGTH + encoder.encodedLength());
+        // A durable CREATE (template 9, v12) with a core-shaped id: idHigh = omsOrderId, idLow 0.
+        return BehaviourTwoLog.durableRaw(omsOrderId, 0, 0, userId, omsOrderId, 0, isBuy ? 0 : 1,
+                FixedPoint.fromDouble(price), FixedPoint.fromDouble(qty), 0, 0, 0, 0, marketId);
     }
 
     @Test
@@ -123,7 +115,7 @@ public class EngineConfigReplayDeterminismTest {
         assertEquals(a.demuxer.preConfigOrderRejectCount(), b.demuxer.preConfigOrderRejectCount());
 
         // ...the books actually carry state (this test is not vacuous)...
-        assertTrue(a.engine.hasEngines());
+        assertFalse(a.engine.getEngines().isEmpty());
         assertFalse(a.engine.getEngine(1).isBidEmpty());
         assertFalse(a.engine.getEngine(3).isAskEmpty());
 

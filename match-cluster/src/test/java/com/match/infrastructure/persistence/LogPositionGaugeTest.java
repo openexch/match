@@ -45,7 +45,12 @@ public class LogPositionGaugeTest {
 
     private static void assertGaugeFollowsLog(final boolean recordLogPosition) throws Exception {
         final MeStubCluster cluster = new MeStubCluster();
-        final AppClusteredService service = MeStubCluster.attach(new AppClusteredService(), cluster);
+        // An engine past its genesis (a behaviour-2 genesis through the state machine), so the order entries below
+        // are applied, not refused before a config.
+        final com.match.application.engine.Engine engine =
+                com.match.application.engine.TestEngines.withCompiledMarkets("array");
+        assertTrue("past the genesis", engine.configured());
+        final AppClusteredService service = MeStubCluster.attach(AppClusteredService.withEngine(engine), cluster);
         service.recordLogPosition = recordLogPosition;
         final Field timer = AppClusteredService.class.getDeclaredField("flushTimerScheduled");
         timer.setAccessible(true);
@@ -59,15 +64,17 @@ public class LogPositionGaugeTest {
         final long[] seen = new long[3];
         final UnsafeBuffer frame = createOrder(1001);
         final Header header = header(0, 0, 128);
-        service.onSessionMessage(TestAuth.session(1, ClusterSessionClass.ADMIN), 10, frame, 0, frame.capacity(), header);
+        service.onSessionMessage(TestAuth.session(1, ClusterSessionClass.FORWARDER), 10, frame, 0, frame.capacity(), header);
         seen[0] = gauge(server);
         requireMoved(seen[0], header.position());
 
         final Header next = header(1, 64, 96);
-        service.onSessionMessage(TestAuth.session(1, ClusterSessionClass.ADMIN), 20, createOrder(1002), 0,
+        service.onSessionMessage(TestAuth.session(1, ClusterSessionClass.FORWARDER), 20, createOrder(1002), 0,
                 frame.capacity(), next);
         seen[1] = gauge(server);
         requireMoved(seen[1], next.position());
+        assertEquals("both CREATEs applied and rest", 2, engine.legIndex().size());
+        assertEquals("both CREATEs recorded", 2, engine.ledgerV2().size());
 
         // A timer entry is a log entry too; its position comes from the cluster, as Aeron hands it.
         cluster.logPosition = next.position() + 4_096;
@@ -116,12 +123,9 @@ public class LogPositionGaugeTest {
         return header;
     }
 
+    /** A durable CREATE (template 9, v12), core-shaped id (idHigh = omsOrderId). */
     private static UnsafeBuffer createOrder(final long omsOrderId) {
-        final UnsafeBuffer b = new UnsafeBuffer(new byte[CreateOrderEncoder.BLOCK_LENGTH + MessageHeaderEncoder.ENCODED_LENGTH]);
-        new CreateOrderEncoder().wrapAndApplyHeader(b, 0, new MessageHeaderEncoder())
-                .userId(7).omsOrderId(omsOrderId).marketId(1).orderSide(OrderSide.BID)
-                .orderType(OrderType.LIMIT).price(FixedPoint.fromDouble(60000))
-                .quantity(FixedPoint.fromDouble(1));
-        return b;
+        return new UnsafeBuffer(BehaviourTwoLog.durableRaw(omsOrderId, 0, 0, 7, omsOrderId, 0, 0,
+                FixedPoint.fromDouble(60000), FixedPoint.fromDouble(1), 0, 0, 0, 0));
     }
 }

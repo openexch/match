@@ -115,10 +115,23 @@ final class MeRetentionStory implements AutoCloseable {
 
     /** Starts the members, records the behaviour 2 config (the genesis) and connects the order client. */
     MeRetentionStory boot() throws Exception {
+        bootBeforeGenesis();
+        genesis();
+        return this;
+    }
+
+    /** Starts the members and connects the order client; no EngineConfig is sent, so no member has a genesis. */
+    MeRetentionStory bootBeforeGenesis() throws Exception {
         h.startAll();
         leader = h.awaitLeader(null, 30_000);
         f = h.members[(leader.id + 1) % MeClusterHarness.MEMBERS];
         g = h.members[(leader.id + 2) % MeClusterHarness.MEMBERS];
+        client = h.connect();
+        return this;
+    }
+
+    /** Records the behaviour 2 config (the genesis {@link #GENESIS}) on every live member. */
+    void genesis() throws Exception {
         try (AeronCluster admin = h.connect(com.openexchange.cluster.auth.ClusterSessionClass.ADMIN)) {
             if (MeClusterHarness.offer(admin, BehaviourTwoLog.engineConfig(1, 2, GENESIS, 13, 1_000), 10_000) <= 0) {
                 throw new AssertionError("the engine config was not accepted");
@@ -128,58 +141,6 @@ final class MeRetentionStory implements AutoCloseable {
                 throw new AssertionError("the genesis is not recorded on every member");
             }
         }
-        client = h.connect();
-        return this;
-    }
-
-    /**
-     * As {@link #boot} with a behaviour 1 config: no genesis id is recorded, every journal record carries epoch 0
-     * and journalSeq 0.
-     */
-    MeRetentionStory bootBehaviourOne() throws Exception {
-        h.startAll();
-        leader = h.awaitLeader(null, 30_000);
-        f = h.members[(leader.id + 1) % MeClusterHarness.MEMBERS];
-        g = h.members[(leader.id + 2) % MeClusterHarness.MEMBERS];
-        try (AeronCluster admin = h.connect(com.openexchange.cluster.auth.ClusterSessionClass.ADMIN)) {
-            if (MeClusterHarness.offer(admin, BehaviourTwoLog.engineConfig(1, 1, 0, 0, 100_000), 10_000) <= 0) {
-                throw new AssertionError("the engine config was not accepted");
-            }
-            if (!MeClusterHarness.await(admin, () -> live().stream().allMatch(
-                    m -> m.engine().getEngineConfig() != null), 20_000)) {
-                throw new AssertionError("the behaviour 1 config is not recorded on every member");
-            }
-        }
-        client = h.connect(com.openexchange.cluster.auth.ClusterSessionClass.GATEWAY);
-        return this;
-    }
-
-    /**
-     * {@code n} durable order commands on a behaviour 1 cluster (journalSeq 0 on every record); waits until every
-     * member's journal archive recorded the same end position, above {@code minBytes}.
-     */
-    void ordersBehaviourOne(final int n, final long minBytes) {
-        for (int i = 0; i < n; i++) {
-            final long o = nextOrder++;
-            if (MeClusterHarness.offer(client, DurableLedgerV2Test.create(o, 0, 100, 0, 59_000 + (o % 100), 1),
-                    10_000) <= 0) {
-                throw new AssertionError("order " + o + " was not accepted");
-            }
-            if (i % 100 == 99) {
-                MeClusterHarness.await(client, () -> false, 20);
-            }
-        }
-        final long[] last = {-1, 0};
-        await(() -> {
-            final long end = active(h.members[0]).end();
-            final boolean same = end >= minBytes && live().stream().allMatch(m -> active(m).end() == end);
-            if (!same || end != last[0]) {
-                last[0] = end;
-                last[1] = System.currentTimeMillis();
-                return false;
-            }
-            return System.currentTimeMillis() - last[1] >= 500;
-        }, 60_000, () -> "every member recorded the same journal end above " + minBytes + ": " + describe());
     }
 
     List<Member> live() {

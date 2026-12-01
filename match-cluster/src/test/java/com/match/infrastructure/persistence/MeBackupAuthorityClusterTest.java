@@ -36,7 +36,7 @@ import static org.junit.Assert.*;
  * and nothing else. Three members plus an in-JVM {@link ClusterBackup} built by {@link ClusterBackupApp#backupContext}:
  * (a) no credential: no response, rejected at the authenticator; (b) FORWARDER: authenticated, BackupQuery denied;
  * (c) REPLICA: responses and live-log progress; (d) an ingress client holding the REPLICA key sends templates
- * 7, 8, 9, 10 at behaviour 2 (7, 8, 9 at behaviour 1, 8 pre-config): every frame refused on every member.
+ * 7, 8, 9, 10 at behaviour 2 (8 pre-config): every frame refused on every member.
  */
 public class MeBackupAuthorityClusterTest {
 
@@ -191,7 +191,7 @@ public class MeBackupAuthorityClusterTest {
                 }
             }
 
-            // (d) an ingress client holding the REPLICA key: pre-config 8; behaviour 1 or 2 per harness run
+            // (d) an ingress client holding the REPLICA key: pre-config 8; then at behaviour 2
             try (AeronCluster replica = h.connect(ClusterSessionClass.REPLICA);
                  AeronCluster admin = h.connect(ClusterSessionClass.ADMIN)) {
                 assertTrue(MeClusterHarness.offer(replica, engineConfig(1, 2, G, 13, 1_000), 10_000) > 0);
@@ -211,36 +211,6 @@ public class MeBackupAuthorityClusterTest {
                 assertEquals("(d) journals unchanged", records, h.union.size());
                 assertEquals(0, h.unionMismatches.get());
                 assertEquals(1, h.engineConfigRecords.get() / MeClusterHarness.MEMBERS);
-            }
-        }
-        // behaviour 1 on a second cluster: templates 7, 8, 9
-        try (MeClusterHarness h = new MeClusterHarness(PORT_BASE + 300, "backup-authority-b1")) {
-            h.startAll();
-            h.awaitLeader(null, 30_000);
-            try (AeronCluster replica = h.connect(ClusterSessionClass.REPLICA);
-                 AeronCluster admin = h.connect(ClusterSessionClass.ADMIN)) {
-                assertTrue(MeClusterHarness.offer(admin, engineConfig(1, 1, 0, 0, 100_000), 10_000) > 0);
-                assertTrue("behaviour-1 config recorded on every member", MeClusterHarness.await(admin, () -> {
-                    for (MeClusterHarness.Member m : h.members) {
-                        if (m.engine().getEngineConfig() == null) {
-                            return false;
-                        }
-                    }
-                    return true;
-                }, 20_000));
-                final int records = h.union.size();
-                for (byte[] f : List.of(MeSessionAuthorityTest.openOrdersRequest(4), engineConfig(2, 1, 0, 0, 100_000),
-                        create(962, 0, 100, 0, 59_000, 1))) {
-                    assertTrue(MeClusterHarness.offer(replica, f, 10_000) > 0);
-                }
-                assertTrue("(d) behaviour 1: templates 7, 8, 9 refused on every member", awaitRefusedOnAll(h, replica, 3));
-                assertTrue(h.awaitQuiescence(admin, 10_000));
-                assertEquals("(d) behaviour 1: journals unchanged", records, h.union.size());
-                assertTrue("(d) nothing applied", h.outcomes.isEmpty());
-                for (MeClusterHarness.Member m : h.members) {
-                    assertEquals("(d) behaviour 1: the config is still version 1 on member " + m.id, 1,
-                            m.engine().getEngineConfig().configVersion);
-                }
             }
         }
     }

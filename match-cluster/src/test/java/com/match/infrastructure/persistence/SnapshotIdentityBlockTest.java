@@ -18,9 +18,9 @@ import static com.match.application.engine.BehaviourTwoHarness.fresh2;
 import static org.junit.Assert.*;
 
 /**
- * The snapshot identity block (marker 3). Layout and position, the forced
- * envelope, the empty-ledger shape, every reader refusal, the unsigned behaviour version and the
- * restore order in both launch modes.
+ * The snapshot identity block (marker 3). Layout and position, the envelope, the empty-ledger shape,
+ * every reader refusal (behaviour 1 included, before anything is installed), the unsigned behaviour
+ * version and the restore order.
  *
  * <p>A behaviour-2 image is envelope 4 and the identity block is
  * followed by the ledger v2 block (marker 4, also when empty); the "withLedger" images record a
@@ -51,24 +51,24 @@ public class SnapshotIdentityBlockTest {
         return h;
     }
 
+    /** The identity block (41) and the empty ledger v2 block (21) that end an empty-ledger image's blocks. */
+    private static final int IDENTITY_AND_EMPTY_LEDGER = 41 + 21;
+
     /**
-     * The behaviour-1 body of an envelope-3 image (the payload without its trailing empty
-     * v1 ledger block, which the writer always emits, and the time trailer): the bytes a behaviour-2 payload starts with.
+     * The body and the config block of an empty-ledger envelope-4 image: its blocks without the identity block and
+     * the empty ledger v2 block that follow them (the bytes an identity block is placed after).
      */
-    static byte[] body1(byte[] image) {
-        final UnsafeBuffer b = new UnsafeBuffer(image);
-        assertEquals("envelope 3", 3, b.getInt(8));
-        final byte[] p = Arrays.copyOfRange(image, 20, image.length - SnapshotCodec.timeTrailerLength(image));
-        final UnsafeBuffer t = new UnsafeBuffer(p);
-        assertEquals("the empty v1 ledger block ends the payload", 2, t.getByte(p.length - 9));
-        assertEquals(1, t.getInt(p.length - 8));
-        assertEquals(0, t.getInt(p.length - 4));
-        return Arrays.copyOf(p, p.length - 9);
+    static byte[] body2(byte[] image) {
+        assertEquals("envelope 4", 4, envelopeVersion(image));
+        final byte[] p = payload(image);
+        assertEquals("the empty ledger v2 block ends the blocks", 4, p[p.length - 21]);
+        assertEquals("the identity block precedes it", 3, p[p.length - IDENTITY_AND_EMPTY_LEDGER]);
+        return Arrays.copyOf(p, p.length - IDENTITY_AND_EMPTY_LEDGER);
     }
 
     private static boolean enveloped(byte[] image) {
         final UnsafeBuffer b = new UnsafeBuffer(image);
-        return image.length >= 20 && b.getLong(0) < 0 && (b.getInt(8) == 3 || b.getInt(8) == 4)
+        return image.length >= 20 && b.getLong(0) < 0 && b.getInt(8) == 4
                 && b.getInt(12) == image.length - 20;
     }
 
@@ -147,40 +147,35 @@ public class SnapshotIdentityBlockTest {
 
     @Test
     public void emptyLedgerImageIsEnvelopedAndEndsWithTheIdentityBlock() {
-        try (BehaviourTwoHarness two = at(fresh2(), false);
-             BehaviourTwoHarness one = at(config(1, 1, 0, 0, 100_000), false)) {
-            // Behaviour 1 with an empty ledger is envelope 3 with an empty v1 ledger block
-            assertTrue("behaviour 1, empty ledger: enveloped", enveloped(image(one)));
-            assertEquals(3, envelopeVersion(image(one)));
-            final byte[] b1 = body1(image(one));
+        try (BehaviourTwoHarness two = at(fresh2(), false)) {
             final byte[] i2 = image(two);
+            assertTrue("enveloped", enveloped(i2));
             assertEquals("behaviour 2 is envelope 4", 4, envelopeVersion(i2));
             final byte[] p2 = payload(i2);
-            assertEquals("payload = behaviour-1 image + 41-byte block + empty 21-byte ledger v2 block",
-                    b1.length + 41 + 21, p2.length);
-            assertArrayEquals("the bytes before the block are the behaviour-1 bytes",
-                    b1, Arrays.copyOf(p2, b1.length));
+            final byte[] b2 = body2(i2);
+            assertEquals("payload = body and config block + 41-byte block + empty 21-byte ledger v2 block",
+                    b2.length + 41 + 21, p2.length);
             assertArrayEquals(identityBlock(1, 2, 50_000, 13, G, G, 2),
-                    Arrays.copyOfRange(p2, b1.length, b1.length + 41));
+                    Arrays.copyOfRange(p2, b2.length, b2.length + 41));
             assertArrayEquals("the empty ledger v2 block ends the payload", emptyLedgerV2(50_000),
-                    Arrays.copyOfRange(p2, b1.length + 41, p2.length));
+                    Arrays.copyOfRange(p2, b2.length + 41, p2.length));
+            // The body ends with the config block: the image of the same engine before its genesis is the body alone.
+            final byte[] virgin = payload(image(Engine.deferredUntilConfig()));
+            assertEquals("the config block (marker 1) follows the body, one market (12 bytes) longer", 1,
+                    b2[virgin.length + 12]);
         }
     }
 
     @Test
     public void identityBlockPrecedesTheLedgerBlock() {
-        try (BehaviourTwoHarness two = at(fresh2(), true);
-             BehaviourTwoHarness one = at(config(1, 1, 0, 0, 100_000), true)) {
-            final byte[] p1 = payload(image(one));
+        try (BehaviourTwoHarness two = at(fresh2(), true)) {
             final byte[] p2 = payload(image(two));
-            final int ledgerLength = 1 + 4 + 4 + 120;
-            final int split = p1.length - ledgerLength;
-            assertEquals("ledger marker", 2, p1[split]);
+            final int ledgerLength = 21 + 132;
+            final int split = p2.length - ledgerLength - 41;
             // FRESH took journalSeq 1 and the durable outcome 2, so the block carries 3.
-            final byte[] expectedPrefix = concat(Arrays.copyOf(p1, split), identityBlock(1, 2, 50_000, 13, G, G, 3));
-            assertArrayEquals(expectedPrefix, Arrays.copyOf(p2, expectedPrefix.length));
-            // Then the ledger v2 block with the one entry (132 B), not the v1 block.
-            final UnsafeBuffer v2 = new UnsafeBuffer(Arrays.copyOfRange(p2, expectedPrefix.length, p2.length));
+            assertArrayEquals(identityBlock(1, 2, 50_000, 13, G, G, 3), Arrays.copyOfRange(p2, split, split + 41));
+            // Then the ledger v2 block with the one entry (132 B).
+            final UnsafeBuffer v2 = new UnsafeBuffer(Arrays.copyOfRange(p2, split + 41, p2.length));
             assertEquals("ledger v2 block length", 21 + 132, v2.capacity());
             assertEquals("marker 4", 4, v2.getByte(0));
             assertEquals("block version 2", 2, v2.getInt(1));
@@ -193,25 +188,14 @@ public class SnapshotIdentityBlockTest {
         }
     }
 
-    @Test
-    public void behaviourOneImageIsUnchangedByTheV12Values() {
-        try (BehaviourTwoHarness a = at(config(1, 1, 99, 13, 5), false);
-             BehaviourTwoHarness b = BehaviourTwoHarness.configMode()) {
-            b.apply(EngineConfigState.of(1, EngineConfigState.IMPL_ARRAY, 4096, 100, 0,
-                    BehaviourTwoHarness.btcMarket()), 64L);
-            assertArrayEquals("a normalized behaviour-1 record writes the behaviour-1 bytes", image(b), image(a));
-        }
-    }
-
     // ---- reader refusals ----
 
     @Test
     public void readerRefusesEveryMalformedIdentityBlock() {
-        try (BehaviourTwoHarness two = at(fresh2(), false);
-             BehaviourTwoHarness one = at(config(1, 1, 0, 0, 100_000), false)) {
+        try (BehaviourTwoHarness two = at(fresh2(), false)) {
             final byte[] good = image(two);
             final byte[] p = payload(good);
-            final byte[] prefix = body1(image(one));
+            final byte[] prefix = body2(good);
             // Every case carries the (valid, empty) ledger v2 block after the identity block,
             // so each is refused for its identity-block defect, not for a missing marker 4.
             final byte[] tail = emptyLedgerV2(50_000);
@@ -225,7 +209,15 @@ public class SnapshotIdentityBlockTest {
             assertRefused("identity block without the envelope", p);
             assertRefused("truncated block", envelope(good, Arrays.copyOf(p, p.length - 8)));
             assertRefused("block version 2", envelope(good, concat(concat(prefix, identityBlock(2, 2, 50_000, 13, G, G, 2)), tail)));
-            assertRefused("behaviour 1 in the block", envelope(good, concat(concat(prefix, identityBlock(1, 1, 50_000, 13, G, G, 2)), tail)));
+            final byte[] behaviourOne = envelope(good, concat(concat(prefix, identityBlock(1, 1, 50_000, 13, G, G, 2)), tail));
+            assertRefused("behaviour 1 in the block", behaviourOne);
+            final Engine target = Engine.deferredUntilConfig();
+            final String why = assertThrows(IllegalStateException.class, () -> SnapshotCodec.deserialize(
+                    new UnsafeBuffer(behaviourOne), 0, behaviourOne.length, target)).getMessage();
+            assertTrue(why, why.contains("refused: the image records behaviorVersion 1; behaviour 1 is retired"));
+            assertTrue("refused before anything is installed", target.isVirgin());
+            assertTrue(target.getEngines().isEmpty());
+            assertEquals("not even the log time", 0L, target.logTime());
             assertRefused("meEpoch != genesisId", envelope(good, concat(concat(prefix, identityBlock(1, 2, 50_000, 13, G, G + 1, 2)), tail)));
             assertRefused("nextJournalSeq 1", envelope(good, concat(concat(prefix, identityBlock(1, 2, 50_000, 13, G, G, 1)), tail)));
             assertRefused("structurally invalid four (ceiling 11)",
@@ -233,16 +225,10 @@ public class SnapshotIdentityBlockTest {
             assertRefused("an envelope-3 image with the identity block",
                     envelope(good, concat(prefix, identityBlock(1, 2, 50_000, 13, G, G, 2)), 3));
 
-            // No config block before it: a config-less image followed by the block.
-            final Engine legacy = com.match.application.engine.TestEngines.withCompiledMarkets("direct");
-            try {
-                // The config-less image is envelope 3; its body is what the block would follow
-                final byte[] noConfig = body1(image(legacy));
-                assertRefused("no config block precedes it",
-                        envelope(good, concat(concat(noConfig, identityBlock(1, 2, 50_000, 13, G, G, 2)), tail)));
-            } finally {
-                legacy.close();
-            }
+            // No config block before it: an image before the genesis (the body alone) followed by the block.
+            final byte[] noConfig = payload(image(Engine.deferredUntilConfig()));
+            assertRefused("no config block precedes it",
+                    envelope(good, concat(concat(noConfig, identityBlock(1, 2, 50_000, 13, G, G, 2)), tail)));
 
             // Control: the good image restores.
             final Engine e = Engine.deferredUntilConfig();
@@ -256,9 +242,12 @@ public class SnapshotIdentityBlockTest {
     @Test
     public void behaviourAboveTwoToTheThirtyOneRoundTripsUnsignedAndHaltsNotThrows() {
         final long t = 3_000_000_000L;
-        try (BehaviourTwoHarness h = at(config(1, t, G, 13, 50_000), false)) {
-            assertEquals("the 12-jar halts at FRESH (check a)", 1, h.failFast.get());
-            final byte[] img = image(h);
+        try (BehaviourTwoHarness h = at(fresh2(), false)) {
+            // A genesis at a behaviour this jar does not run is refused INVALID, so the image is hand-built: the
+            // behaviour-2 image with the identity block naming t (its low 32 bits, read back unsigned).
+            final byte[] good = image(h);
+            final byte[] img = envelope(good, concat(concat(body2(good),
+                    identityBlock(1, (int) t, 50_000, 13, G, G, 2)), emptyLedgerV2(50_000)));
             final Engine e = Engine.deferredUntilConfig();
             final SnapshotCodec.Decoded d = SnapshotCodec.deserialize(new UnsafeBuffer(img), 0, img.length, e);
             assertTrue(d.identityPresent);
@@ -272,10 +261,10 @@ public class SnapshotIdentityBlockTest {
         }
     }
 
-    // ---- reader order, both launch modes ----
+    // ---- reader order ----
 
     @Test
-    public void restoreRecordsTheTenFieldConfigAndBindsTheIdentityInBothModes() {
+    public void restoreRecordsTheTenFieldConfigAndBindsTheIdentity() {
         try (BehaviourTwoHarness h = at(fresh2(), true)) {
             final byte[] img = image(h);
             final String recorded = h.engine.getEngineConfig().describe();
@@ -287,16 +276,6 @@ public class SnapshotIdentityBlockTest {
             assertEquals(identity, configMode.meIdentity().toString());
             assertNotNull("engines rebuilt from the 10-field config", configMode.getEngine(BehaviourTwoHarness.MARKET));
             assertEquals("the ledger v2 carries the entry", 1, configMode.ledgerV2().size());
-            assertEquals(0, configMode.commandLedger().size());
-
-            final Engine legacyMode = com.match.application.engine.TestEngines.withCompiledMarkets("array");
-            try {
-                SnapshotCodec.deserialize(new UnsafeBuffer(img), 0, img.length, legacyMode);
-                assertEquals(recorded, legacyMode.getEngineConfig().describe());
-                assertEquals(identity, legacyMode.meIdentity().toString());
-            } finally {
-                legacyMode.close();
-            }
             configMode.close();
         }
     }

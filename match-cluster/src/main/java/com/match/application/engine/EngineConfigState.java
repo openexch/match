@@ -43,20 +43,14 @@ public final class EngineConfigState {
     public final MarketDef[] markets;
 
     // ---- order-schema v12 ----
-    // Carried as decoded (pre-12 frames map to the defaults below). They stay EXCLUDED from
-    // equalsConfig, equalsIgnoringVersion, canonicalString/canonicalHash and toString (these five
-    // methods are unchanged, so the #224 canonical hash is unchanged by construction). Added:
-    // the structural rules S-b/S-c in invalidReason, the behaviour-1 normalization
-    // (normalizedForBehaviourOne), the behaviour-2 equality sameBehaviourTwoConfig (row 8 only),
-    // describe() for log lines, and the snapshot identity block (SnapshotCodec marker 3).
-    /** Pre-12 default of {@link #behaviorVersion}. */
-    public static final long DEFAULT_BEHAVIOR_VERSION = 1L;
-    /** Pre-12 default of {@link #commandLedgerCapacity}. */
-    public static final long DEFAULT_COMMAND_LEDGER_CAPACITY = 100_000L;
-    /** Pre-12 default of {@link #genesisId}. */
-    public static final long DEFAULT_GENESIS_ID = 0L;
-    /** Pre-12 default of {@link #maxWireVersion}. */
-    public static final long DEFAULT_MAX_WIRE_VERSION = 0L;
+    // Carried as decoded (a pre-12 frame carries none of them: the demuxer passes 0, which no rule
+    // admits). They stay EXCLUDED from equalsConfig, equalsIgnoringVersion,
+    // canonicalString/canonicalHash and toString (the #224 canonical hash is unchanged by
+    // construction). Used by the structural rules in invalidReason, the equality
+    // sameBehaviourTwoConfig (the DUPLICATE row), describe() for log lines, and the snapshot
+    // identity block (SnapshotCodec marker 3).
+    /** The lowest behaviour version a config can carry: behaviour 1 is retired (a clean genesis starts at 2). */
+    public static final long MIN_BEHAVIOR_VERSION = 2L;
 
     public final long behaviorVersion;       // uint32 on the wire
     public final long commandLedgerCapacity; // uint32 on the wire
@@ -65,7 +59,7 @@ public final class EngineConfigState {
 
     /** Largest legal uint32 value (4294967295 is the SBE uint32 null). */
     public static final long UINT32_MAX_VALUE = 4_294_967_294L;
-    /** Smallest recordable wire ceiling at behaviour >= 2: template 9 needs order-schema v12. */
+    /** Smallest recordable wire ceiling: template 9 needs order-schema v12. */
     public static final long MIN_MAX_WIRE_VERSION = 12L;
     /** Largest legal uint16 value (65535 is the SBE uint16 null). */
     public static final long UINT16_MAX_VALUE = 65_534L;
@@ -120,16 +114,9 @@ public final class EngineConfigState {
     /**
      * Build a normalized config: the markets array is defensively copied and sorted ascending by
      * {@code marketId}. Never throws for garbage values — validity is {@link #invalidReason()}.
+     * The four v12 values are carried and excluded from every comparison except
+     * {@link #sameBehaviourTwoConfig}.
      */
-    public static EngineConfigState of(long configVersion, String impl, long bookCapacity,
-                                       long maxMatchesPerOrder, long maxOrdersPerLevel,
-                                       MarketDef[] markets) {
-        return of(configVersion, impl, bookCapacity, maxMatchesPerOrder, maxOrdersPerLevel, markets,
-                DEFAULT_BEHAVIOR_VERSION, DEFAULT_COMMAND_LEDGER_CAPACITY, DEFAULT_GENESIS_ID,
-                DEFAULT_MAX_WIRE_VERSION);
-    }
-
-    /** {@link #of} with the four v12 values (carried, excluded from every comparison above). */
     public static EngineConfigState of(long configVersion, String impl, long bookCapacity,
                                        long maxMatchesPerOrder, long maxOrdersPerLevel,
                                        MarketDef[] markets, long behaviorVersion,
@@ -176,30 +163,27 @@ public final class EngineConfigState {
                         + "] for impl=direct";
             }
         }
-        // 0 is a v12 producer that did not set the field; 4294967295 the null.
-        if (behaviorVersion < 1 || behaviorVersion > UINT32_MAX_VALUE) {
-            return "behaviorVersion=" + behaviorVersion + " must be in [1, " + UINT32_MAX_VALUE + "]";
+        // 0 is a pre-12 frame or a v12 producer that did not set the field; 4294967295 the null;
+        // 1 is the retired behaviour.
+        if (behaviorVersion < MIN_BEHAVIOR_VERSION || behaviorVersion > UINT32_MAX_VALUE) {
+            return "behaviorVersion=" + behaviorVersion + " must be in [" + MIN_BEHAVIOR_VERSION + ", "
+                    + UINT32_MAX_VALUE + "]" + (behaviorVersion == 1 ? " (behaviour 1 is retired)"
+                    : behaviorVersion == 0 ? " (missing: a pre-v12 frame carries none)" : "");
         }
-        // S-c: behaviour >= 2 only. S-d: at behaviour 1 the three v12 values are not checked (the
-        // state machine normalizes them) and configVersion keeps today's acceptance, so every
-        // behaviour-1 log replays unchanged.
-        if (behaviorVersion >= 2) {
-            if (configVersion < 1 || configVersion > UINT32_MAX_VALUE) {
-                return "configVersion=" + configVersion + " must be in [1, " + UINT32_MAX_VALUE
-                        + "] at behaviorVersion " + behaviorVersion + " (journal record 5 carries it)";
-            }
-            if (genesisId < 1) {
-                return "genesisId=" + genesisId + " must be in [1, " + Long.MAX_VALUE
-                        + "] at behaviorVersion " + behaviorVersion + " (it becomes meEpoch)";
-            }
-            if (maxWireVersion < MIN_MAX_WIRE_VERSION || maxWireVersion > UINT16_MAX_VALUE) {
-                return "maxWireVersion=" + maxWireVersion + " must be in [" + MIN_MAX_WIRE_VERSION + ", "
-                        + UINT16_MAX_VALUE + "] at behaviorVersion " + behaviorVersion;
-            }
-            if (commandLedgerCapacity < 1 || commandLedgerCapacity > Integer.MAX_VALUE) {
-                return "commandLedgerCapacity=" + commandLedgerCapacity + " must be in [1, "
-                        + Integer.MAX_VALUE + "] at behaviorVersion " + behaviorVersion;
-            }
+        if (configVersion < 1 || configVersion > UINT32_MAX_VALUE) {
+            return "configVersion=" + configVersion + " must be in [1, " + UINT32_MAX_VALUE
+                    + "] (journal record 5 carries it)";
+        }
+        if (genesisId < 1) {
+            return "genesisId=" + genesisId + " must be in [1, " + Long.MAX_VALUE + "] (it becomes meEpoch)";
+        }
+        if (maxWireVersion < MIN_MAX_WIRE_VERSION || maxWireVersion > UINT16_MAX_VALUE) {
+            return "maxWireVersion=" + maxWireVersion + " must be in [" + MIN_MAX_WIRE_VERSION + ", "
+                    + UINT16_MAX_VALUE + "]";
+        }
+        if (commandLedgerCapacity < 1 || commandLedgerCapacity > Integer.MAX_VALUE) {
+            return "commandLedgerCapacity=" + commandLedgerCapacity + " must be in [1, "
+                    + Integer.MAX_VALUE + "]";
         }
         if (markets.length == 0) {
             return "markets is empty — a cluster with no markets cannot create engines";
@@ -273,8 +257,8 @@ public final class EngineConfigState {
     }
 
     /**
-     * Row 8: {@link #equalsConfig} AND the four v12 values equal. Used only by the
-     * behaviour >= 2 DUPLICATE row; the five comparison/format methods stay as they are.
+     * {@link #equalsConfig} AND the four v12 values equal: the DUPLICATE row. The five
+     * comparison/format methods stay as they are.
      */
     public boolean sameBehaviourTwoConfig(EngineConfigState o) {
         return equalsConfig(o)
@@ -282,23 +266,6 @@ public final class EngineConfigState {
                 && commandLedgerCapacity == o.commandLedgerCapacity
                 && genesisId == o.genesisId
                 && maxWireVersion == o.maxWireVersion;
-    }
-
-    /**
-     * The form a behaviour-1 decision records. The four v12 values are replaced by
-     * the pre-12 defaults whatever a v12 frame carried, so replay and restore of a behaviour-1
-     * cluster give the same object (a behaviour-1 snapshot has no identity block).
-     */
-    public EngineConfigState normalizedForBehaviourOne() {
-        if (behaviorVersion == DEFAULT_BEHAVIOR_VERSION
-                && commandLedgerCapacity == DEFAULT_COMMAND_LEDGER_CAPACITY
-                && genesisId == DEFAULT_GENESIS_ID
-                && maxWireVersion == DEFAULT_MAX_WIRE_VERSION) {
-            return this;
-        }
-        return new EngineConfigState(configVersion, impl, bookCapacity, maxMatchesPerOrder,
-                maxOrdersPerLevel, markets, DEFAULT_BEHAVIOR_VERSION, DEFAULT_COMMAND_LEDGER_CAPACITY,
-                DEFAULT_GENESIS_ID, DEFAULT_MAX_WIRE_VERSION);
     }
 
     /**

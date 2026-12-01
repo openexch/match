@@ -54,7 +54,6 @@ public class PreConfigDurableCommandTest {
                 publisher.start();
             }, publisher::publishEngineConfig);
             demuxer.setEngineConfigHandler(sm::onEngineConfig);
-            demuxer.setPreConfigOrderRejectHandler((m, u, o, b, t) -> { });
         }
 
         List<byte[]> run(List<Entry> log) {

@@ -126,20 +126,20 @@ public class LaunchModeRemovedTest {
             try (AeronCluster admin = h.connect(ClusterSessionClass.ADMIN);
                  AeronCluster forwarder = h.connect(ClusterSessionClass.FORWARDER)) {
                 for (final MeClusterHarness.Member m : h.members) {
-                    assertFalse("member " + m.id + " has no engines at boot", m.engine().hasEngines());
+                    assertTrue("member " + m.id + " has no engines at boot", m.engine().getEngines().isEmpty());
                 }
                 assertTrue(MeClusterHarness.offer(forwarder, create(30_001, 0, 101, 0, 59_000, 1), 10_000) > 0);
                 assertTrue("every member rejected the pre-config order", MeClusterHarness.await(forwarder,
                         () -> java.util.Arrays.stream(h.members).allMatch(m -> m.demuxer().preConfigOrderRejectCount() == 1),
                         20_000));
                 for (final MeClusterHarness.Member m : h.members) {
-                    assertFalse("member " + m.id + " still has no engines", m.engine().hasEngines());
+                    assertTrue("member " + m.id + " still has no engines", m.engine().getEngines().isEmpty());
                 }
                 assertTrue(MeClusterHarness.offer(admin, engineConfig(1, 2, G, 13, 1_000), 10_000) > 0);
                 assertTrue(MeClusterHarness.await(admin,
                         () -> h.engineConfigRecords.get() >= MeClusterHarness.MEMBERS, 20_000));
                 for (final MeClusterHarness.Member m : h.members) {
-                    assertTrue("member " + m.id + " created its engines from the config", m.engine().hasEngines());
+                    assertFalse("member " + m.id + " created its engines from the config", m.engine().getEngines().isEmpty());
                     assertEquals("member " + m.id + " rejected exactly the one order", 1,
                             m.demuxer().preConfigOrderRejectCount());
                 }

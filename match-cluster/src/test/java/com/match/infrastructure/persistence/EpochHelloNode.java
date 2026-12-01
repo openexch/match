@@ -137,7 +137,7 @@ final class EpochHelloNode {
         cmd.setTotalPrice(0L);
         cmd.setOrderSide(side);
         cmd.setOrderType(OrderType.LIMIT);
-        e.acceptOrder(market, Engine.CMD_CREATE, cmd, e.advanceLogTime(cluster.time));
+        com.match.application.engine.TestEngines.accept(e, market, Engine.CMD_CREATE, cmd, e.advanceLogTime(cluster.time));
     }
 
     long bookVersion(final int market) {

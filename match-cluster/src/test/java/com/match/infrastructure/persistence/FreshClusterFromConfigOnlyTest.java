@@ -93,7 +93,7 @@ public class FreshClusterFromConfigOnlyTest {
             try (AeronCluster admin = h.connect(ClusterSessionClass.ADMIN);
                  AeronCluster forwarder = h.connect(ClusterSessionClass.FORWARDER)) {
                 for (final MeClusterHarness.Member m : h.members) {
-                    assertFalse("member " + m.id + " has no engines before the config", m.engine().hasEngines());
+                    assertTrue("member " + m.id + " has no engines before the config", m.engine().getEngines().isEmpty());
                 }
                 assertTrue(MeClusterHarness.offer(admin, engineConfig(1, 2, G, 13, 1_000), 10_000) > 0);
                 assertTrue(MeClusterHarness.await(admin,
@@ -101,7 +101,7 @@ public class FreshClusterFromConfigOnlyTest {
                 // record 5 carries the FRESH position: one copy in the union means one position on every member
                 assertEquals("the FRESH record is identical on every member", 0, h.unionMismatches.get());
                 for (final MeClusterHarness.Member m : h.members) {
-                    assertTrue("member " + m.id + " created its engines", m.engine().hasEngines());
+                    assertFalse("member " + m.id + " created its engines", m.engine().getEngines().isEmpty());
                     assertEquals(m.engine().getEngineConfig().describe(),
                             h.members[0].engine().getEngineConfig().describe());
                 }

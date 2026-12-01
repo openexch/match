@@ -43,7 +43,7 @@ public final class MutableDurableIntent implements DurableIntentView {
         return this;
     }
 
-    /** A copy as the immutable record (allocates; behaviour 1 and tests only). */
+    /** A copy as the immutable record (allocates; tests only). */
     public DurableOrderIntent toRecord() {
         return new DurableOrderIntent(idHigh, idLow, userId, omsOrderId, oldOrderId, price, quantity, budget,
                 marketId, kind, type, side, timeInForce, expectedOldRemaining);

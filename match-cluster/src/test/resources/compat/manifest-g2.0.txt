@@ -1,7 +1,6 @@
 format=member-compat-manifest/1
 wire_floor=9
 wire_top=13
-behaviors=1,2
-layout=3 since_behavior=1
+behaviors=2
 layout=4 since_behavior=2
 journal=me-journal schema=4 version=2

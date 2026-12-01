@@ -72,7 +72,7 @@ public class DeterminismVerificationTest {
             assertEquals(on.h.engine.meIdentity().nextJournalSeq(), sinkless.h.engine.meIdentity().nextJournalSeq());
             assertEquals(on.h.engine.getTradeIdGenerator(), sinkless.h.engine.getTradeIdGenerator());
             assertEquals(1L, sinkless.h.engine.suppressedDuplicateCount());
-            assertTrue(sinkless.h.engine.isJournalSeqDense());
+            assertTrue(sinkless.h.engine.meIdentity().isBound());
             assertEquals(0, sinkless.demuxer.applyErrorCount());
             assertArrayEquals("sink-less snapshot bytes incl. identity block and omsMap", on.snapshot(),
                     sinkless.snapshot());
@@ -121,12 +121,12 @@ public class DeterminismVerificationTest {
             assertEquals(1, f.size());
             assertEquals(DurableCommandOutcome.WRONG_OWNER, record3(f.get(0)).result());
             assertEquals(5L, journalSeqOf(f.get(0)));
-            final int ledger = r.h.engine.commandLedger().size();
+            final int ledger = r.h.engine.ledgerV2().size();
 
             assertTrue("REJECTED retry: no frame", r.apply(new Entry(rejected, 576L, 1_004L)).isEmpty());
             assertTrue("NOT_OWNER retry: no frame", r.apply(new Entry(notOwner, 704L, 1_005L)).isEmpty());
             assertEquals(2L, r.h.engine.suppressedDuplicateCount());
-            assertEquals(ledger, r.h.engine.commandLedger().size());
+            assertEquals(ledger, r.h.engine.ledgerV2().size());
             assertEquals(6L, r.h.engine.meIdentity().nextJournalSeq());
             f = r.apply(new Entry(durableCreate(4, 300, 9004, 0, 58_000, 1), 832L, 1_006L));
             assertEquals("the next record is 6", 6L, journalSeqOf(f.get(0)));

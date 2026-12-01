@@ -32,43 +32,48 @@ public class SbeDemuxerTest {
 
     // ==================== Helpers ====================
 
-    /** v8: no totalPrice on the wire — a MARKET buy's budget rides in {@code price}. */
+    // Core-shaped ids: idHigh = omsOrderId, idLow = attempt << 2 | kind.
+    private long nextOms = 1_000;
+    private long nextAttempt = 1;
+
+    private int encodeDurable(long idHigh, long idLow, int kind, long userId, long oldOrderId, int marketId,
+                              OrderSide side, OrderType type, long price, long quantity, long budget,
+                              long expectedOldRemaining) {
+        new DurableOrderCommandEncoder().wrapAndApplyHeader(buffer, 0, headerEncoder)
+                .commandIdHigh(idHigh).commandIdLow(idLow).userId(userId).omsOrderId(idHigh)
+                .oldOrderId(oldOrderId).price(price).quantity(quantity).budget(budget).marketId(marketId)
+                .commandKind((short) kind)
+                .orderType((short) (type == OrderType.LIMIT ? 0 : type == OrderType.MARKET ? 1 : 2))
+                .orderSide((short) (side == OrderSide.BID ? 0 : 1))
+                .timeInForce((short) 0).expectedOldRemaining(expectedOldRemaining);
+        return MessageHeaderEncoder.ENCODED_LENGTH + DurableOrderCommandEncoder.BLOCK_LENGTH;
+    }
+
+    /** A durable CREATE (template 9) with a fresh omsOrderId; a MARKET order's budget is {@code price}. */
     private int encodeCreateOrder(long userId, int marketId,
                                   OrderSide side, OrderType type,
                                   long price, long quantity) {
-        CreateOrderEncoder encoder = new CreateOrderEncoder();
-        encoder.wrapAndApplyHeader(buffer, 0, headerEncoder);
-        encoder.userId(userId);
-        encoder.marketId(marketId);
-        encoder.orderSide(side);
-        encoder.orderType(type);
-        encoder.price(price);
-        encoder.quantity(quantity);
-        return MessageHeaderEncoder.ENCODED_LENGTH + encoder.encodedLength();
+        final boolean market = type == OrderType.MARKET;
+        return encodeDurable(nextOms++, 0, 0, userId, 0, marketId, side, type, market ? 0 : price, quantity,
+                market ? price : 0, 0);
     }
 
+    /** A durable CANCEL of {@code orderId}, naming the omsOrderId its leg is mapped to. */
     private int encodeCancelOrder(long userId, long orderId, int marketId) {
-        CancelOrderEncoder encoder = new CancelOrderEncoder();
-        encoder.wrapAndApplyHeader(buffer, 0, headerEncoder);
-        encoder.userId(userId);
-        encoder.orderId(orderId);
-        encoder.marketId(marketId);
-        return MessageHeaderEncoder.ENCODED_LENGTH + encoder.encodedLength();
+        final long oms = engine.legIndex().get(orderId);
+        return encodeDurable(oms < 1 ? nextOms++ : oms, (nextAttempt++ << 2) | 1, 1, userId, orderId, marketId,
+                OrderSide.BID, OrderType.LIMIT, 0, 0, 0, 0);
     }
 
+    /** A durable UPDATE of {@code orderId}; the reference is the leg's remaining (at least 1). */
     private int encodeUpdateOrder(long userId, long orderId, int marketId,
                                   OrderSide side, OrderType type,
                                   long price, long quantity) {
-        UpdateOrderEncoder encoder = new UpdateOrderEncoder();
-        encoder.wrapAndApplyHeader(buffer, 0, headerEncoder);
-        encoder.userId(userId);
-        encoder.orderId(orderId);
-        encoder.marketId(marketId);
-        encoder.orderSide(side);
-        encoder.orderType(type);
-        encoder.price(price);
-        encoder.quantity(quantity);
-        return MessageHeaderEncoder.ENCODED_LENGTH + encoder.encodedLength();
+        final long oms = engine.legIndex().get(orderId);
+        final long remaining = engine.getEngine(marketId) == null ? 0
+                : engine.getEngine(marketId).restingRemaining(orderId, side == OrderSide.BID);
+        return encodeDurable(oms < 1 ? nextOms++ : oms, (nextAttempt++ << 2) | 2, 2, userId, orderId, marketId,
+                side, type, price, quantity, 0, Math.max(1, remaining));
     }
 
     // ==================== CreateOrder Tests ====================
@@ -331,19 +336,19 @@ public class SbeDemuxerTest {
 
     @Test
     public void minSupportedVersionAccepted() {
-        // Today MIN == ceiling, so this duplicates currentVersionAccepted; after a ceiling
-        // bump it becomes the rolling-upgrade guarantee (a floor-version producer keeps flowing).
-        long price = FixedPoint.fromDouble(60000.0);
-        long qty = FixedPoint.fromDouble(1.0);
-        int len = encodeCreateOrder(100L, 1, OrderSide.BID, OrderType.LIMIT, price, qty);
+        // The rolling-upgrade guarantee: a floor-version producer keeps flowing. Template 9 needs v11
+        // (its B0 row), so the floor frame is the open-orders read, which every supported version carries.
+        final java.util.List<Long> served = new java.util.ArrayList<>();
+        demuxer.setOpenOrdersSnapshotRequestHandler(served::add);
+        int len = MessageHeaderEncoder.ENCODED_LENGTH + new RequestOpenOrdersSnapshotEncoder()
+                .wrapAndApplyHeader(buffer, 0, headerEncoder).requestId(77).encodedLength();
         overwriteHeaderVersion(SbeDemuxer.MIN_SUPPORTED_SCHEMA_VERSION);
 
         demuxer.dispatchTrusted(buffer, 0, len, System.nanoTime());
 
         assertEquals("Floor-version frame must not count as a schema reject",
                 0L, demuxer.schemaRejectCount());
-        assertFalse("Floor-version frame must reach the engine",
-                engine.getEngine(1).isBidEmpty());
+        assertEquals("Floor-version frame must be served", java.util.List.of(77L), served);
     }
 
     @Test
@@ -371,8 +376,10 @@ public class SbeDemuxerTest {
 
         demuxer.dispatchTrusted(buffer, 0, len, System.nanoTime());
 
-        assertEquals("Above-ceiling frame must count as a schema reject",
-                1L, demuxer.schemaRejectCount());
+        // The recorded ceiling (13, the jar's top) decides first: a template 9 above it is journaled INVALID.
+        assertEquals("Above-ceiling durable frame is the above-ceiling INVALID",
+                1L, demuxer.aboveCeilingInvalidCount());
+        assertEquals(0L, demuxer.schemaRejectCount());
         assertTrue("Above-ceiling frame must never reach the engine",
                 engine.getEngine(1).isBidEmpty());
     }
@@ -403,10 +410,9 @@ public class SbeDemuxerTest {
         demuxer.dispatchTrusted(buffer, 0, len1, System.nanoTime());
         assertFalse(dme.isAskEmpty());
 
-        // Market buy with enough budget to buy 1 BTC at 60000 — since v8 the
-        // budget rides in the price field on the wire.
+        // Market buy bounded at 1 BTC with enough budget to buy it at 60000.
         long budget = FixedPoint.fromDouble(60000.0);
-        int len2 = encodeCreateOrder(200L, 1, OrderSide.BID, OrderType.MARKET, budget, 0L);
+        int len2 = encodeCreateOrder(200L, 1, OrderSide.BID, OrderType.MARKET, budget, FixedPoint.fromDouble(1.0));
         demuxer.dispatchTrusted(buffer, 0, len2, System.nanoTime());
 
         assertTrue("Ask should be consumed by market buy", dme.isAskEmpty());
@@ -453,11 +459,14 @@ public class SbeDemuxerTest {
         return encodeDurableV12(idLow, 0 /* CREATE */, 0L, tif, expectedOldRemaining);
     }
 
-    /** A v12 DurableOrderCommand of any kind (0 CREATE, 1 CANCEL, 2 UPDATE) for user 100 / oms 9001. */
-    private int encodeDurableV12(final long idLow, final int kind, final long oldOrderId, final int tif,
+    /**
+     * A v12 DurableOrderCommand of any kind (0 CREATE, 1 CANCEL, 2 UPDATE) for user 100 / oms 9001, core-shaped:
+     * idHigh = 9001, idLow = n << 2 | kind.
+     */
+    private int encodeDurableV12(final long n, final int kind, final long oldOrderId, final int tif,
                                  final long expectedOldRemaining) {
         new DurableOrderCommandEncoder().wrapAndApplyHeader(buffer, 0, headerEncoder)
-                .commandIdHigh(17).commandIdLow(idLow).userId(100).omsOrderId(9001).oldOrderId(oldOrderId)
+                .commandIdHigh(9001).commandIdLow((n << 2) | kind).userId(100).omsOrderId(9001).oldOrderId(oldOrderId)
                 .price(V12_PRICE).quantity(V12_QTY).budget(0).marketId(1)
                 .commandKind((short) kind).orderType((short) 0).orderSide((short) 0)
                 .timeInForce((short) tif).expectedOldRemaining(expectedOldRemaining);
@@ -503,12 +512,13 @@ public class SbeDemuxerTest {
         try (Durable d = new Durable()) {
             d.demuxer.dispatchTrusted(buffer, 0, encodeDurableV12(1, 2, 0), 1000L);
             assertEquals(0, d.demuxer.decodeRejectCount());
+            // A FOK on an empty book: its CANCELLED FOK_UNFILLABLE terminal, then its outcome.
             final java.util.List<byte[]> records = d.drain();
-            assertEquals(1, records.size());
-            final var o = outcome(records.get(0));
+            assertEquals(2, records.size());
+            final var o = outcome(records.get(1));
             assertEquals(2, o.timeInForce());
             assertEquals(0L, o.expectedOldRemaining());
-            assertEquals(1, d.engine.commandLedger().size());
+            assertEquals(1, d.engine.ledgerV2().size());
         }
     }
 
@@ -518,7 +528,7 @@ public class SbeDemuxerTest {
             d.demuxer.dispatchTrusted(buffer, 0, encodeDurableV12(1, 0, 5), 1000L);
             assertEquals("expectedOldRemaining on a CREATE is decode poison", 1, d.demuxer.decodeRejectCount());
             assertEquals(0, d.demuxer.applyErrorCount());
-            assertEquals(0, d.engine.commandLedger().size());
+            assertEquals(0, d.engine.ledgerV2().size());
             assertTrue(d.drain().isEmpty());
         }
     }
@@ -532,7 +542,7 @@ public class SbeDemuxerTest {
             d.demuxer.dispatchTrusted(buffer, 0, encodeDurableV12(2, 1 /* CANCEL */, resting, 0, 5), 1001L);
             assertEquals("expectedOldRemaining on a CANCEL is decode poison", 1, d.demuxer.decodeRejectCount());
             assertEquals(0, d.demuxer.applyErrorCount());
-            assertEquals("only the CREATE is in the ledger", 1, d.engine.commandLedger().size());
+            assertEquals("only the CREATE is in the ledger", 1, d.engine.ledgerV2().size());
             assertTrue("no record for the refused CANCEL", d.drain().isEmpty());
             assertFalse("the leg still rests", d.engine.getEngine(1).isBidEmpty());
         }
@@ -544,7 +554,7 @@ public class SbeDemuxerTest {
             d.demuxer.dispatchTrusted(buffer, 0, encodeDurableV12(1, 0, 0), 1000L);
             final long resting = outcome(d.drain().get(0)).orderId();
             assertTrue("the CREATE rests", resting > 0);
-            d.demuxer.dispatchTrusted(buffer, 0, encodeDurableV12(2, 2 /* UPDATE */, resting, 0, 5), 1001L);
+            d.demuxer.dispatchTrusted(buffer, 0, encodeDurableV12(2, 2 /* UPDATE */, resting, 0, V12_QTY), 1001L);
             assertEquals(0, d.demuxer.decodeRejectCount());
             final java.util.List<byte[]> records = d.drain().stream()
                     .filter(r -> new UnsafeBuffer(r).getShort(2, java.nio.ByteOrder.LITTLE_ENDIAN)
@@ -553,9 +563,9 @@ public class SbeDemuxerTest {
             assertEquals(1, records.size());
             final var o = outcome(records.get(0));
             assertEquals(2, o.commandKind());
-            assertEquals("echoed into record 3", 5L, o.expectedOldRemaining());
+            assertEquals("echoed into record 3", V12_QTY, o.expectedOldRemaining());
             assertEquals(com.match.domain.commands.DurableCommandOutcome.APPLIED, o.result());
-            assertEquals(2, d.engine.commandLedger().size());
+            assertEquals(2, d.engine.ledgerV2().size());
         }
     }
 
@@ -565,7 +575,7 @@ public class SbeDemuxerTest {
             d.demuxer.dispatchTrusted(buffer, 0, encodeDurableV12(1, 3, 0), 1000L);
             assertEquals(1, d.demuxer.decodeRejectCount());
             assertEquals(0, d.demuxer.applyErrorCount());
-            assertEquals(0, d.engine.commandLedger().size());
+            assertEquals(0, d.engine.ledgerV2().size());
             assertTrue(d.drain().isEmpty());
         }
     }
@@ -576,29 +586,25 @@ public class SbeDemuxerTest {
             d.demuxer.dispatchTrusted(buffer, 0, encodeDurableV12(1, 0, -1), 1000L);
             assertEquals(1, d.demuxer.decodeRejectCount());
             assertEquals(0, d.demuxer.applyErrorCount());
-            assertEquals(0, d.engine.commandLedger().size());
+            assertEquals(0, d.engine.ledgerV2().size());
             assertTrue(d.drain().isEmpty());
         }
     }
 
     @Test
-    public void v11DurableCommandMapsToZeroZeroAndJournalsLikeAV12ZeroZeroFrame() {
-        final byte[] v11Record;
+    public void v11DurableCommandIsJournaledInvalidAndNeverRecorded() {
         try (Durable d = new Durable()) {
             d.demuxer.dispatchTrusted(buffer, 0, encodeDurableV11(1), 1000L);
             assertEquals("a v11 block-71 frame is not a poison or bounds reject", 0, d.demuxer.decodeRejectCount());
             assertEquals(0, d.demuxer.schemaRejectCount());
-            assertEquals(1, d.engine.commandLedger().size());
+            assertEquals("B0: a v11 frame carries no tif, never recorded", 0, d.engine.ledgerV2().size());
             final java.util.List<byte[]> records = d.drain();
             assertEquals(1, records.size());
-            v11Record = records.get(0);
-            assertEquals(0, outcome(v11Record).timeInForce());
-            assertEquals(0L, outcome(v11Record).expectedOldRemaining());
-        }
-        try (Durable d = new Durable()) {
-            d.demuxer.dispatchTrusted(buffer, 0, encodeDurableV12(1, 0, 0), 1000L);
-            assertArrayEquals("v11 and v12 0/0 frames journal identical records",
-                    v11Record, d.drain().get(0));
+            assertEquals(com.match.domain.commands.DurableCommandOutcome.INVALID, outcome(records.get(0)).result());
+            assertEquals(0, outcome(records.get(0)).timeInForce());
+            assertEquals(0L, outcome(records.get(0)).expectedOldRemaining());
+            assertEquals(1L, d.engine.invalidWireCount());
+            assertTrue("nothing rests", d.engine.getEngine(1).isBidEmpty());
         }
     }
 
@@ -609,7 +615,7 @@ public class SbeDemuxerTest {
             headerEncoder.wrap(buffer, 0).blockLength(71);
             d.demuxer.dispatchTrusted(buffer, 0, MessageHeaderEncoder.ENCODED_LENGTH + 71, 1000L);
             assertEquals(1, d.demuxer.decodeRejectCount());
-            assertEquals(0, d.engine.commandLedger().size());
+            assertEquals(0, d.engine.ledgerV2().size());
             assertTrue(d.drain().isEmpty());
         }
     }
@@ -625,20 +631,6 @@ public class SbeDemuxerTest {
     }
 
     @Test
-    public void releaseCommandIdsIsCountedUnservedAndLeavesTheLedgerAlone() {
-        try (Durable d = new Durable()) {
-            d.demuxer.dispatchTrusted(buffer, 0, encodeDurableV12(1, 0, 0), 1000L);
-            d.drain();
-            final int before = d.engine.commandLedger().size();
-            d.demuxer.dispatchTrusted(buffer, 0, encodeRelease(2), 1001L);
-            assertEquals(1, d.demuxer.unservedTemplateCount());
-            assertEquals(0, d.demuxer.decodeRejectCount());
-            assertEquals(before, d.engine.commandLedger().size());
-            assertTrue("no journal record for an unserved template", d.drain().isEmpty());
-        }
-    }
-
-    @Test
     public void releaseCommandIdsWithNumInGroupPastTheFrameIsAFrameBoundsReject() {
         try (Durable d = new Durable()) {
             final int len = encodeRelease(2);
@@ -646,7 +638,7 @@ public class SbeDemuxerTest {
             buffer.putShort(8 + 8 + 2, (short) 3, java.nio.ByteOrder.LITTLE_ENDIAN);
             d.demuxer.dispatchTrusted(buffer, 0, len, 1000L);
             assertEquals(1, d.demuxer.decodeRejectCount());
-            assertEquals(0, d.demuxer.unservedTemplateCount());
+            assertEquals("no release entry applied", 0, d.engine.releaseAppliedCount() + d.engine.releaseNoopCount());
         }
     }
 
@@ -656,7 +648,7 @@ public class SbeDemuxerTest {
             encodeRelease(0);
             d.demuxer.dispatchTrusted(buffer, 0, MessageHeaderEncoder.ENCODED_LENGTH + 8 + 2, 1000L);
             assertEquals(1, d.demuxer.decodeRejectCount());
-            assertEquals(0, d.demuxer.unservedTemplateCount());
+            assertEquals("no release entry applied", 0, d.engine.releaseAppliedCount() + d.engine.releaseNoopCount());
         }
     }
 }

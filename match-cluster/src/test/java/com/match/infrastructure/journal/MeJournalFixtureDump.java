@@ -74,7 +74,7 @@ public final class MeJournalFixtureDump {
                 0 /* GTC */, 0L);
         final DurableCommandOutcome outcome = new DurableCommandOutcome(intent, 192L, 1_000L,
                 1L, 0 /* NEW */, 0, false, DurableCommandOutcome.APPLIED);
-        out.put(COMMAND_FIRST, single(j -> j.appendCommandOutcome(4L, 192L, outcome, 1)));
+        out.put(COMMAND_FIRST, single(j -> j.appendCommandOutcome(4L, 192L, outcome, 1, 100_000)));
 
         // The same command id with a different payload: CONFLICT, never recorded (ledger size 1).
         final DurableOrderIntent conflicting = new DurableOrderIntent(17L, 1L, 100L, 9001L, 0L,
@@ -82,7 +82,7 @@ public final class MeJournalFixtureDump {
                 0 /* GTC */, 0L);
         final DurableCommandOutcome conflict = new DurableCommandOutcome(conflicting, 256L, 1_001L,
                 0L, -1, 0, false, DurableCommandOutcome.CONFLICT);
-        out.put(COMMAND_CONFLICT, single(j -> j.appendCommandOutcome(5L, 256L, conflict, 1)));
+        out.put(COMMAND_CONFLICT, single(j -> j.appendCommandOutcome(5L, 256L, conflict, 1, 100_000)));
 
         out.put(RELEASE, single(j -> j.appendCommandRelease(
                 6L, 640L, 7L, 1, 100_000, 1, 2,

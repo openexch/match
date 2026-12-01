@@ -1,69 +1,70 @@
 # Fill the $60,000 bid level to its 64-order capacity; the 65th order at that level
 # must be loudly REJECTED, not silently dropped or rested elsewhere.
+GENESIS behaviour=2
 MARKET BTC_USD
 CLOCK 1000
-CREATE u=100 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=101 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=102 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=103 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=104 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=105 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=106 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=107 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=108 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=109 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=110 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=111 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=112 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=113 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=114 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=115 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=116 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=117 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=118 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=119 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=120 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=121 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=122 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=123 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=124 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=125 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=126 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=127 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=128 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=129 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=130 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=131 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=132 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=133 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=134 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=135 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=136 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=137 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=138 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=139 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=140 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=141 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=142 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=143 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=144 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=145 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=146 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=147 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=148 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=149 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=150 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=151 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=152 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=153 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=154 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=155 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=156 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=157 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=158 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=159 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=160 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=161 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=162 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=163 side=BID type=LIMIT px=60000.0 qty=1.0
-CREATE u=200 side=BID type=LIMIT px=60000.0 qty=1.0
+DCREATE u=100 side=BID px=60000.0 qty=1.0 oms=1 attempt=0
+DCREATE u=101 side=BID px=60000.0 qty=1.0 oms=2 attempt=0
+DCREATE u=102 side=BID px=60000.0 qty=1.0 oms=3 attempt=0
+DCREATE u=103 side=BID px=60000.0 qty=1.0 oms=4 attempt=0
+DCREATE u=104 side=BID px=60000.0 qty=1.0 oms=5 attempt=0
+DCREATE u=105 side=BID px=60000.0 qty=1.0 oms=6 attempt=0
+DCREATE u=106 side=BID px=60000.0 qty=1.0 oms=7 attempt=0
+DCREATE u=107 side=BID px=60000.0 qty=1.0 oms=8 attempt=0
+DCREATE u=108 side=BID px=60000.0 qty=1.0 oms=9 attempt=0
+DCREATE u=109 side=BID px=60000.0 qty=1.0 oms=10 attempt=0
+DCREATE u=110 side=BID px=60000.0 qty=1.0 oms=11 attempt=0
+DCREATE u=111 side=BID px=60000.0 qty=1.0 oms=12 attempt=0
+DCREATE u=112 side=BID px=60000.0 qty=1.0 oms=13 attempt=0
+DCREATE u=113 side=BID px=60000.0 qty=1.0 oms=14 attempt=0
+DCREATE u=114 side=BID px=60000.0 qty=1.0 oms=15 attempt=0
+DCREATE u=115 side=BID px=60000.0 qty=1.0 oms=16 attempt=0
+DCREATE u=116 side=BID px=60000.0 qty=1.0 oms=17 attempt=0
+DCREATE u=117 side=BID px=60000.0 qty=1.0 oms=18 attempt=0
+DCREATE u=118 side=BID px=60000.0 qty=1.0 oms=19 attempt=0
+DCREATE u=119 side=BID px=60000.0 qty=1.0 oms=20 attempt=0
+DCREATE u=120 side=BID px=60000.0 qty=1.0 oms=21 attempt=0
+DCREATE u=121 side=BID px=60000.0 qty=1.0 oms=22 attempt=0
+DCREATE u=122 side=BID px=60000.0 qty=1.0 oms=23 attempt=0
+DCREATE u=123 side=BID px=60000.0 qty=1.0 oms=24 attempt=0
+DCREATE u=124 side=BID px=60000.0 qty=1.0 oms=25 attempt=0
+DCREATE u=125 side=BID px=60000.0 qty=1.0 oms=26 attempt=0
+DCREATE u=126 side=BID px=60000.0 qty=1.0 oms=27 attempt=0
+DCREATE u=127 side=BID px=60000.0 qty=1.0 oms=28 attempt=0
+DCREATE u=128 side=BID px=60000.0 qty=1.0 oms=29 attempt=0
+DCREATE u=129 side=BID px=60000.0 qty=1.0 oms=30 attempt=0
+DCREATE u=130 side=BID px=60000.0 qty=1.0 oms=31 attempt=0
+DCREATE u=131 side=BID px=60000.0 qty=1.0 oms=32 attempt=0
+DCREATE u=132 side=BID px=60000.0 qty=1.0 oms=33 attempt=0
+DCREATE u=133 side=BID px=60000.0 qty=1.0 oms=34 attempt=0
+DCREATE u=134 side=BID px=60000.0 qty=1.0 oms=35 attempt=0
+DCREATE u=135 side=BID px=60000.0 qty=1.0 oms=36 attempt=0
+DCREATE u=136 side=BID px=60000.0 qty=1.0 oms=37 attempt=0
+DCREATE u=137 side=BID px=60000.0 qty=1.0 oms=38 attempt=0
+DCREATE u=138 side=BID px=60000.0 qty=1.0 oms=39 attempt=0
+DCREATE u=139 side=BID px=60000.0 qty=1.0 oms=40 attempt=0
+DCREATE u=140 side=BID px=60000.0 qty=1.0 oms=41 attempt=0
+DCREATE u=141 side=BID px=60000.0 qty=1.0 oms=42 attempt=0
+DCREATE u=142 side=BID px=60000.0 qty=1.0 oms=43 attempt=0
+DCREATE u=143 side=BID px=60000.0 qty=1.0 oms=44 attempt=0
+DCREATE u=144 side=BID px=60000.0 qty=1.0 oms=45 attempt=0
+DCREATE u=145 side=BID px=60000.0 qty=1.0 oms=46 attempt=0
+DCREATE u=146 side=BID px=60000.0 qty=1.0 oms=47 attempt=0
+DCREATE u=147 side=BID px=60000.0 qty=1.0 oms=48 attempt=0
+DCREATE u=148 side=BID px=60000.0 qty=1.0 oms=49 attempt=0
+DCREATE u=149 side=BID px=60000.0 qty=1.0 oms=50 attempt=0
+DCREATE u=150 side=BID px=60000.0 qty=1.0 oms=51 attempt=0
+DCREATE u=151 side=BID px=60000.0 qty=1.0 oms=52 attempt=0
+DCREATE u=152 side=BID px=60000.0 qty=1.0 oms=53 attempt=0
+DCREATE u=153 side=BID px=60000.0 qty=1.0 oms=54 attempt=0
+DCREATE u=154 side=BID px=60000.0 qty=1.0 oms=55 attempt=0
+DCREATE u=155 side=BID px=60000.0 qty=1.0 oms=56 attempt=0
+DCREATE u=156 side=BID px=60000.0 qty=1.0 oms=57 attempt=0
+DCREATE u=157 side=BID px=60000.0 qty=1.0 oms=58 attempt=0
+DCREATE u=158 side=BID px=60000.0 qty=1.0 oms=59 attempt=0
+DCREATE u=159 side=BID px=60000.0 qty=1.0 oms=60 attempt=0
+DCREATE u=160 side=BID px=60000.0 qty=1.0 oms=61 attempt=0
+DCREATE u=161 side=BID px=60000.0 qty=1.0 oms=62 attempt=0
+DCREATE u=162 side=BID px=60000.0 qty=1.0 oms=63 attempt=0
+DCREATE u=163 side=BID px=60000.0 qty=1.0 oms=64 attempt=0
+DCREATE u=200 side=BID px=60000.0 qty=1.0 oms=65 attempt=0
