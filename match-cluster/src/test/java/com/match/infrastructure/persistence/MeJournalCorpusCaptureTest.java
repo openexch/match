@@ -26,10 +26,12 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
 /**
- * The committed E1 corpus ({@code src/test/resources/mejournal-e1/}) against its SHA256SUMS and the
- * structural claims of each MANIFEST (record kinds present, the dark-node hole, the two epochs, the one synthetic schema 3
- * frame). The harness is not byte-reproducible, so a fresh capture is never compared byte for byte; {@link #capture} re-records
- * the corpus only when {@code -Dme.e1.capture.dir} names a directory.
+ * The committed E1 corpus ({@code src/test/resources/mejournal-e1/}, ME journal schema 4 version 2) against its
+ * SHA256SUMS and the structural claims of each MANIFEST (record kinds present, the dark-node hole, the two epochs, the
+ * one synthetic schema 3 frame). The capture is byte-reproducible: {@link #capture} re-records the corpus when
+ * {@code -Dme.e1.capture.dir} names a directory, and {@link #recaptureIsByteIdentical} (opt-in,
+ * {@code -Dme.e1.verify=true}, a scenario subset with {@code -Dme.e1.capture.scenarios}) captures again and compares
+ * every file with the committed one.
  */
 public class MeJournalCorpusCaptureTest {
 
@@ -44,6 +46,26 @@ public class MeJournalCorpusCaptureTest {
         final String only = System.getProperty("me.e1.capture.scenarios", "");
         MeJournalCorpusCapture.capture(Path.of(dir), only.isBlank() ? MeJournalCorpusCapture.SCENARIOS
                 : List.of(only.split(",")));
+    }
+
+    @Test
+    public void recaptureIsByteIdentical() throws Exception {
+        Assume.assumeTrue("recapture only when -Dme.e1.verify=true", Boolean.getBoolean("me.e1.verify"));
+        final String only = System.getProperty("me.e1.capture.scenarios", "");
+        final List<String> scenarios = only.isBlank() ? MeJournalCorpusCapture.SCENARIOS : List.of(only.split(","));
+        final Path dir = Files.createTempDirectory("me-e1-verify");
+        MeJournalCorpusCapture.capture(dir, scenarios);
+        final Map<String, byte[]> committed = files();
+        for (final String s : scenarios) {
+            for (final String f : List.of("MANIFEST", "member0.fjc", "member1.fjc", "member2.fjc")) {
+                assertArrayEquals(s + "/" + f + " recaptured", committed.get(s + "/" + f),
+                        Files.readAllBytes(dir.resolve(s + "/" + f)));
+            }
+        }
+        if (scenarios.containsAll(MeJournalCorpusCapture.SCENARIOS)) {
+            assertArrayEquals("SHA256SUMS recaptured", Files.readAllBytes(corpus().resolve("SHA256SUMS")),
+                    Files.readAllBytes(dir.resolve("SHA256SUMS")));
+        }
     }
 
     /** name -> bytes, every file checked against the SUMS. */
@@ -95,6 +117,10 @@ public class MeJournalCorpusCaptureTest {
             final String manifest = new String(f.get(s + "/MANIFEST"), StandardCharsets.US_ASCII);
             assertTrue(s + ": scenario line", manifest.startsWith("scenario=" + s + "\n"));
             assertTrue(s + ": the boundary rule is stated", manifest.contains("boundary_rule="));
+            assertTrue(s + ": the schema version is stated", manifest.contains("me_journal_schema=4 version=2\n"));
+            assertTrue(s + ": the cluster time rule is stated", manifest.contains("cluster_time_rule="));
+            assertTrue(s + ": the leader rule is stated", manifest.contains("leader_rule="));
+            assertTrue(s + ": the timer rule is stated", manifest.contains("timer_rule="));
             final String structure = MeJournalCorpusCapture.structure(members(f, s));
             assertTrue(s + ": the MANIFEST states the structure of the streams:\n" + structure, manifest.contains(structure));
         }
@@ -102,6 +128,47 @@ public class MeJournalCorpusCaptureTest {
 
     static boolean schema4(final byte[] f) {
         return MeJournalCorpusCapture.schema(f) == 4;
+    }
+
+    @Test
+    public void everyMeRecordIsVersionTwo() throws Exception {
+        final Map<String, byte[]> f = files();
+        for (final String s : MeJournalCorpusCapture.SCENARIOS) {
+            for (final byte[] x : all(members(f, s))) {
+                if (schema4(x)) {
+                    assertEquals(s + ": header version", MeJournalCorpusCapture.ME_JOURNAL_SCHEMA_VERSION,
+                            (x[6] & 0xFF) | (x[7] & 0xFF) << 8);
+                }
+            }
+        }
+    }
+
+    @Test
+    public void clusterTimesAreCanonical() throws Exception {
+        final Map<String, byte[]> f = files();
+        for (final String s : MeJournalCorpusCapture.SCENARIOS) {
+            final List<List<List<byte[]>>> m = members(f, s);
+            final TreeSet<Long> times = new TreeSet<>();
+            for (final List<List<byte[]>> mem : m) {
+                for (final List<byte[]> rec : mem) {
+                    long prior = Long.MIN_VALUE;
+                    for (final byte[] x : rec) {
+                        if (MeJournalCorpusCapture.clusterTimeOffset(x) >= 0) {
+                            final long t = MeJournalCorpusCapture.clusterTimeUs(x);
+                            assertTrue(s + ": cluster time never goes back in a recording", t >= prior);
+                            prior = t;
+                            times.add(t);
+                        }
+                    }
+                }
+            }
+            long k = 0;
+            for (final long t : times) {
+                assertEquals(s + ": the " + k + "-th distinct cluster time",
+                        MeJournalCorpusCapture.CANONICAL_TIME_BASE_US + k++ * MeJournalCorpusCapture.CANONICAL_TIME_STEP_US, t);
+            }
+            assertTrue(s + ": records with a cluster time", k > 0);
+        }
     }
 
     static boolean any(final List<byte[]> frames, final Predicate<byte[]> p) {
@@ -200,6 +267,7 @@ public class MeJournalCorpusCaptureTest {
                     for (int k = 0; k < 3; k++) {
                         final String manifest = new String(f.get(s + "/MANIFEST"), StandardCharsets.US_ASCII);
                         if (m.get(k).size() == 2 && manifest.contains("member" + k + ".missing_")) {
+                            assertEquals(s + ": the darkened follower (leader 0 appointed)", 1, k);
                             dark = true;
                         }
                     }
@@ -246,6 +314,7 @@ public class MeJournalCorpusCaptureTest {
                     boolean overlap = false;
                     for (int k = 0; k < 3; k++) {
                         if (m.get(k).size() == 2) {
+                            assertEquals(s + ": the restarted follower (leader 0 appointed)", 1, k);
                             final List<byte[]> a = m.get(k).get(0);
                             final List<byte[]> b = m.get(k).get(1);
                             overlap = MeJournalCorpusCapture.seq(b.get(0)) == 1

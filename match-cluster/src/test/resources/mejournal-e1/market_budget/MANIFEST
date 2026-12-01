@@ -1,6 +1,9 @@
 scenario=market_budget
-match_commit=421226c (capture tool uncommitted on this base)
-boundary_rule=RECORDING at every member start, STOP at every member close (MeClusterHarness drains rings, not archives; review N-6)
+me_journal_schema=4 version=2
+cluster_time_rule=the k-th distinct cluster time of the scenario (ascending, all members and epochs) is 1767225600000123 + k * 1000 epoch microseconds; log positions as the ME wrote them
+leader_rule=member 0 appointed leader; the darkened or restarted follower is member 1
+timer_rule=market data flush period 3600000 ms: no TimerEvent in the captured log
+boundary_rule=RECORDING at every member start, STOP at every member close (MeClusterHarness drains rings, not archives)
 epochs=0x123456789abcdef1
 epoch_0x123456789abcdef1_seqs=1-5
 member0.recordings=1
