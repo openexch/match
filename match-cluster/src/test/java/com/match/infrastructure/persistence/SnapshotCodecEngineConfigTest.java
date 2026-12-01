@@ -110,14 +110,23 @@ public class SnapshotCodecEngineConfigTest {
         legacy.setTradeIdGenerator(1L); int len = SnapshotCodec.serialize(legacy, 0L, b);
 
         int body = 8 + 8 + 4 + MarketConfig.ALL_MARKETS.length * (4 + 4 + 4) + 8 + 4;
-        // the time trailer: one book clock per compiled market, their count, the log time
+        // the time trailer: one book clock per market engine, their count, the log time. Every engine has one, a
+        // never-touched market too (version 0, time 0): the reader then requires exactly the engine set, so a
+        // missing or extra clock is a corrupt image, never a defaulted one. 5 compiled markets: 5 * 20 + 4 + 8.
         final int trailer = MarketConfig.ALL_MARKETS.length * SnapshotCodec.BOOK_CLOCK_LENGTH
                 + SnapshotCodec.TIME_TRAILER_FIXED_LENGTH;
         assertEquals("config-less snapshot = v9 body + empty v1 ledger block + time trailer + envelope",
                 body + 9 + trailer + 20, len);
         assertEquals("starts with the durable magic", SnapshotCodec.DURABLE_MAGIC, b.getLong(0));
         assertEquals("envelope 3", SnapshotCodec.ENVELOPE_V3, b.getInt(8));
-        assertEquals("payload length", body + 9 + 8, b.getInt(12));
+        assertEquals("payload length", body + 9 + trailer, b.getInt(12));
+        for (int i = 0; i < MarketConfig.ALL_MARKETS.length; i++) {
+            final int clock = 20 + body + 9 + i * SnapshotCodec.BOOK_CLOCK_LENGTH;
+            assertEquals("never-touched market " + i + ": book version 0", 0L, b.getLong(clock + 4));
+            assertEquals("never-touched market " + i + ": book time 0", 0L, b.getLong(clock + 12));
+        }
+        assertEquals("book clock count", MarketConfig.ALL_MARKETS.length,
+                b.getInt(len - SnapshotCodec.TIME_TRAILER_FIXED_LENGTH));
         assertEquals("v1 ledger marker", 2, b.getByte(20 + body));
         assertEquals("v1 ledger version", 1, b.getInt(20 + body + 1));
         assertEquals("v1 ledger count 0", 0, b.getInt(20 + body + 5));

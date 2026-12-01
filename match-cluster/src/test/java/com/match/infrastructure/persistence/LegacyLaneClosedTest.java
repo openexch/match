@@ -91,7 +91,9 @@ public class LegacyLaneClosedTest {
                 assertEquals("class " + c, 3, DurableLedgerProbe.legacyLaneRejects(r.r.demuxer));
                 assertEquals("class " + c + ": the lane refusal, not the class rows", 0,
                         r.r.demuxer.unauthorizedRejectCount());
-                assertArrayEquals(before, r.r.snapshot());
+                // the refused frames are log entries: they move the log time and nothing else
+                assertArrayEquals(LaunchModeServices.stateWithoutLogTime(before),
+                        LaunchModeServices.stateWithoutLogTime(r.r.snapshot()));
             }
             try (Replica one = new Replica()) {
                 MeSessionAuthorityTest.applyAs(one, MeSessionAuthorityTest.ADMIN,
