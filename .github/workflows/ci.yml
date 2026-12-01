@@ -40,29 +40,20 @@ jobs:
       - name: Workers runtime tests
         run: npm test
 
-  build:
+  # ---- build, then tests in parallel ----
+  # compile builds every module once (tests skipped) and hands the result to the test jobs: unit runs every test
+  # class except the cluster ones, cluster runs the cluster test classes (*ClusterTest, *ProcessTest) split over
+  # parallel shards on separate runners. build waits for all of them; it is the one check that says "the tests
+  # passed", and publish and the image jobs need it.
+  #
+  # A failed test job is re-run on its own with "Re-run failed jobs": only the failed shard runs again, against the
+  # same compile output. Tests are never retried automatically; a re-run is diagnosis, not a way to turn red green.
+  compile:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
       packages: read
-    # Market-data persistence integration tests (TimescaleIntegrationTest) run
-    # against this service; without MARKET_PG_TEST_URL they self-skip (Assume).
-    services:
-      timescaledb:
-        image: timescale/timescaledb:latest-pg16
-        env:
-          POSTGRES_DB: marketdata
-          POSTGRES_USER: market
-          POSTGRES_PASSWORD: ci
-        ports:
-          - "5432:5432"
-        options: >-
-          --health-cmd "pg_isready -U market -d marketdata"
-          --health-interval 5s
-          --health-timeout 3s
-          --health-retries 10
-    env:
-      MARKET_PG_TEST_URL: jdbc:postgresql://localhost:5432/marketdata?user=market&password=ci
     steps:
       - uses: actions/checkout@v7
 
@@ -101,10 +92,31 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and test
-        run: mvn -B -s .mvn-settings.xml clean verify
+      # install, not package: the test jobs run surefire directly (no lifecycle, so nothing recompiles), and a module
+      # resolves its in-repo dependencies (match-common, the parent pom) from the local repository then.
+      - name: Build every module, tests skipped
+        run: mvn -B -s .mvn-settings.xml clean install -DskipTests
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # A run-scoped artifact rather than actions/cache: it holds exactly the bytes this run compiled, a re-run of a
+      # failed shard gets the same bytes, and nothing keyed by a cache key can hand a test job another run's build.
+      # Jars stay out: no test reads a module's own jar, and the in-repo dependencies travel as installed artifacts.
+      - name: Pack the build for the test jobs
+        run: |
+          set -euo pipefail
+          tar -czf "$RUNNER_TEMP/build.tgz" --exclude='*/target/*.jar' */target \
+            -C "$HOME" .m2/repository/com/match
+          ls -l "$RUNNER_TEMP/build.tgz"
+
+      - name: Hand the build to the test jobs
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-output
+          path: ${{ runner.temp }}/build.tgz
+          if-no-files-found: error
+          # Long enough for "Re-run failed jobs" on a shard days later.
+          retention-days: 7
 
       # A pull request's image-check job builds the container image from this jar.
       - name: Keep the engine jar for the image check
@@ -115,6 +127,175 @@ jobs:
           path: match-cluster/target/match-cluster.jar
           if-no-files-found: error
           retention-days: 1
+
+      # This run's own modules must not reach the shared Maven cache that setup-java saves after the job: a later
+      # run restoring it would find a build of some other commit under the same version.
+      - name: Keep this build out of the Maven cache
+        if: always()
+        run: rm -rf ~/.m2/repository/com/match
+
+  unit:
+    needs: [compile]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: read
+    # Market-data persistence integration tests (TimescaleIntegrationTest) run
+    # against this service; without MARKET_PG_TEST_URL they self-skip (Assume).
+    services:
+      timescaledb:
+        image: timescale/timescaledb:latest-pg16
+        env:
+          POSTGRES_DB: marketdata
+          POSTGRES_USER: market
+          POSTGRES_PASSWORD: ci
+        ports:
+          - "5432:5432"
+        options: >-
+          --health-cmd "pg_isready -U market -d marketdata"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      MARKET_PG_TEST_URL: jdbc:postgresql://localhost:5432/marketdata?user=market&password=ci
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: maven
+
+      - name: Fetch the build
+        uses: actions/download-artifact@v4
+        with:
+          name: build-output
+          path: ${{ runner.temp }}
+
+      - name: Unpack the build
+        run: |
+          set -euo pipefail
+          rm -rf ~/.m2/repository/com/match
+          tar -xzf "$RUNNER_TEMP/build.tgz" --exclude='.m2/*'
+          tar -xzf "$RUNNER_TEMP/build.tgz" -C "$HOME" .m2/repository/com/match
+
+      # Every test class except the cluster ones, which the cluster shards run. The excludes are the same name
+      # patterns the shard script selects by, so between them every class runs exactly once.
+      # The goals run directly, without the lifecycle: the classes are the compile job's. The surefire settings the
+      # tests need (argLine add-opens, heap, fork per class, the ARCHIVE_* and CLUSTER_TIME_UNIT environment) are the
+      # plugin's configuration in the parent pom, so they apply here unchanged; prepare-agent sets the ${argLine}
+      # that configuration starts with, as the lifecycle does.
+      - name: Unit tests
+        run: |
+          set -euo pipefail
+          .github/ci/test-shards.py excludes "$RUNNER_TEMP/unit.excludes"
+          mvn -B -s .mvn-settings.xml --fail-at-end \
+            org.jacoco:jacoco-maven-plugin:prepare-agent \
+            org.apache.maven.plugins:maven-surefire-plugin:test \
+            -Dsurefire.excludesFile="$RUNNER_TEMP/unit.excludes"
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Keep the test reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports-unit-attempt-${{ github.run_attempt }}
+          path: |
+            */target/surefire-reports/
+            **/hs_err_pid*.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Keep this build out of the Maven cache
+        if: always()
+        run: rm -rf ~/.m2/repository/com/match
+
+  cluster:
+    needs: [compile]
+    name: cluster (${{ matrix.shard }}/${{ strategy.job-total }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      # Every shard runs to the end, so one red run shows every failing class, not just the first shard's.
+      fail-fast: false
+      matrix:
+        # The shard count is the length of this list; the script splits by strategy.job-total.
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: maven
+
+      - name: Fetch the build
+        uses: actions/download-artifact@v4
+        with:
+          name: build-output
+          path: ${{ runner.temp }}
+
+      - name: Unpack the build
+        run: |
+          set -euo pipefail
+          rm -rf ~/.m2/repository/com/match
+          tar -xzf "$RUNNER_TEMP/build.tgz" --exclude='.m2/*'
+          tar -xzf "$RUNNER_TEMP/build.tgz" -C "$HOME" .m2/repository/com/match
+
+      # The split is by runtime: .github/ci/cluster-test-timings.tsv holds each class's seconds from a green run,
+      # and a class not in it yet runs under a default weight. The plan printed here is every shard's, so any one
+      # job's log shows where a class went.
+      - name: Cluster tests, shard ${{ matrix.shard }} of ${{ strategy.job-total }}
+        run: |
+          set -euo pipefail
+          .github/ci/test-shards.py plan ${{ strategy.job-total }}
+          .github/ci/test-shards.py shard ${{ matrix.shard }} ${{ strategy.job-total }} "$RUNNER_TEMP/shard.includes"
+          mvn -B -s .mvn-settings.xml --fail-at-end \
+            org.jacoco:jacoco-maven-plugin:prepare-agent \
+            org.apache.maven.plugins:maven-surefire-plugin:test \
+            -Dsurefire.includesFile="$RUNNER_TEMP/shard.includes"
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Keep the test reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports-cluster-${{ matrix.shard }}-of-${{ strategy.job-total }}-attempt-${{ github.run_attempt }}
+          path: |
+            */target/surefire-reports/
+            **/hs_err_pid*.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Keep this build out of the Maven cache
+        if: always()
+        run: rm -rf ~/.m2/repository/com/match
+
+  # The gate. Green only when the build and every test job are green; a skipped or cancelled test job is not a pass.
+  # Named build so the check that has always meant "the build and its tests passed" keeps its name.
+  build:
+    needs: [compile, unit, cluster]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Every test job passed
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          echo "$RESULTS" | jq -e 'all(.[]; .result == "success")' > /dev/null
 
   # Dependency CVEs + committed secrets (match#32 / P1.5). Trivy covers both on a
   # private repo without GitHub Advanced Security; triaged findings go in .trivyignore.
