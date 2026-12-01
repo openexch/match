@@ -64,7 +64,7 @@ public final class PublisherRig {
         public final int bids;          // snapshot: bid levels; delta: changes
         public final int asks;          // snapshot: ask levels; delta: 0
         public final List<Integer> updateTypes = new ArrayList<>(); // delta: raw update type per change
-        public long clusterTimeMs;      // the book's cluster time (v13)
+        public long clusterTimeUs;      // the book's cluster time (v13)
 
         BookFrame(final int templateId, final int marketId, final long bookVersion, final long fromVersion,
                   final int bids, final int asks) {
@@ -83,7 +83,7 @@ public final class PublisherRig {
         @Override
         public String toString() {
             return (isSnapshot() ? "BookSnapshot" : "BookDelta") + "{market=" + marketId + " bookVersion=" + bookVersion
-                    + " clusterTimeMs=" + clusterTimeMs
+                    + " clusterTimeUs=" + clusterTimeUs
                     + (isSnapshot() ? " bids=" + bids + " asks=" + asks : " from=" + fromVersion + " changes=" + bids)
                     + "}";
         }
@@ -110,7 +110,7 @@ public final class PublisherRig {
                     asks++;
                 }
                 final BookFrame f = new BookFrame(BookSnapshotDecoder.TEMPLATE_ID, market, version, -1, bids, asks);
-                f.clusterTimeMs = d.clusterTimeMs();
+                f.clusterTimeUs = d.clusterTimeUs();
                 out.add(f);
             } else if (h.templateId() == BookDeltaDecoder.TEMPLATE_ID) {
                 final BookDeltaDecoder d = new BookDeltaDecoder();
@@ -118,14 +118,14 @@ public final class PublisherRig {
                 final int market = d.marketId();
                 final long version = d.bookVersion();
                 final long from = d.fromVersion();
-                final long clusterTimeMs = d.clusterTimeMs();
+                final long clusterTimeUs = d.clusterTimeUs();
                 final List<Integer> types = new ArrayList<>();
                 for (BookDeltaDecoder.ChangesDecoder c : d.changes()) {
                     types.add((int) c.updateTypeRaw());
                 }
                 final BookFrame f = new BookFrame(BookDeltaDecoder.TEMPLATE_ID, market, version, from, types.size(), 0);
                 f.updateTypes.addAll(types);
-                f.clusterTimeMs = clusterTimeMs;
+                f.clusterTimeUs = clusterTimeUs;
                 out.add(f);
             }
         }

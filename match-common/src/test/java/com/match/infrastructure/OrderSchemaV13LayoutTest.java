@@ -21,10 +21,10 @@ import static org.junit.Assert.assertEquals;
 
 /**
  * order-schema v13: units in the time field names and a cluster time on the book frames. Every renamed field keeps its
- * offset (the bytes of every other template are those of v12); BookSnapshot and BookDelta append {@code clusterTimeMs}
+ * offset (the bytes of every other template are those of v12); BookSnapshot and BookDelta append {@code clusterTimeUs}
  * at the end of the root block. A v13 book frame read by the v12 generated decoders (test-source copies) yields every
  * v12 field and group; a v12 BookSnapshot or BookDelta read by the v13 decoder yields the SBE null for
- * {@code clusterTimeMs} and every other field and group.
+ * {@code clusterTimeUs} and every other field and group.
  */
 public class OrderSchemaV13LayoutTest {
 
@@ -39,15 +39,15 @@ public class OrderSchemaV13LayoutTest {
 
     @Test
     public void renamedFieldsKeepTheirV12Offsets() {
-        assertEquals(4, TradesBatchEncoder.sentAtMsEncodingOffset());
-        assertEquals(20, TradesBatchEncoder.TradesEncoder.clusterTimeMsEncodingOffset());
-        assertEquals(4, OrderStatusBatchEncoder.sentAtMsEncodingOffset());
-        assertEquals(67, OrderStatusBatchEncoder.OrdersEncoder.clusterTimeMsEncodingOffset());
-        assertEquals(4, TradeExecutionBatchEncoder.sentAtMsEncodingOffset());
-        assertEquals(81, TradeExecutionBatchEncoder.TradesEncoder.clusterTimeMsEncodingOffset());
-        assertEquals(1, ClusterHeartbeatEncoder.sentAtMsEncodingOffset());
+        assertEquals(4, TradesBatchEncoder.sentAtUsEncodingOffset());
+        assertEquals(20, TradesBatchEncoder.TradesEncoder.clusterTimeUsEncodingOffset());
+        assertEquals(4, OrderStatusBatchEncoder.sentAtUsEncodingOffset());
+        assertEquals(67, OrderStatusBatchEncoder.OrdersEncoder.clusterTimeUsEncodingOffset());
+        assertEquals(4, TradeExecutionBatchEncoder.sentAtUsEncodingOffset());
+        assertEquals(81, TradeExecutionBatchEncoder.TradesEncoder.clusterTimeUsEncodingOffset());
+        assertEquals(1, ClusterHeartbeatEncoder.sentAtUsEncodingOffset());
         assertEquals(17, ClusterHeartbeatEncoder.BLOCK_LENGTH);
-        assertEquals(87, JournalCommandOutcomeEncoder.clusterTimeMsEncodingOffset());
+        assertEquals(87, JournalCommandOutcomeEncoder.clusterTimeUsEncodingOffset());
         assertEquals(12, TradesBatchEncoder.BLOCK_LENGTH);
         assertEquals(12, OrderStatusBatchEncoder.BLOCK_LENGTH);
         assertEquals(12, TradeExecutionBatchEncoder.BLOCK_LENGTH);
@@ -56,19 +56,19 @@ public class OrderSchemaV13LayoutTest {
     @Test
     public void bookFramesAppendTheClusterTime() {
         assertEquals("v12 block 36 + 8", 44, BookSnapshotEncoder.BLOCK_LENGTH);
-        assertEquals(4, BookSnapshotEncoder.sentAtMsEncodingOffset());
-        assertEquals(36, BookSnapshotEncoder.clusterTimeMsEncodingOffset());
-        assertEquals(13, BookSnapshotEncoder.clusterTimeMsSinceVersion());
+        assertEquals(4, BookSnapshotEncoder.sentAtUsEncodingOffset());
+        assertEquals(36, BookSnapshotEncoder.clusterTimeUsEncodingOffset());
+        assertEquals(13, BookSnapshotEncoder.clusterTimeUsSinceVersion());
         assertEquals("v12 block 44 + 8", 52, BookDeltaEncoder.BLOCK_LENGTH);
-        assertEquals(4, BookDeltaEncoder.sentAtMsEncodingOffset());
-        assertEquals(44, BookDeltaEncoder.clusterTimeMsEncodingOffset());
-        assertEquals(13, BookDeltaEncoder.clusterTimeMsSinceVersion());
+        assertEquals(4, BookDeltaEncoder.sentAtUsEncodingOffset());
+        assertEquals(44, BookDeltaEncoder.clusterTimeUsEncodingOffset());
+        assertEquals(13, BookDeltaEncoder.clusterTimeUsSinceVersion());
     }
 
     private int encodeSnapshot() {
         final BookSnapshotEncoder e = new BookSnapshotEncoder().wrapAndApplyHeader(buffer, 0, header)
-                .marketId(3).sentAtMs(1_800_000_000_000L).bidVersion(5).askVersion(6).bookVersion(4_096)
-                .clusterTimeMs(1_700_000_000_500L);
+                .marketId(3).sentAtUs(1_800_000_000_000L).bidVersion(5).askVersion(6).bookVersion(4_096)
+                .clusterTimeUs(1_700_000_000_500L);
         e.bidsCount(2).next().price(100).quantity(7).orderCount(1).next().price(99).quantity(8).orderCount(2);
         e.asksCount(1).next().price(101).quantity(9).orderCount(3);
         return MessageHeaderEncoder.ENCODED_LENGTH + e.encodedLength();
@@ -76,8 +76,8 @@ public class OrderSchemaV13LayoutTest {
 
     private int encodeDelta() {
         final BookDeltaEncoder e = new BookDeltaEncoder().wrapAndApplyHeader(buffer, 0, header)
-                .marketId(3).sentAtMs(1_800_000_000_000L).bidVersion(5).askVersion(6).bookVersion(4_224)
-                .fromVersion(4_096).clusterTimeMs(1_700_000_000_900L);
+                .marketId(3).sentAtUs(1_800_000_000_000L).bidVersion(5).askVersion(6).bookVersion(4_224)
+                .fromVersion(4_096).clusterTimeUs(1_700_000_000_900L);
         e.changesCount(1).next().price(100).quantity(0).orderCount(0).side(OrderSide.BID)
                 .updateType(BookUpdateType.DELETE_LEVEL);
         return MessageHeaderEncoder.ENCODED_LENGTH + e.encodedLength();
@@ -128,9 +128,9 @@ public class OrderSchemaV13LayoutTest {
         new MessageHeaderEncoder().wrap(v12, 0).blockLength(36).templateId(BookSnapshotEncoder.TEMPLATE_ID)
                 .schemaId(1).version(12);
         final BookSnapshotDecoder d = new BookSnapshotDecoder().wrapAndApplyHeader(v12, 0, new MessageHeaderDecoder());
-        assertEquals(1_800_000_000_000L, d.sentAtMs());
+        assertEquals(1_800_000_000_000L, d.sentAtUs());
         assertEquals(4_096, d.bookVersion());
-        assertEquals("no cluster time before v13", BookSnapshotDecoder.clusterTimeMsNullValue(), d.clusterTimeMs());
+        assertEquals("no cluster time before v13", BookSnapshotDecoder.clusterTimeUsNullValue(), d.clusterTimeUs());
         assertEquals(2, d.bids().count());
     }
 
@@ -152,10 +152,10 @@ public class OrderSchemaV13LayoutTest {
         assertEquals(4_224, old.bookVersion());
         assertEquals(BookUpdateType.DELETE_LEVEL, old.changes().next().updateType());
         final BookDeltaDecoder d = new BookDeltaDecoder().wrapAndApplyHeader(v12, 0, new MessageHeaderDecoder());
-        assertEquals(1_800_000_000_000L, d.sentAtMs());
+        assertEquals(1_800_000_000_000L, d.sentAtUs());
         assertEquals(4_224, d.bookVersion());
         assertEquals(4_096, d.fromVersion());
-        assertEquals("no cluster time before v13", BookDeltaDecoder.clusterTimeMsNullValue(), d.clusterTimeMs());
+        assertEquals("no cluster time before v13", BookDeltaDecoder.clusterTimeUsNullValue(), d.clusterTimeUs());
         final BookDeltaDecoder.ChangesDecoder changes = d.changes();
         assertEquals(1, changes.count());
         final BookDeltaDecoder.ChangesDecoder change = changes.next();
@@ -167,7 +167,7 @@ public class OrderSchemaV13LayoutTest {
     public void aV13BookDeltaRoundTripsItsClusterTime() {
         encodeDelta();
         final BookDeltaDecoder d = new BookDeltaDecoder().wrapAndApplyHeader(buffer, 0, new MessageHeaderDecoder());
-        assertEquals(1_700_000_000_900L, d.clusterTimeMs());
-        assertEquals(1_800_000_000_000L, d.sentAtMs());
+        assertEquals(1_700_000_000_900L, d.clusterTimeUs());
+        assertEquals(1_800_000_000_000L, d.sentAtUs());
     }
 }

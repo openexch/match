@@ -424,7 +424,7 @@ public class GatewayHttpHandlerTest {
 
         encoder.wrapAndApplyHeader(buffer, 0, headerEnc);
         encoder.marketId(marketId);
-        encoder.sentAtMs(System.currentTimeMillis());
+        encoder.sentAtUs(System.currentTimeMillis());
         encoder.bidVersion(10);
         encoder.askVersion(20);
 

@@ -146,7 +146,7 @@ public final class SettlementJournal {
                 .orderType((short) c.type())
                 .orderSide((short) c.side())
                 .appliedPosition(o.appliedPosition())
-                .clusterTimeMs(o.timestamp())
+                .clusterTimeUs(o.timestamp())
                 .orderId(o.orderId())
                 .status(o.status())
                 .reason(o.reason())
@@ -274,7 +274,7 @@ public final class SettlementJournal {
                 .price(price)
                 .quantity(quantity)
                 .takerIsBuy(takerIsBuy ? BooleanType.TRUE : BooleanType.FALSE)
-                .clusterTimeMs(timestamp)
+                .clusterTimeUs(timestamp)
                 .takerOmsOrderId(takerOmsOrderId)
                 .makerOmsOrderId(makerOmsOrderId);
 
@@ -307,7 +307,7 @@ public final class SettlementJournal {
                 .userId(userId)
                 .marketId(marketId)
                 .status(TerminalStatus.get((short) orderStatus))
-                .clusterTimeMs(timestamp)
+                .clusterTimeUs(timestamp)
                 .omsOrderId(omsOrderId)
                 .rejectReason((short) rejectReason);
 

@@ -435,7 +435,6 @@ public class DurableLedgerV2Test {
     public void behaviourTwoIdentityRowsAreJournaledInvalid() {
         final long h = 901;
         final byte[][] frames = {
-                withHeaderVersion(create(h, 0, 100, 0, 59_000, 1), 11),                            // B0
                 durableRaw(0, 4, CREATE, 100, 9, 0, 0, fp(59_000), fp(1), 0, LIMIT, 0, 0),         // idHigh 0
                 durableRaw(h, -4, CREATE, 100, h, 0, 0, fp(59_000), fp(1), 0, LIMIT, 0, 0),        // idLow < 0
                 durableRaw(h, 1, CREATE, 100, h, 0, 0, fp(59_000), fp(1), 0, LIMIT, 0, 0),         // kind bits
@@ -457,7 +456,6 @@ public class DurableLedgerV2Test {
             }
             assertEquals(0, DurableLedgerProbe.ledgerSize(r.engine()));
             assertEquals(0, resting(r.engine()));
-            assertEquals("B0 twice", 2, DurableLedgerProbe.invalidWire(r.engine()));
             assertEquals("sign: idHigh 0 and idLow < 0, twice each", 4, DurableLedgerProbe.invalidSign(r.engine()));
             assertEquals(2, DurableLedgerProbe.invalidKindBits(r.engine()));
             assertEquals(2, DurableLedgerProbe.invalidOwnerId(r.engine()));

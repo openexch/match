@@ -68,11 +68,11 @@ public class MemberCompatManifestTest {
     @Test
     public void negativeControlAMovedWireFloorFailsTheFloorRule() throws IOException {
         final MemberCompat.Manifest b = MatchMemberCompat.manifest();
-        final MemberCompat.Manifest moved = rebuild(b, b.wireFloor() + 1, b.behaviors());
+        final MemberCompat.Manifest moved = rebuild(b, b.wireFloor() - 1, b.behaviors());
         final MemberCompat next = MemberCompat.of(OWN.generation(), OWN.level() + 1);
         // the current file plays the previous level, the moved build the next one
         final List<String> failures = MemberCompat.manifestFailures(next, moved, moved.text(), committed(OWN));
-        assertEquals(List.of("level rule: the wire floor moved from " + b.wireFloor() + " to " + (b.wireFloor() + 1)
+        assertEquals(List.of("level rule: the wire floor moved from " + b.wireFloor() + " to " + (b.wireFloor() - 1)
                 + " (the floor never moves within a generation)"), failures);
     }
 

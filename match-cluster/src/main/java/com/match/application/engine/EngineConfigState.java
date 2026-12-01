@@ -59,8 +59,11 @@ public final class EngineConfigState {
 
     /** Largest legal uint32 value (4294967295 is the SBE uint32 null). */
     public static final long UINT32_MAX_VALUE = 4_294_967_294L;
-    /** Smallest recordable wire ceiling: template 9 needs order-schema v12. */
-    public static final long MIN_MAX_WIRE_VERSION = 12L;
+    /**
+     * Smallest recordable wire ceiling: order schema 13, the wire floor of this genesis (SbeDemuxer drops every
+     * earlier header), so a lower ceiling would leave no frame to accept.
+     */
+    public static final long MIN_MAX_WIRE_VERSION = 13L;
     /** Largest legal uint16 value (65535 is the SBE uint16 null). */
     public static final long UINT16_MAX_VALUE = 65_534L;
 
@@ -163,12 +166,11 @@ public final class EngineConfigState {
                         + "] for impl=direct";
             }
         }
-        // 0 is a pre-12 frame or a v12 producer that did not set the field; 4294967295 the null;
-        // 1 is the retired behaviour.
+        // 0 is a producer that did not set the field; 4294967295 the null; 1 is the retired behaviour.
         if (behaviorVersion < MIN_BEHAVIOR_VERSION || behaviorVersion > UINT32_MAX_VALUE) {
             return "behaviorVersion=" + behaviorVersion + " must be in [" + MIN_BEHAVIOR_VERSION + ", "
                     + UINT32_MAX_VALUE + "]" + (behaviorVersion == 1 ? " (behaviour 1 is retired)"
-                    : behaviorVersion == 0 ? " (missing: a pre-v12 frame carries none)" : "");
+                    : behaviorVersion == 0 ? " (missing)" : "");
         }
         if (configVersion < 1 || configVersion > UINT32_MAX_VALUE) {
             return "configVersion=" + configVersion + " must be in [1, " + UINT32_MAX_VALUE

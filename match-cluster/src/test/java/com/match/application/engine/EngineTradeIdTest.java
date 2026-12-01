@@ -47,7 +47,7 @@ public class EngineTradeIdTest {
 
     private static long tradeIdAtPayloadOffset8(Engine engine) {
         final ExpandableArrayBuffer buf = new ExpandableArrayBuffer();
-        final int len = SnapshotCodec.serialize(engine, 0L, buf);
+        final int len = SnapshotCodec.serialize(engine, java.util.concurrent.TimeUnit.MICROSECONDS, buf);
         final Engine probe = Engine.deferredUntilConfig();
         try {
             return SnapshotCodec.deserialize(buf, 0, len, probe).tradeIdGenerator;
@@ -97,7 +97,7 @@ public class EngineTradeIdTest {
         try {
             threeTrades(source);
             final ExpandableArrayBuffer buf = new ExpandableArrayBuffer();
-            final int len = SnapshotCodec.serialize(source, 0L, buf);
+            final int len = SnapshotCodec.serialize(source, java.util.concurrent.TimeUnit.MICROSECONDS, buf);
             final SnapshotCodec.Decoded decoded = SnapshotCodec.deserialize(buf, 0, len, restored);
             assertEquals(4L, decoded.tradeIdGenerator);
             assertEquals("restored into the engine, no caller step", 4L, restored.getTradeIdGenerator());

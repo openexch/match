@@ -45,7 +45,7 @@ public class EngineConfigReplayDeterminismTest {
 
         byte[] snapshot() {
             ExpandableArrayBuffer buf = new ExpandableArrayBuffer();
-            engine.setTradeIdGenerator(1L); int len = SnapshotCodec.serialize(engine, 0L, buf);
+            engine.setTradeIdGenerator(1L); int len = SnapshotCodec.serialize(engine, java.util.concurrent.TimeUnit.MICROSECONDS, buf);
             return Arrays.copyOf(buf.byteArray(), len);
         }
     }

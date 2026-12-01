@@ -42,7 +42,7 @@ final class LaunchModeServices {
 
     /**
      * A hand-built v9 body (through the omsMap count) framed as an image before the genesis: no config block, the
-     * time trailer (no book clocks, log time 0), then envelope 4 with its length and CRC32C.
+     * time trailer (no book clocks, microseconds, log time 0), then envelope 4 with its length and CRC32C.
      */
     static byte[] envelopeV4(final byte[] body) {
         final org.agrona.ExpandableArrayBuffer b = new org.agrona.ExpandableArrayBuffer();
@@ -51,6 +51,8 @@ final class LaunchModeServices {
         p += body.length;
         b.putInt(p, 0); // the time trailer: no book clocks
         p += 4;
+        b.putByte(p, SnapshotCodec.UNIT_MICROSECONDS); // the cluster time unit
+        p += SnapshotCodec.CLUSTER_TIME_UNIT_LENGTH;
         b.putLong(p, 0L); // and log time 0
         p += SnapshotCodec.LOG_TIME_LENGTH;
         final byte[] payload = java.util.Arrays.copyOfRange(b.byteArray(), 20, p);
@@ -134,7 +136,11 @@ final class LaunchModeServices {
             }
         }
 
+        /** The restore step after the bind: the unit the container reads from the snapshot (microseconds) first. */
         void restore(byte[] image) {
+            if (service.clusterTime() == null) {
+                service.bindClusterTime(java.util.concurrent.TimeUnit.MICROSECONDS, "snapshot");
+            }
             service.processSnapshotPayload(new org.agrona.concurrent.UnsafeBuffer(image), 0, image.length);
         }
 
@@ -143,6 +149,9 @@ final class LaunchModeServices {
          * the node would serve, false when it refused the image.
          */
         boolean load(byte[] image) {
+            if (service.clusterTime() == null) {
+                service.bindClusterTime(java.util.concurrent.TimeUnit.MICROSECONDS, "snapshot");
+            }
             try {
                 service.loadSnapshot(new EpochHelloNode.OneShotSource(image), org.agrona.concurrent.NoOpIdleStrategy.INSTANCE);
                 return true;

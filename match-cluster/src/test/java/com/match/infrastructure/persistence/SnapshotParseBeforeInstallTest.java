@@ -59,10 +59,10 @@ public class SnapshotParseBeforeInstallTest {
         return image;
     }
 
-    /** Offset of the first book clock in a whole image (two markets: two clocks, the count, the log time). */
+    /** Offset of the first book clock in a whole image (two markets: two clocks, the count, the unit, the log time). */
     private static int firstClock(final byte[] image) {
         final int at = image.length - SnapshotCodec.timeTrailerLength(image);
-        assertEquals("two book clocks", 2, new UnsafeBuffer(image).getInt(image.length - 12));
+        assertEquals("two book clocks", 2, new UnsafeBuffer(image).getInt(image.length - SnapshotCodec.TIME_TRAILER_FIXED_LENGTH));
         return at;
     }
 
@@ -136,7 +136,7 @@ public class SnapshotParseBeforeInstallTest {
             final byte[] y = new byte[x.length - CLOCK];
             System.arraycopy(x, 0, y, 0, c);
             System.arraycopy(x, c + CLOCK, y, c, x.length - (c + CLOCK));
-            new UnsafeBuffer(y).putInt(y.length - 12, 1);
+            new UnsafeBuffer(y).putInt(y.length - SnapshotCodec.TIME_TRAILER_FIXED_LENGTH, 1);
             return y;
         });
 

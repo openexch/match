@@ -297,11 +297,11 @@ public class SbeDemuxerTest {
     // ==================== Schema-Version Gate (supported range) ====================
     //
     // The gate accepts versions in [MIN_SUPPORTED_SCHEMA_VERSION, SCHEMA_VERSION] and drops
-    // everything else BEFORE any body decode. Today the floor equals the ceiling (both 9), so
-    // the range degenerates to the old exact match — the below-floor and above-ceiling tests
-    // prove exactly that. All assertions reference the constants, never literal versions, so a
-    // future ceiling bump (e.g. an additive v10) keeps them meaningful: the floor test then
-    // proves an older-but-supported producer still flows during a rolling upgrade.
+    // everything else BEFORE any body decode. Today the floor equals the ceiling (both 13, the
+    // clean genesis of microsecond cluster time), so the range degenerates to an exact match: the
+    // below-floor and above-ceiling tests prove exactly that. All assertions reference the
+    // constants, never literal versions, so a future additive ceiling keeps them meaningful: the
+    // floor test then proves an older-but-supported producer still flows during a rolling upgrade.
 
     /** Re-stamps only the version field of an already-encoded frame's header. */
     private void overwriteHeaderVersion(final int version) {
@@ -336,8 +336,8 @@ public class SbeDemuxerTest {
 
     @Test
     public void minSupportedVersionAccepted() {
-        // The rolling-upgrade guarantee: a floor-version producer keeps flowing. Template 9 needs v11
-        // (its B0 row), so the floor frame is the open-orders read, which every supported version carries.
+        // The rolling-upgrade guarantee: a floor-version producer keeps flowing. The floor frame is the
+        // open-orders read, which every supported version carries.
         final java.util.List<Long> served = new java.util.ArrayList<>();
         demuxer.setOpenOrdersSnapshotRequestHandler(served::add);
         int len = MessageHeaderEncoder.ENCODED_LENGTH + new RequestOpenOrdersSnapshotEncoder()
@@ -454,16 +454,16 @@ public class SbeDemuxerTest {
     private static final long V12_PRICE = FixedPoint.fromDouble(59000);
     private static final long V12_QTY = FixedPoint.fromDouble(1);
 
-    /** A v12 DurableOrderCommand CREATE (block 80) through the generated encoder. */
-    private int encodeDurableV12(final long idLow, final int tif, final long expectedOldRemaining) {
-        return encodeDurableV12(idLow, 0 /* CREATE */, 0L, tif, expectedOldRemaining);
+    /** A DurableOrderCommand CREATE (block 80) of this build's version through the generated encoder. */
+    private int encodeDurable(final long idLow, final int tif, final long expectedOldRemaining) {
+        return encodeDurable(idLow, 0 /* CREATE */, 0L, tif, expectedOldRemaining);
     }
 
     /**
-     * A v12 DurableOrderCommand of any kind (0 CREATE, 1 CANCEL, 2 UPDATE) for user 100 / oms 9001, core-shaped:
+     * A DurableOrderCommand of any kind (0 CREATE, 1 CANCEL, 2 UPDATE) for user 100 / oms 9001, core-shaped:
      * idHigh = 9001, idLow = n << 2 | kind.
      */
-    private int encodeDurableV12(final long n, final int kind, final long oldOrderId, final int tif,
+    private int encodeDurable(final long n, final int kind, final long oldOrderId, final int tif,
                                  final long expectedOldRemaining) {
         new DurableOrderCommandEncoder().wrapAndApplyHeader(buffer, 0, headerEncoder)
                 .commandIdHigh(9001).commandIdLow((n << 2) | kind).userId(100).omsOrderId(9001).oldOrderId(oldOrderId)
@@ -475,7 +475,7 @@ public class SbeDemuxerTest {
 
     /** The same command as a v11 frame: header version 11, block 71, the first 71 root bytes. */
     private int encodeDurableV11(final long idLow) {
-        encodeDurableV12(idLow, 0, 0);
+        encodeDurable(idLow, 0, 0);
         headerEncoder.wrap(buffer, 0).blockLength(71).version(11);
         // Bytes past the v11 frame are not part of it; poison them so a decoder that read past
         // the declared block would see garbage.
@@ -490,19 +490,13 @@ public class SbeDemuxerTest {
     }
 
     @Test
-    public void perVersionMinimumBlockOfTheGrownTemplates() {
-        assertEquals(71, SbeDemuxer.minimumBlockLength(DurableOrderCommandDecoder.TEMPLATE_ID, 9));
-        assertEquals(71, SbeDemuxer.minimumBlockLength(DurableOrderCommandDecoder.TEMPLATE_ID, 11));
-        assertEquals(80, SbeDemuxer.minimumBlockLength(DurableOrderCommandDecoder.TEMPLATE_ID, 12));
-        assertEquals(17, SbeDemuxer.minimumBlockLength(EngineConfigDecoder.TEMPLATE_ID, 9));
-        assertEquals(17, SbeDemuxer.minimumBlockLength(EngineConfigDecoder.TEMPLATE_ID, 11));
-        assertEquals(35, SbeDemuxer.minimumBlockLength(EngineConfigDecoder.TEMPLATE_ID, 12));
-        assertEquals(8, SbeDemuxer.minimumBlockLength(ReleaseCommandIdsDecoder.TEMPLATE_ID, 12));
-        for (int v = 9; v <= 12; v++) {
-            assertEquals(CreateOrderDecoder.BLOCK_LENGTH, SbeDemuxer.minimumBlockLength(CreateOrderDecoder.TEMPLATE_ID, v));
-            assertEquals(CancelOrderDecoder.BLOCK_LENGTH, SbeDemuxer.minimumBlockLength(CancelOrderDecoder.TEMPLATE_ID, v));
-            assertEquals(UpdateOrderDecoder.BLOCK_LENGTH, SbeDemuxer.minimumBlockLength(UpdateOrderDecoder.TEMPLATE_ID, v));
-        }
+    public void minimumBlockOfEveryDecodedTemplate() {
+        assertEquals(80, SbeDemuxer.minimumBlockLength(DurableOrderCommandDecoder.TEMPLATE_ID));
+        assertEquals(35, SbeDemuxer.minimumBlockLength(EngineConfigDecoder.TEMPLATE_ID));
+        assertEquals(8, SbeDemuxer.minimumBlockLength(ReleaseCommandIdsDecoder.TEMPLATE_ID));
+        assertEquals(CreateOrderDecoder.BLOCK_LENGTH, SbeDemuxer.minimumBlockLength(CreateOrderDecoder.TEMPLATE_ID));
+        assertEquals(CancelOrderDecoder.BLOCK_LENGTH, SbeDemuxer.minimumBlockLength(CancelOrderDecoder.TEMPLATE_ID));
+        assertEquals(UpdateOrderDecoder.BLOCK_LENGTH, SbeDemuxer.minimumBlockLength(UpdateOrderDecoder.TEMPLATE_ID));
     }
 
     // The CREATE keeps tif 2 with expectedOldRemaining 0 and stays applied;
@@ -510,7 +504,7 @@ public class SbeDemuxerTest {
     @Test
     public void v12DurableCommandCarriesTimeInForceAndExpectedOldRemaining() {
         try (Durable d = new Durable()) {
-            d.demuxer.dispatchTrusted(buffer, 0, encodeDurableV12(1, 2, 0), 1000L);
+            d.demuxer.dispatchTrusted(buffer, 0, encodeDurable(1, 2, 0), 1000L);
             assertEquals(0, d.demuxer.decodeRejectCount());
             // A FOK on an empty book: its CANCELLED FOK_UNFILLABLE terminal, then its outcome.
             final java.util.List<byte[]> records = d.drain();
@@ -525,7 +519,7 @@ public class SbeDemuxerTest {
     @Test
     public void v12CreateWithExpectedOldRemainingIsDecodePoison() {
         try (Durable d = new Durable()) {
-            d.demuxer.dispatchTrusted(buffer, 0, encodeDurableV12(1, 0, 5), 1000L);
+            d.demuxer.dispatchTrusted(buffer, 0, encodeDurable(1, 0, 5), 1000L);
             assertEquals("expectedOldRemaining on a CREATE is decode poison", 1, d.demuxer.decodeRejectCount());
             assertEquals(0, d.demuxer.applyErrorCount());
             assertEquals(0, d.engine.ledgerV2().size());
@@ -536,10 +530,10 @@ public class SbeDemuxerTest {
     @Test
     public void v12CancelWithExpectedOldRemainingIsDecodePoison() {
         try (Durable d = new Durable()) {
-            d.demuxer.dispatchTrusted(buffer, 0, encodeDurableV12(1, 0, 0), 1000L);
+            d.demuxer.dispatchTrusted(buffer, 0, encodeDurable(1, 0, 0), 1000L);
             final long resting = outcome(d.drain().get(0)).orderId();
             assertTrue("the CREATE rests", resting > 0);
-            d.demuxer.dispatchTrusted(buffer, 0, encodeDurableV12(2, 1 /* CANCEL */, resting, 0, 5), 1001L);
+            d.demuxer.dispatchTrusted(buffer, 0, encodeDurable(2, 1 /* CANCEL */, resting, 0, 5), 1001L);
             assertEquals("expectedOldRemaining on a CANCEL is decode poison", 1, d.demuxer.decodeRejectCount());
             assertEquals(0, d.demuxer.applyErrorCount());
             assertEquals("only the CREATE is in the ledger", 1, d.engine.ledgerV2().size());
@@ -551,10 +545,10 @@ public class SbeDemuxerTest {
     @Test
     public void v12UpdateWithExpectedOldRemainingIsApplied() {
         try (Durable d = new Durable()) {
-            d.demuxer.dispatchTrusted(buffer, 0, encodeDurableV12(1, 0, 0), 1000L);
+            d.demuxer.dispatchTrusted(buffer, 0, encodeDurable(1, 0, 0), 1000L);
             final long resting = outcome(d.drain().get(0)).orderId();
             assertTrue("the CREATE rests", resting > 0);
-            d.demuxer.dispatchTrusted(buffer, 0, encodeDurableV12(2, 2 /* UPDATE */, resting, 0, V12_QTY), 1001L);
+            d.demuxer.dispatchTrusted(buffer, 0, encodeDurable(2, 2 /* UPDATE */, resting, 0, V12_QTY), 1001L);
             assertEquals(0, d.demuxer.decodeRejectCount());
             final java.util.List<byte[]> records = d.drain().stream()
                     .filter(r -> new UnsafeBuffer(r).getShort(2, java.nio.ByteOrder.LITTLE_ENDIAN)
@@ -572,7 +566,7 @@ public class SbeDemuxerTest {
     @Test
     public void v12TimeInForceThreeIsDecodePoison() {
         try (Durable d = new Durable()) {
-            d.demuxer.dispatchTrusted(buffer, 0, encodeDurableV12(1, 3, 0), 1000L);
+            d.demuxer.dispatchTrusted(buffer, 0, encodeDurable(1, 3, 0), 1000L);
             assertEquals(1, d.demuxer.decodeRejectCount());
             assertEquals(0, d.demuxer.applyErrorCount());
             assertEquals(0, d.engine.ledgerV2().size());
@@ -583,7 +577,7 @@ public class SbeDemuxerTest {
     @Test
     public void v12NegativeExpectedOldRemainingIsDecodePoison() {
         try (Durable d = new Durable()) {
-            d.demuxer.dispatchTrusted(buffer, 0, encodeDurableV12(1, 0, -1), 1000L);
+            d.demuxer.dispatchTrusted(buffer, 0, encodeDurable(1, 0, -1), 1000L);
             assertEquals(1, d.demuxer.decodeRejectCount());
             assertEquals(0, d.demuxer.applyErrorCount());
             assertEquals(0, d.engine.ledgerV2().size());
@@ -592,26 +586,34 @@ public class SbeDemuxerTest {
     }
 
     @Test
-    public void v11DurableCommandIsJournaledInvalidAndNeverRecorded() {
+    public void v11DurableCommandIsDroppedBelowTheFloor() {
         try (Durable d = new Durable()) {
             d.demuxer.dispatchTrusted(buffer, 0, encodeDurableV11(1), 1000L);
-            assertEquals("a v11 block-71 frame is not a poison or bounds reject", 0, d.demuxer.decodeRejectCount());
-            assertEquals(0, d.demuxer.schemaRejectCount());
-            assertEquals("B0: a v11 frame carries no tif, never recorded", 0, d.engine.ledgerV2().size());
-            final java.util.List<byte[]> records = d.drain();
-            assertEquals(1, records.size());
-            assertEquals(com.match.domain.commands.DurableCommandOutcome.INVALID, outcome(records.get(0)).result());
-            assertEquals(0, outcome(records.get(0)).timeInForce());
-            assertEquals(0L, outcome(records.get(0)).expectedOldRemaining());
-            assertEquals(1L, d.engine.invalidWireCount());
+            assertEquals("a pre-13 frame is a schema reject, before any body decode", 1, d.demuxer.schemaRejectCount());
+            assertEquals(0, d.demuxer.decodeRejectCount());
+            assertEquals("never recorded", 0, d.engine.ledgerV2().size());
+            assertTrue("nothing journaled", d.drain().isEmpty());
             assertTrue("nothing rests", d.engine.getEngine(1).isBidEmpty());
         }
     }
 
+    /** The last version before the floor: a v12 frame of the current block is dropped by its header too. */
     @Test
-    public void v12HeaderWithThePre12BlockOnTemplate9IsAFrameBoundsReject() {
+    public void v12DurableCommandIsDroppedBelowTheFloor() {
         try (Durable d = new Durable()) {
-            encodeDurableV12(1, 0, 0);
+            final int len = encodeDurable(1, 0, 0);
+            headerEncoder.wrap(buffer, 0).version(12);
+            d.demuxer.dispatchTrusted(buffer, 0, len, 1000L);
+            assertEquals(1, d.demuxer.schemaRejectCount());
+            assertEquals(0, d.engine.ledgerV2().size());
+            assertTrue(d.drain().isEmpty());
+        }
+    }
+
+    @Test
+    public void template9WithAShorterRootBlockIsAFrameBoundsReject() {
+        try (Durable d = new Durable()) {
+            encodeDurable(1, 0, 0);
             headerEncoder.wrap(buffer, 0).blockLength(71);
             d.demuxer.dispatchTrusted(buffer, 0, MessageHeaderEncoder.ENCODED_LENGTH + 71, 1000L);
             assertEquals(1, d.demuxer.decodeRejectCount());

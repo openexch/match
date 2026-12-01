@@ -85,36 +85,22 @@ public class SbeDemuxer {
     private static final int EXPECTED_SCHEMA_ID = MessageHeaderDecoder.SCHEMA_ID;
     private static final int EXPECTED_SCHEMA_VERSION = MessageHeaderDecoder.SCHEMA_VERSION;
 
-    // Floor of the supported ingress version range. Advances ONLY when pre-v9 producers and
-    // pre-v9 frames in any replayable log are provably gone — never as a side effect of a
-    // routine schema bump. Package-private so the gate tests track the real constant.
-    static final int MIN_SUPPORTED_SCHEMA_VERSION = 9;
-
-    // First header version whose root blocks carry the v12 appended fields.
-    static final int V12 = 12;
-    // Pre-12 root blocks of the two templates that grew in v12. The generated BLOCK_LENGTH
-    // constants are the v12 values (DurableOrderCommand 80, EngineConfig 35).
-    static final int DURABLE_ORDER_COMMAND_PRE_V12_BLOCK_LENGTH = 71;
-    static final int ENGINE_CONFIG_PRE_V12_BLOCK_LENGTH = 17;
+    // Floor of the supported ingress version range: 13, the clean genesis of microsecond cluster time. A log of
+    // this genesis holds no earlier frame and no earlier producer speaks to it, so a pre-13 frame is dropped by the
+    // header gate before any body decode. Package-private so the gate tests track the real constant.
+    static final int MIN_SUPPORTED_SCHEMA_VERSION = 13;
 
     /**
-     * Minimum root block per (template, header version): the frame-bounds rule.
-     * Templates 9 and 8 grew in v12, so their minimum depends on the header
-     * version (9: 71 for v9..v11, 80 for v12; 8: 17 for v9..v11, 35 for v12): a v12 header
-     * carrying a pre-12 block is a frame-bounds reject, and a pre-12 frame is never held to the
-     * v12 length. Every other template's fixed prefix is identical across the supported range.
-     * 0 for a template this build does not decode.
+     * Minimum root block per template: the frame-bounds rule. Every template's fixed prefix is the generated
+     * BLOCK_LENGTH across the supported range (13 up), and SBE is append-only, so an above-ceiling frame is held to
+     * the same prefix. 0 for a template this build does not decode.
      */
-    static int minimumBlockLength(final int templateId, final int version) {
+    static int minimumBlockLength(final int templateId) {
         switch (templateId) {
             case com.match.infrastructure.generated.DurableOrderCommandDecoder.TEMPLATE_ID:
-                return version >= V12
-                        ? com.match.infrastructure.generated.DurableOrderCommandDecoder.BLOCK_LENGTH
-                        : DURABLE_ORDER_COMMAND_PRE_V12_BLOCK_LENGTH;
+                return com.match.infrastructure.generated.DurableOrderCommandDecoder.BLOCK_LENGTH;
             case com.match.infrastructure.generated.EngineConfigDecoder.TEMPLATE_ID:
-                return version >= V12
-                        ? com.match.infrastructure.generated.EngineConfigDecoder.BLOCK_LENGTH
-                        : ENGINE_CONFIG_PRE_V12_BLOCK_LENGTH;
+                return com.match.infrastructure.generated.EngineConfigDecoder.BLOCK_LENGTH;
             case com.match.infrastructure.generated.ReleaseCommandIdsDecoder.TEMPLATE_ID:
                 return com.match.infrastructure.generated.ReleaseCommandIdsDecoder.BLOCK_LENGTH;
             case CreateOrderDecoder.TEMPLATE_ID:
@@ -285,19 +271,16 @@ public class SbeDemuxer {
 
         // Check the declared frame, not the backing receive buffer (which can contain old
         // commands beyond length). Explicit checks remain effective with Agrona bounds checks
-        // disabled. The minimum root block is a function of (template, header version): templates
-        // 9 and 8 grew in v12, every other known prefix is identical across versions 9..12
-        // (minimumBlockLength, the frame-bounds rule).
+        // disabled. The minimum root block is the template's (minimumBlockLength, the frame-bounds rule); an
+        // above-ceiling template 9 is held to it too: SBE is append-only, so its first root bytes keep their
+        // meaning in every later version.
         final int block = headerDecoder.blockLength();
-        // An above-ceiling template 9 is held to the v12 minimum (80): SBE is append-only, so the
-        // first 80 root bytes keep their v12 meaning in every later version.
-        final int minimum = minimumBlockLength(headerDecoder.templateId(), aboveCeiling ? V12 : version);
+        final int minimum = minimumBlockLength(headerDecoder.templateId());
         if (block < minimum || block > length - MessageHeaderDecoder.ENCODED_LENGTH) {
             rejectFrameBounds();
             return;
         }
-        // Group bounds. The group header sits after the frame's OWN root block, so a v11
-        // EngineConfig's group is found at 8 + 17 and a v12 one's at 8 + 35.
+        // Group bounds. The group header sits after the frame's OWN root block (8 + blockLength).
         final int groupEntryMinimum = switch (headerDecoder.templateId()) {
             case com.match.infrastructure.generated.EngineConfigDecoder.TEMPLATE_ID ->
                     com.match.infrastructure.generated.EngineConfigDecoder.MarketsDecoder.sbeBlockLength();
@@ -340,7 +323,6 @@ public class SbeDemuxer {
         try {
             switch (headerDecoder.templateId()) {
                 case com.match.infrastructure.generated.DurableOrderCommandDecoder.TEMPLATE_ID:
-                    if (version < 11) { rejectFrameBounds(); break; }
                     // Before the genesis (no config, no engines) there is no epoch: counted drop
                     // on every replica, nothing journaled, nothing applied, never an apply failure.
                     if (!engine.configured()) {
@@ -349,27 +331,17 @@ public class SbeDemuxer {
                         break;
                     }
                     // The generated decoder reads with the frame's own blockLength and version;
-                    // an above-ceiling frame (version > 12) decodes its v12 prefix exactly like a
-                    // v12 frame, with the same identity and range checks (the UPDATE-only rule included).
-                    // One pooled decoder (wrap resets every cursor).
+                    // an above-ceiling frame decodes its known prefix exactly like a supported
+                    // frame, with the same identity and range checks (the UPDATE-only rule included).
+                    // One pooled decoder (wrap resets every cursor). Poison = decode reject below.
                     final var d = durableDecoder.wrapAndApplyHeader(frame,0,headerDecoder);
-                    // Null before range: a pre-12 header maps the two v12
-                    // fields to 0/0 and runs NO range check (the decoder would return the SBE null);
-                    // a v12 header reads them and range-checks (poison = decode reject below).
-                    final int timeInForce;
-                    final long expectedOldRemaining;
-                    if (version < V12) {
-                        timeInForce = 0;
-                        expectedOldRemaining = 0L;
-                    } else {
-                        timeInForce = d.timeInForce();
-                        if (timeInForce > 2) {
-                            throw new IllegalArgumentException("timeInForce " + timeInForce);
-                        }
-                        expectedOldRemaining = d.expectedOldRemaining();
-                        if (expectedOldRemaining < 0) {
-                            throw new IllegalArgumentException("expectedOldRemaining " + expectedOldRemaining);
-                        }
+                    final int timeInForce = d.timeInForce();
+                    if (timeInForce > 2) {
+                        throw new IllegalArgumentException("timeInForce " + timeInForce);
+                    }
+                    final long expectedOldRemaining = d.expectedOldRemaining();
+                    if (expectedOldRemaining < 0) {
+                        throw new IllegalArgumentException("expectedOldRemaining " + expectedOldRemaining);
                     }
                     dispatchDurable(d, version, timeInForce, expectedOldRemaining, aboveCeiling, timestamp);
                     break;
@@ -397,7 +369,7 @@ public class SbeDemuxer {
                     // allocation is fine. Decode failures (poison enum byte, truncation) fall
                     // into the SAME non-throwing catch blocks below as every other template
                     // (the #202 pattern): counted, loud-logged, dropped — never rethrown.
-                    handleEngineConfig(frame, 0, version);
+                    handleEngineConfig(frame, 0);
                     break;
 
                 case com.match.infrastructure.generated.ReleaseCommandIdsDecoder.TEMPLATE_ID:
@@ -446,7 +418,7 @@ public class SbeDemuxer {
      * A template-9 frame after the genesis. The base rules (the record 3
      * echo is reader-valid) are checked on the pooled view without building a record; a violation
      * stays the counted decode drop (no normalized echo). Then the
-     * above-ceiling INVALID, then B0 (header version 11), then the engine's B1-B7.
+     * above-ceiling INVALID, then the engine's B1-B7.
      */
     private void dispatchDurable(final com.match.infrastructure.generated.DurableOrderCommandDecoder d,
                                              final int version, final int timeInForce,
@@ -479,11 +451,6 @@ public class SbeDemuxer {
                         + engine.getEngineConfig().maxWireVersion
                         + " journaled as INVALID; aboveCeilingInvalid=" + n);
             }
-            return;
-        }
-        if (version < V12) {
-            // B0: a v11 header carries no tif and no expectedOldRemaining (echoed 0/0).
-            engine.journalInvalidWire(durableView, timestamp);
             return;
         }
         if (kind == Engine.CMD_CREATE) {
@@ -670,31 +637,18 @@ public class SbeDemuxer {
      * SEMANTIC validity (capacity ranges, duplicate markets, price bands) is the state machine's
      * deterministic reject, so it is counted apart from decode drops.
      */
-    private void handleEngineConfig(DirectBuffer buffer, int offset, int version) {
+    private void handleEngineConfig(DirectBuffer buffer, int offset) {
         engineConfigDecoder.wrapAndApplyHeader(buffer, offset, headerDecoder);
         final long configVersion = engineConfigDecoder.configVersion();
         final String impl = toEngineImplName(engineConfigDecoder.impl());
         final long bookCapacity = engineConfigDecoder.bookCapacity();
         final long maxMatchesPerOrder = engineConfigDecoder.maxMatchesPerOrder();
         final long maxOrdersPerLevel = engineConfigDecoder.maxOrdersPerLevel();
-        // v12 root fields, null before range: a pre-12 header carries none of them, so they are
-        // passed as 0 without reading (the state machine refuses it INVALID: a config needs all four);
-        // a v12 header reads them as encoded (no range rule here).
-        final long behaviorVersion;
-        final long commandLedgerCapacity;
-        final long genesisId;
-        final long maxWireVersion;
-        if (version < V12) {
-            behaviorVersion = 0L;
-            commandLedgerCapacity = 0L;
-            genesisId = 0L;
-            maxWireVersion = 0L;
-        } else {
-            behaviorVersion = engineConfigDecoder.behaviorVersion();
-            commandLedgerCapacity = engineConfigDecoder.commandLedgerCapacity();
-            genesisId = engineConfigDecoder.genesisId();
-            maxWireVersion = engineConfigDecoder.maxWireVersion();
-        }
+        // Read as encoded (no range rule here; the state machine validates).
+        final long behaviorVersion = engineConfigDecoder.behaviorVersion();
+        final long commandLedgerCapacity = engineConfigDecoder.commandLedgerCapacity();
+        final long genesisId = engineConfigDecoder.genesisId();
+        final long maxWireVersion = engineConfigDecoder.maxWireVersion();
 
         final java.util.ArrayList<com.match.application.engine.EngineConfigState.MarketDef> defs =
                 new java.util.ArrayList<>();

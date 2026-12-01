@@ -66,7 +66,6 @@ public final class DurableLedgerProbe {
     }
 
     public static long released(Engine e) { return e.releasedCount(); }
-    public static long invalidWire(Engine e) { return e.invalidWireCount(); }
     public static long invalidKindBits(Engine e) { return e.invalidKindBitsCount(); }
     public static long invalidOwnerId(Engine e) { return e.invalidOwnerIdCount(); }
     public static long invalidSign(Engine e) { return e.invalidSignCount(); }

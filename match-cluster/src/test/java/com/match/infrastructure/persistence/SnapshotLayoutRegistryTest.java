@@ -61,9 +61,11 @@ public class SnapshotLayoutRegistryTest {
     private static final SnapshotCodec.Layout V2 = SnapshotCodec.LAYOUTS.current().codec();
     private static final SnapshotCodec.Layout V3 = new SnapshotCodec.Layout() {
         @Override
-        public int write(final Engine engine, final long timerCorrelationId, final MutableDirectBuffer dst) {
+        public int write(final Engine engine, final java.util.concurrent.TimeUnit clusterTimeUnit,
+                         final MutableDirectBuffer dst) {
             final ExpandableArrayBuffer inner = new ExpandableArrayBuffer();
-            final int length = SnapshotCodec.LAYOUTS.readerFor(SnapshotCodec.ENVELOPE_V4).codec().write(engine, timerCorrelationId, inner);
+            final int length = SnapshotCodec.LAYOUTS.readerFor(SnapshotCodec.ENVELOPE_V4).codec().write(engine, clusterTimeUnit,
+                    inner);
             dst.putBytes(0, inner, 0, length);
             dst.putInt(SnapshotCodec.ENVELOPE_VERSION_OFFSET, ENVELOPE_5);
             dst.putLong(length, SnapshotCodec.ENVELOPE_V4); // a trailer naming the body it wraps
@@ -181,6 +183,8 @@ public class SnapshotLayoutRegistryTest {
         assertEquals(what + ": the log time of the last entry", replayed.timestamp - 1, logTime);
         assertEquals(what + ": the replay's log time", replayed.engine().logTime(), logTime);
         assertEquals(what + ": one book clock per market", replayed.engine().getEngines().size(), clocks);
+        assertEquals(what + ": the cluster time unit, microseconds", SnapshotCodec.UNIT_MICROSECONDS,
+                b.getByte(golden.length - SnapshotCodec.LOG_TIME_LENGTH - SnapshotCodec.CLUSTER_TIME_UNIT_LENGTH));
         assertTrue(what + ": markets", clocks >= 1);
         int at = golden.length - SnapshotCodec.timeTrailerLength(golden);
         int moved = 0;
@@ -310,9 +314,10 @@ public class SnapshotLayoutRegistryTest {
         final byte[] golden1 = Files.readAllBytes(GOLDEN_1);
         final String twoAsOne = refusal(SnapshotCodec.LAYOUTS, reversioned(golden2, 3));
         assertTrue(twoAsOne, twoAsOne.contains("layout v3 (tag 3) refused"));
-        // a behaviour-1 body relabelled envelope 4: its config block has no identity block after it
+        // a behaviour-1 body relabelled envelope 4: its time trailer has no cluster time unit byte (the byte read
+        // there is the high byte of its book clock count, 0)
         final String oneAsTwo = refusal(SnapshotCodec.LAYOUTS, reversioned(golden1, 4));
-        assertTrue(oneAsTwo, oneAsTwo.contains("envelope 4"));
+        assertTrue(oneAsTwo, oneAsTwo.contains("cluster time unit byte 0 is not a unit"));
     }
 
     @Test
@@ -364,14 +369,14 @@ public class SnapshotLayoutRegistryTest {
     /** The image {@code build} writes for {@code engine}: the layout comes from the recorded behaviour. */
     private static byte[] image(final SnapshotLayouts<SnapshotCodec.Layout> build, final Engine engine) {
         final ExpandableArrayBuffer buf = new ExpandableArrayBuffer();
-        final int length = SnapshotCodec.serialize(build, engine, 0L, buf);
+        final int length = SnapshotCodec.serialize(build, engine, java.util.concurrent.TimeUnit.MICROSECONDS, buf);
         return Arrays.copyOf(buf.byteArray(), length);
     }
 
     /** An image written by one layout's codec directly, whatever the engine's behaviour. */
     private static byte[] written(final SnapshotCodec.Layout codec, final Engine engine) {
         final ExpandableArrayBuffer buf = new ExpandableArrayBuffer();
-        final int length = codec.write(engine, 0L, buf);
+        final int length = codec.write(engine, java.util.concurrent.TimeUnit.MICROSECONDS, buf);
         return Arrays.copyOf(buf.byteArray(), length);
     }
 

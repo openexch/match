@@ -77,7 +77,7 @@ public class MeJournalSchemaLayoutTest {
         assertEquals(68, TradeEncoder.priceEncodingOffset());
         assertEquals(76, TradeEncoder.quantityEncodingOffset());
         assertEquals(84, TradeEncoder.takerIsBuyEncodingOffset());
-        assertEquals(85, TradeEncoder.clusterTimeMsEncodingOffset());
+        assertEquals(85, TradeEncoder.clusterTimeUsEncodingOffset());
         assertEquals(93, TradeEncoder.takerOmsOrderIdEncodingOffset());
         assertEquals(101, TradeEncoder.makerOmsOrderIdEncodingOffset());
     }
@@ -89,7 +89,7 @@ public class MeJournalSchemaLayoutTest {
         assertEquals(32, TerminalEncoder.userIdEncodingOffset());
         assertEquals(40, TerminalEncoder.marketIdEncodingOffset());
         assertEquals(44, TerminalEncoder.statusEncodingOffset());
-        assertEquals(45, TerminalEncoder.clusterTimeMsEncodingOffset());
+        assertEquals(45, TerminalEncoder.clusterTimeUsEncodingOffset());
         assertEquals(53, TerminalEncoder.omsOrderIdEncodingOffset());
         assertEquals(61, TerminalEncoder.rejectReasonEncodingOffset());
         assertEquals(255, TerminalEncoder.rejectReasonNullValue());
@@ -111,7 +111,7 @@ public class MeJournalSchemaLayoutTest {
         assertEquals(93, CommandOutcomeEncoder.orderTypeEncodingOffset());
         assertEquals(94, CommandOutcomeEncoder.orderSideEncodingOffset());
         assertEquals(95, CommandOutcomeEncoder.appliedPositionEncodingOffset());
-        assertEquals(103, CommandOutcomeEncoder.clusterTimeMsEncodingOffset());
+        assertEquals(103, CommandOutcomeEncoder.clusterTimeUsEncodingOffset());
         assertEquals(111, CommandOutcomeEncoder.orderIdEncodingOffset());
         assertEquals(119, CommandOutcomeEncoder.statusEncodingOffset());
         assertEquals(123, CommandOutcomeEncoder.reasonEncodingOffset());

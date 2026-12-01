@@ -122,11 +122,19 @@ public class GatewayStateManager implements AeronGateway.EgressMessageListener {
         return candleProvider;
     }
 
+    /**
+     * The order schema carries epoch microseconds ({@code sentAtUs}, {@code clusterTimeUs}); this gateway's JSON
+     * {@code timestamp} fields, trade rows and candles stay epoch milliseconds, converted here once.
+     */
+    static long usToMs(final long us) {
+        return Math.floorDiv(us, 1_000L);
+    }
+
     @Override
     public void onBookSnapshot(BookSnapshotDecoder decoder) {
         try {
             int marketId = decoder.marketId();
-            long timestamp = decoder.sentAtMs();
+            long timestamp = usToMs(decoder.sentAtUs());
             long bidVersion = decoder.bidVersion();
             long askVersion = decoder.askVersion();
             long bookVersion = decoder.bookVersion();
@@ -194,7 +202,7 @@ public class GatewayStateManager implements AeronGateway.EgressMessageListener {
     public void onBookDelta(BookDeltaDecoder decoder) {
         try {
             int marketId = decoder.marketId();
-            long timestamp = decoder.sentAtMs();
+            long timestamp = usToMs(decoder.sentAtUs());
             long bidVersion = decoder.bidVersion();
             long askVersion = decoder.askVersion();
             long bookVersion = decoder.bookVersion();
@@ -299,7 +307,7 @@ public class GatewayStateManager implements AeronGateway.EgressMessageListener {
     public void onTradesBatch(TradesBatchDecoder decoder) {
         try {
             int marketId = decoder.marketId();
-            long timestamp = decoder.sentAtMs();
+            long timestamp = usToMs(decoder.sentAtUs());
             String marketName = getMarketName(marketId);
 
             // Get or create ticker stats for this market
@@ -327,14 +335,14 @@ public class GatewayStateManager implements AeronGateway.EgressMessageListener {
                 // Persist the raw trade stream (source of truth for candles).
                 // Lock-free enqueue; the writer thread does the JDBC work.
                 if (p != null) {
-                    p.writer().offer(marketId, price, quantity, trade.tradeCount(), trade.clusterTimeMs(), takerIsBuy);
+                    p.writer().offer(marketId, price, quantity, trade.tradeCount(), usToMs(trade.clusterTimeUs()), takerIsBuy);
                 }
 
                 JsonObject t = new JsonObject();
                 t.addProperty("price", price);
                 t.addProperty("quantity", quantity);
                 t.addProperty("tradeCount", trade.tradeCount());
-                t.addProperty("timestamp", trade.clusterTimeMs());
+                t.addProperty("timestamp", usToMs(trade.clusterTimeUs()));
                 if (takerIsBuy != null) {
                     t.addProperty("side", takerIsBuy ? "BUY" : "SELL");
                 }

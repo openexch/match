@@ -149,27 +149,27 @@ public final class ClusterHeartbeatEncoder
     }
 
 
-    public static int sentAtMsId()
+    public static int sentAtUsId()
     {
         return 2;
     }
 
-    public static int sentAtMsSinceVersion()
+    public static int sentAtUsSinceVersion()
     {
         return 0;
     }
 
-    public static int sentAtMsEncodingOffset()
+    public static int sentAtUsEncodingOffset()
     {
         return 1;
     }
 
-    public static int sentAtMsEncodingLength()
+    public static int sentAtUsEncodingLength()
     {
         return 8;
     }
 
-    public static String sentAtMsMetaAttribute(final MetaAttribute metaAttribute)
+    public static String sentAtUsMetaAttribute(final MetaAttribute metaAttribute)
     {
         if (MetaAttribute.PRESENCE == metaAttribute)
         {
@@ -179,22 +179,22 @@ public final class ClusterHeartbeatEncoder
         return "";
     }
 
-    public static long sentAtMsNullValue()
+    public static long sentAtUsNullValue()
     {
         return -9223372036854775808L;
     }
 
-    public static long sentAtMsMinValue()
+    public static long sentAtUsMinValue()
     {
         return -9223372036854775807L;
     }
 
-    public static long sentAtMsMaxValue()
+    public static long sentAtUsMaxValue()
     {
         return 9223372036854775807L;
     }
 
-    public ClusterHeartbeatEncoder sentAtMs(final long value)
+    public ClusterHeartbeatEncoder sentAtUs(final long value)
     {
         buffer.putLong(offset + 1, value, BYTE_ORDER);
         return this;

@@ -279,7 +279,7 @@ final class BehaviourTwoLog {
 
         byte[] snapshot() {
             final ExpandableArrayBuffer buf = new ExpandableArrayBuffer();
-            final int len = SnapshotCodec.serialize(h.engine, 0L, buf);
+            final int len = SnapshotCodec.serialize(h.engine, java.util.concurrent.TimeUnit.MICROSECONDS, buf);
             return Arrays.copyOf(buf.byteArray(), len);
         }
 

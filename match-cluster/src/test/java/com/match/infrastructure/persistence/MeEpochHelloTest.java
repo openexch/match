@@ -46,7 +46,7 @@ public class MeEpochHelloTest {
             assertEquals(0, svc.failFast.get());
             cluster.role = role;
             MeStubCluster.attach(s, cluster);
-            s.onNewLeadershipTermEvent(5, cluster.logPosition, cluster.time, 0, 0, 7, TimeUnit.MILLISECONDS, 0);
+            s.onNewLeadershipTermEvent(5, cluster.logPosition, cluster.time, 0, 0, 7, TimeUnit.MICROSECONDS, 0);
         }
 
         void open() {
@@ -62,7 +62,7 @@ public class MeEpochHelloTest {
 
         byte[] snapshot() {
             final ExpandableArrayBuffer buf = new ExpandableArrayBuffer();
-            final int len = SnapshotCodec.serialize(svc.engine(), 0L, buf);
+            final int len = SnapshotCodec.serialize(svc.engine(), java.util.concurrent.TimeUnit.MICROSECONDS, buf);
             return Arrays.copyOf(buf.byteArray(), len);
         }
     }
@@ -211,7 +211,7 @@ public class MeEpochHelloTest {
         leader.busyFlush();
         assertEquals(1, leader.session.heartbeatEpochs().size());
         // failover back to this member in term 6: the forwarder's session survived; it is greeted again
-        leader.s.onNewLeadershipTermEvent(6, leader.cluster.logPosition, leader.cluster.time, 0, 0, 7, TimeUnit.MILLISECONDS, 0);
+        leader.s.onNewLeadershipTermEvent(6, leader.cluster.logPosition, leader.cluster.time, 0, 0, 7, TimeUnit.MICROSECONDS, 0);
         leader.busyFlush();
         assertEquals(List.of(G, G), leader.session.heartbeatEpochs());
         assertEquals(2, leader.s.epochHelloSentCount());
@@ -227,7 +227,7 @@ public class MeEpochHelloTest {
         final LaunchModeServices.Service svc = new LaunchModeServices.Service(true); // config mode, no EngineConfig yet: meEpoch 0
         final AppClusteredService s = svc.service;
         MeStubCluster.attach(s, cluster);
-        s.onNewLeadershipTermEvent(5, cluster.logPosition, cluster.time, 0, 0, 7, TimeUnit.MILLISECONDS, 0);
+        s.onNewLeadershipTermEvent(5, cluster.logPosition, cluster.time, 0, 0, 7, TimeUnit.MICROSECONDS, 0);
         final RecordingSession session = new RecordingSession(SESSION);
         cluster.sessions.add(session);
         s.onSessionOpen(session, cluster.time);

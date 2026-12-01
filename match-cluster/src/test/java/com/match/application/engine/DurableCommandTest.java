@@ -33,7 +33,7 @@ public class DurableCommandTest {
     private static final long OMS = 9001;
     // Independent wire fixture: schema 1/v12, durable command template 9, fixed block 80.
     private void send(long id, int kind, long old, long price) {
-        sendV12(id, kind, old, price, 0, kind == 2 ? QTY : 0);
+        sendWire(id, kind, old, price, 0, kind == 2 ? QTY : 0);
     }
     private void restart(ExpandableArrayBuffer snapshot, int n) {
         engine.close(); engine=Engine.deferredUntilConfig(); engine.setEventPublisher(publisher);
@@ -55,7 +55,7 @@ public class DurableCommandTest {
     }
     @Test public void snapshotRestartRetainsDedupe() {
         long before=engine.getOrderIdGenerator(); send(1,0,0,PRICE);
-        var snapshot=new ExpandableArrayBuffer(); int n=SnapshotCodec.serialize(engine, 0, snapshot);
+        var snapshot=new ExpandableArrayBuffer(); int n=SnapshotCodec.serialize(engine, java.util.concurrent.TimeUnit.MICROSECONDS, snapshot);
         restart(snapshot, n);
         send(1,0,0,PRICE); assertEquals(before+1, engine.getOrderIdGenerator());
         assertEquals(4, engine.getEngine(1).getBidOrders().length);
@@ -69,13 +69,13 @@ public class DurableCommandTest {
         journal.ringBuffer().read((t,b,i,n)->{ byte[] v=new byte[n]; b.getBytes(i,v); result.add(v); },1024);
         return result;
     }
-    // Independent wire fixture: schema 1/v12, template 9, block 80 (timeInForce @71, expectedOldRemaining @72).
-    private void sendV12(long id, int kind, long old, long price, int tif, long expectedOldRemaining) {
+    // Independent wire fixture: schema 1/v13, template 9, block 80 (timeInForce @71, expectedOldRemaining @72).
+    private void sendWire(long id, int kind, long old, long price, int tif, long expectedOldRemaining) {
         var b = new ExpandableArrayBuffer();
         b.putShort(0, (short)80, ByteOrder.LITTLE_ENDIAN);
         b.putShort(2, (short)9, ByteOrder.LITTLE_ENDIAN);
         b.putShort(4, (short)1, ByteOrder.LITTLE_ENDIAN);
-        b.putShort(6, (short)12, ByteOrder.LITTLE_ENDIAN);
+        b.putShort(6, (short)13, ByteOrder.LITTLE_ENDIAN);
         long[] values = {OMS, (id<<2)|kind, 100, OMS, old, price, QTY};
         for (int i=0; i<7; i++) b.putLong(8+i*8, values[i], ByteOrder.LITTLE_ENDIAN);
         b.putLong(64, 0, ByteOrder.LITTLE_ENDIAN);
@@ -125,7 +125,7 @@ public class DurableCommandTest {
         assertEquals(1,publisher.getDarkCommandOutcomeCount()); assertTrue(entries().isEmpty());
     }
     @Test public void truncatedOrCorruptSnapshotCannotDiscardDedupe() {
-        send(1,0,0,PRICE); var b=new ExpandableArrayBuffer(); int n=SnapshotCodec.serialize(engine, 0, b);
+        send(1,0,0,PRICE); var b=new ExpandableArrayBuffer(); int n=SnapshotCodec.serialize(engine, java.util.concurrent.TimeUnit.MICROSECONDS, b);
         // Each cut is restored into a fresh engine (a restore needs one), so only the cut decides.
         for(int cut=20;cut<n;cut++) {
             final int len=cut;
@@ -143,7 +143,7 @@ public class DurableCommandTest {
         var created=engine.acceptDurable(intent(1,0,0,PRICE,0),1000);
         var change=intent(2,2,created.orderId(),PRICE+100000000,0);
         var replaced=engine.acceptDurable(change,2000);
-        var b=new ExpandableArrayBuffer(); int n=SnapshotCodec.serialize(engine, 0, b);
+        var b=new ExpandableArrayBuffer(); int n=SnapshotCodec.serialize(engine, java.util.concurrent.TimeUnit.MICROSECONDS, b);
         engine.close(); engine=Engine.deferredUntilConfig(); engine.setEventPublisher(publisher);
         assertEquals(n,SnapshotCodec.deserialize(b,0,n,engine).bytesConsumed);
         assertEquals(replaced,engine.acceptDurable(change,3000));
@@ -198,8 +198,8 @@ public class DurableCommandTest {
             assertEquals(engine.acceptDurable(c,2000), dark.acceptDurable(c,2000));
             // The tradeId generator is engine state now; compare it, never zero it.
             assertEquals(engine.getTradeIdGenerator(), dark.getTradeIdGenerator());
-            var a = new ExpandableArrayBuffer(); int n = SnapshotCodec.serialize(engine, 0, a);
-            var b = new ExpandableArrayBuffer(); int m = SnapshotCodec.serialize(dark, 0, b);
+            var a = new ExpandableArrayBuffer(); int n = SnapshotCodec.serialize(engine, java.util.concurrent.TimeUnit.MICROSECONDS, a);
+            var b = new ExpandableArrayBuffer(); int m = SnapshotCodec.serialize(dark, java.util.concurrent.TimeUnit.MICROSECONDS, b);
             assertEquals(n, m);
             byte[] x = new byte[n], y = new byte[m]; a.getBytes(0,x); b.getBytes(0,y);
             assertArrayEquals(x, y);

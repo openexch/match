@@ -151,7 +151,7 @@ public class SnapshotStateHashTest {
 
     private static byte[] image(final Engine e) {
         final ExpandableArrayBuffer buf = new ExpandableArrayBuffer();
-        final int len = SnapshotCodec.serialize(e, 0L, buf);
+        final int len = SnapshotCodec.serialize(e, java.util.concurrent.TimeUnit.MICROSECONDS, buf);
         return Arrays.copyOf(buf.byteArray(), len);
     }
 
@@ -180,34 +180,6 @@ public class SnapshotStateHashTest {
         assertArrayEquals("equal state, equal bytes (declared in reverse)", image(inOrder), reversedImage);
         assertArrayEquals("equal state, equal bytes (restored)", image(inOrder), image(restored));
         assertEquals(hashOf(image(inOrder)), hashOf(reversedImage));
-    }
-
-    private static TimerManager timerManagerOf(final AppClusteredService s) throws Exception {
-        final java.lang.reflect.Field f = AppClusteredService.class.getDeclaredField("timerManager");
-        f.setAccessible(true);
-        return (TimerManager) f.get(s);
-    }
-
-    @Test
-    public void theFlushTimerChainNeverMovesTheSnapshottedTimerCounter() throws Exception {
-        // The payload carries TimerManager's counter. Only TimerManager.scheduleTimer moves it, and main code
-        // never calls that: the leader-only flush chain schedules its own term-scoped ids. Were the chain to use
-        // the counter, a leader's snapshot would differ from a follower's at the same position.
-        final MeStubCluster c = new MeStubCluster();
-        final AppClusteredService s = new AppClusteredService();
-        s.failFast = () -> { throw new AssertionError("failFast"); };
-        MeStubCluster.attach(s, c);
-        final long before = timerManagerOf(s).getCorrelationId();
-        for (long term = 1; term <= 3; term++) {
-            s.onNewLeadershipTermEvent(term, c.logPosition, c.time, 0, 0, 7, TimeUnit.MILLISECONDS, 0);
-            for (int i = 0; i < 5; i++) {
-                c.time += 250;
-                s.onTimerEvent(s.lastArmedFlushTimerId(), c.time);
-            }
-        }
-        assertTrue("non-vacuous: the chain scheduled timers", c.schedules.size() >= 15);
-        assertEquals("the snapshotted counter is untouched by the flush chain", before,
-                timerManagerOf(s).getCorrelationId());
     }
 
     /** A snapshot image delivered as one message, then end of stream. */
@@ -250,7 +222,7 @@ public class SnapshotStateHashTest {
         assertEquals("never snapshotted before the restore", NodeMetrics.NEVER, s.snapshotState().logPosition());
         assertFalse(s.snapshotState().hashKnown());
         s.restoreSnapshot(new OneShot(image), NoOpIdleStrategy.INSTANCE, 123_456L,
-                java.util.concurrent.TimeUnit.MILLISECONDS);
+                java.util.concurrent.TimeUnit.MICROSECONDS);
         assertEquals("the snapshot's log position", 123_456L, s.snapshotState().logPosition());
         assertEquals("the loaded image's hash", hashOf(image), s.snapshotState().stateHash());
     }
@@ -268,7 +240,7 @@ public class SnapshotStateHashTest {
         s.restoreRepublish = false;
         assertThrows(IllegalStateException.class,
                 () -> s.restoreSnapshot(new OneShot(corrupt), NoOpIdleStrategy.INSTANCE, 123_456L,
-                java.util.concurrent.TimeUnit.MILLISECONDS));
+                java.util.concurrent.TimeUnit.MICROSECONDS));
         assertEquals(1, stops[0]);
         assertEquals(NodeMetrics.NEVER, s.snapshotState().logPosition());
         assertFalse(s.snapshotState().hashKnown());

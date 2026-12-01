@@ -358,7 +358,7 @@ public class GatewayStateManagerSbeTest {
         // must return OrderSide.NULL_VAL for takerSide while price/quantity/
         // timestamp still parse, and the gateway must omit "side".
         encodeAndProcessTradesBatchWithHeaderVersion(1, System.currentTimeMillis(),
-            new long[][]{{fp(123.0), fp(2.0), 4, 98765L}},
+            new long[][]{{fp(123.0), fp(2.0), 4, 98_765_000L}}, // clusterTimeUs: 98765 ms
             new OrderSide[]{OrderSide.BID},
             4
         );
@@ -367,7 +367,7 @@ public class GatewayStateManagerSbeTest {
         String json = manager.getRecentTradesJson(10);
         assertFalse("pre-v5 upstream must not produce a side", json.contains("\"side\""));
         assertTrue(json.contains("123.0"));   // price still parses
-        assertTrue(json.contains("98765"));   // timestamp still parses
+        assertTrue(json, json.contains("\"timestamp\":98765")); // timestamp still parses, epoch ms in the JSON
         assertTrue(json.contains("\"tradeCount\":4"));
     }
 
@@ -606,7 +606,7 @@ public class GatewayStateManagerSbeTest {
         BookSnapshotEncoder encoder = new BookSnapshotEncoder();
         encoder.wrapAndApplyHeader(buffer, 0, headerEnc);
         encoder.marketId(marketId);
-        encoder.sentAtMs(timestamp);
+        encoder.sentAtUs(timestamp);
         encoder.bidVersion(bidVersion);
         encoder.askVersion(askVersion);
         encoder.bookVersion(bookVersion);
@@ -648,7 +648,7 @@ public class GatewayStateManagerSbeTest {
         TradesBatchEncoder encoder = new TradesBatchEncoder();
         encoder.wrapAndApplyHeader(buffer, 0, headerEnc);
         encoder.marketId(marketId);
-        encoder.sentAtMs(timestamp);
+        encoder.sentAtUs(timestamp);
 
         TradesBatchEncoder.TradesEncoder tradesEnc = encoder.tradesCount(trades.length);
         for (int i = 0; i < trades.length; i++) {
@@ -657,7 +657,7 @@ public class GatewayStateManagerSbeTest {
                 .price(trade[0])
                 .quantity(trade[1])
                 .tradeCount((int) trade[2])
-                .clusterTimeMs(trade[3])
+                .clusterTimeUs(trade[3])
                 .takerSide(takerSides != null ? takerSides[i] : OrderSide.NULL_VAL);
         }
 
@@ -690,7 +690,7 @@ public class GatewayStateManagerSbeTest {
         BookDeltaEncoder encoder = new BookDeltaEncoder();
         encoder.wrapAndApplyHeader(buffer, 0, headerEnc);
         encoder.marketId(marketId);
-        encoder.sentAtMs(timestamp);
+        encoder.sentAtUs(timestamp);
         encoder.bidVersion(bidVersion);
         encoder.askVersion(askVersion);
         encoder.bookVersion(bookVersion);
@@ -716,7 +716,7 @@ public class GatewayStateManagerSbeTest {
         OrderStatusBatchEncoder encoder = new OrderStatusBatchEncoder();
         encoder.wrapAndApplyHeader(buffer, 0, headerEnc);
         encoder.marketId(marketId);
-        encoder.sentAtMs(timestamp);
+        encoder.sentAtUs(timestamp);
         OrderStatusBatchEncoder.OrdersEncoder ordersEnc = encoder.ordersCount(orderCount);
         for (int i = 0; i < orderCount; i++) {
             ordersEnc.next()

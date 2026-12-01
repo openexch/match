@@ -53,7 +53,7 @@ public class CrossImplSnapshotTest {
         // The image's books are what a snapshot carries for each market (the recorded config decides the impl a
         // restore builds, so the cross-impl step is the books' own restore into the other implementation).
         ExpandableArrayBuffer buffer = new ExpandableArrayBuffer();
-        int length = SnapshotCodec.serialize(from, 0L, buffer);
+        int length = SnapshotCodec.serialize(from, java.util.concurrent.TimeUnit.MICROSECONDS, buffer);
         Engine image = Engine.deferredUntilConfig();
         assertEquals("the image restores whole", 0, SnapshotCodec.deserialize(buffer, 0, length, image).rejectedOrders);
 

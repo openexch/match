@@ -21,7 +21,7 @@ import static org.junit.Assert.*;
  * {@link ZeroAllocDurablePathTest} measures
  * rest / cancel / amend / duplicate / RELEASED / INVALID(owner) / CAPACITY and ORDER-only release
  * frames on a book that never trades. This window adds the rest of the behaviour-2 durable path:
- * crossing takers (trades, maker and taker FILLED terminals, record 1/2), CONFLICT, B0 (v11 header),
+ * crossing takers (trades, maker and taker FILLED terminals, record 1/2), CONFLICT,
  * UNKNOWN_LEG, WRONG_OWNER, UNKNOWN_MARKET, a LEG_LIVE release entry, UP_TO entries (the floor map:
  * put and the ORDER that drops it), mixed frames with NOOP entries and an all-NOOP frame. Same
  * harness and the same 20x warm-up as the implementer's test. Every cycle ends with an empty
@@ -31,7 +31,7 @@ public class ZeroAllocFullMixTest {
 
     private static final int C = 64;
     private static final int H_PER_CYCLE = 17;
-    private static final int CYCLES = 346; // 29 commands + 4 release frames per cycle: 10,034 + 1,384
+    private static final int CYCLES = 358; // 28 commands + 4 release frames per cycle: 10,024 + 1,432
     private static final int WARMUP_ROUNDS = 20;
     private static final double P = 60_000;
 
@@ -56,13 +56,12 @@ public class ZeroAllocFullMixTest {
             f.add(create(h0 + j, 0, 200, 0, P, 1));
         }
         f.add(create(h0 + 8, 0, 200, 0, P + 5, 1));                                   // CONFLICT
-        f.add(withHeaderVersion(create(h0 + 9, 7, 200, 0, P, 1), 11));                // B0 INVALID (v11)
         f.add(cancel(h0, 1, 100, id0));                                                // UNKNOWN_LEG (filled)
         f.add(cancel(h0 + 4, 1, 999, id0 + 4));                                        // WRONG_OWNER
         f.add(create(h0 + 4, 0, 100, 1, P, 2));                                        // suppressed duplicate
         f.add(createOn(2, h0 + 16, 0, 100, 1, P, 1));                                  // UNKNOWN_MARKET
         f.add(amend(h0 + 5, 3, 100, id0 + 5, 1, P + 1, 2, LIMIT, fp(2)));                    // replace -> id0+16
-        p.commands += 16 + 7;
+        p.commands += 16 + 6;
         f.add(releaseFrame(h0, order(h0 + 4)));                                        // LEG_LIVE
         f.add(cancel(h0 + 4, 2, 100, id0 + 4));
         f.add(cancel(h0 + 5, 4, 100, id0 + 16));
@@ -92,7 +91,7 @@ public class ZeroAllocFullMixTest {
 
     private static long[] counters(Engine e, SbeDemuxer d) {
         return new long[]{DurableLedgerProbe.releaseLegLive(e), DurableLedgerProbe.releaseApplied(e), DurableLedgerProbe.releaseNoop(e),
-                DurableLedgerProbe.releaseNoopFrames(e), DurableLedgerProbe.released(e), DurableLedgerProbe.invalidWire(e),
+                DurableLedgerProbe.releaseNoopFrames(e), DurableLedgerProbe.released(e),
                 e.suppressedDuplicateCount(), e.getTradeIdGenerator(), d.decodeRejectCount(),
                 d.schemaRejectCount(), d.applyErrorCount()};
     }
@@ -160,7 +159,7 @@ public class ZeroAllocFullMixTest {
                 final long allocated = mx.getCurrentThreadAllocatedBytes() - a0 - calibration;
                 final long[] after = counters(h.engine, demuxer);
                 System.out.println("[FULL-MIX] " + name + ": " + measured.commands + " durable commands + "
-                        + measured.releaseFrames + " release frames (trades, UP_TO, LEG_LIVE, CONFLICT, B0,"
+                        + measured.releaseFrames + " release frames (trades, UP_TO, LEG_LIVE, CONFLICT,"
                         + " B5, B6), allocated " + allocated + " B");
                 assertTrue(name + ": the window is >= 10k commands", measured.commands >= 10_000);
                 assertTrue(name + ": the window has >= 1k release frames", measured.releaseFrames >= 1_000);
@@ -169,11 +168,10 @@ public class ZeroAllocFullMixTest {
                 assertEquals(name + ": NOOP entries per cycle", 2L * CYCLES, after[2] - before[2]);
                 assertEquals(name + ": all-NOOP frames per cycle", CYCLES, after[3] - before[3]);
                 assertEquals(name + ": RELEASED per cycle", 2L * CYCLES, after[4] - before[4]);
-                assertEquals(name + ": B0 per cycle", CYCLES, after[5] - before[5]);
-                assertEquals(name + ": suppressed per cycle", CYCLES, after[6] - before[6]);
-                assertEquals(name + ": 8 trades per cycle", 8L * CYCLES, after[7] - before[7]);
+                assertEquals(name + ": suppressed per cycle", CYCLES, after[5] - before[5]);
+                assertEquals(name + ": 8 trades per cycle", 8L * CYCLES, after[6] - before[6]);
                 assertEquals(name + ": no decode, schema or apply fault", 0,
-                        (after[8] - before[8]) + (after[9] - before[9]) + (after[10] - before[10]));
+                        (after[7] - before[7]) + (after[8] - before[8]) + (after[9] - before[9]));
                 assertEquals(name + ": the window ends with an empty ledger", 0, DurableLedgerProbe.ledgerSize(h.engine));
                 assertEquals(name + ": the window ends with an empty book", 0, resting(h.engine));
                 assertEquals(name + ": zero allocation on the service thread", 0L, allocated);

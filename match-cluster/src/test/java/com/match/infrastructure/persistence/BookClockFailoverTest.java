@@ -21,7 +21,7 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
 /**
- * A quiet market is published with the same (bookVersion, clusterTimeMs) by a member restored from a snapshot and by
+ * A quiet market is published with the same (bookVersion, clusterTimeUs) by a member restored from a snapshot and by
  * a member that never restarted. Member A applies the whole log; its image at position P is what member B restores.
  * After the snapshot's last entry touched only market 2, market 1's last change is at (v1, t1) with t1 below the
  * image's log time L and v1 below P. Before the book clocks rode the snapshot, the restored member labelled market 1
@@ -40,7 +40,7 @@ public class BookClockFailoverTest {
         a.cluster.role = Cluster.Role.FOLLOWER;
         MeStubCluster.attach(a.s, a.cluster);
         routeEngineConfig(a.s); // what onStart wires: EngineConfig entries reach the decision table
-        a.s.onNewLeadershipTermEvent(1, a.cluster.logPosition, T, 0, 0, 7, TimeUnit.MILLISECONDS, 0);
+        a.s.onNewLeadershipTermEvent(1, a.cluster.logPosition, T, 0, 0, 7, TimeUnit.MICROSECONDS, 0);
         int termOffset = 0;
         termOffset = apply(a, ClusterSessionClass.ADMIN, T_CONFIG, termOffset,
                 engineConfigWith(1, 2, G, 13, 50_000, false, 4096, 100, 0, EpochHelloNode.MARKETS));
@@ -110,19 +110,19 @@ public class BookClockFailoverTest {
 
         final PublisherRig.BookFrame restored = resnapshotAsLeader(b, 2);
         final PublisherRig.BookFrame live = resnapshotAsLeader(a, 3); // the failover from B to A
-        assertEquals("(bookVersion, clusterTimeMs) of the never-restarted member", List.of(v1, t1),
-                List.of(live.bookVersion, live.clusterTimeMs));
-        assertEquals("the restored member publishes the same pair", List.of(live.bookVersion, live.clusterTimeMs),
-                List.of(restored.bookVersion, restored.clusterTimeMs));
+        assertEquals("(bookVersion, clusterTimeUs) of the never-restarted member", List.of(v1, t1),
+                List.of(live.bookVersion, live.clusterTimeUs));
+        assertEquals("the restored member publishes the same pair", List.of(live.bookVersion, live.clusterTimeUs),
+                List.of(restored.bookVersion, restored.clusterTimeUs));
         assertEquals("the same levels", live.bids, restored.bids);
         // and the market that moved last: the same pair too
         final PublisherRig.BookFrame live2 = a.received(2).stream().filter(PublisherRig.BookFrame::isSnapshot)
                 .findFirst().orElseThrow();
         final PublisherRig.BookFrame restored2 = b.received(2).stream().filter(PublisherRig.BookFrame::isSnapshot)
                 .findFirst().orElseThrow();
-        assertEquals(List.of(live2.bookVersion, live2.clusterTimeMs),
-                List.of(restored2.bookVersion, restored2.clusterTimeMs));
-        assertEquals(T_MARKET_2, restored2.clusterTimeMs);
+        assertEquals(List.of(live2.bookVersion, live2.clusterTimeUs),
+                List.of(restored2.bookVersion, restored2.clusterTimeUs));
+        assertEquals(T_MARKET_2, restored2.clusterTimeUs);
     }
 
     /** The image carries the book clocks: the same image restored twice writes itself again, byte for byte. */

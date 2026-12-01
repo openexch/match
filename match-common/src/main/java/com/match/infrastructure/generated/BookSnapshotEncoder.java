@@ -149,27 +149,27 @@ public final class BookSnapshotEncoder
     }
 
 
-    public static int sentAtMsId()
+    public static int sentAtUsId()
     {
         return 2;
     }
 
-    public static int sentAtMsSinceVersion()
+    public static int sentAtUsSinceVersion()
     {
         return 0;
     }
 
-    public static int sentAtMsEncodingOffset()
+    public static int sentAtUsEncodingOffset()
     {
         return 4;
     }
 
-    public static int sentAtMsEncodingLength()
+    public static int sentAtUsEncodingLength()
     {
         return 8;
     }
 
-    public static String sentAtMsMetaAttribute(final MetaAttribute metaAttribute)
+    public static String sentAtUsMetaAttribute(final MetaAttribute metaAttribute)
     {
         if (MetaAttribute.PRESENCE == metaAttribute)
         {
@@ -179,22 +179,22 @@ public final class BookSnapshotEncoder
         return "";
     }
 
-    public static long sentAtMsNullValue()
+    public static long sentAtUsNullValue()
     {
         return -9223372036854775808L;
     }
 
-    public static long sentAtMsMinValue()
+    public static long sentAtUsMinValue()
     {
         return -9223372036854775807L;
     }
 
-    public static long sentAtMsMaxValue()
+    public static long sentAtUsMaxValue()
     {
         return 9223372036854775807L;
     }
 
-    public BookSnapshotEncoder sentAtMs(final long value)
+    public BookSnapshotEncoder sentAtUs(final long value)
     {
         buffer.putLong(offset + 4, value, BYTE_ORDER);
         return this;
@@ -357,27 +357,27 @@ public final class BookSnapshotEncoder
     }
 
 
-    public static int clusterTimeMsId()
+    public static int clusterTimeUsId()
     {
         return 6;
     }
 
-    public static int clusterTimeMsSinceVersion()
+    public static int clusterTimeUsSinceVersion()
     {
         return 13;
     }
 
-    public static int clusterTimeMsEncodingOffset()
+    public static int clusterTimeUsEncodingOffset()
     {
         return 36;
     }
 
-    public static int clusterTimeMsEncodingLength()
+    public static int clusterTimeUsEncodingLength()
     {
         return 8;
     }
 
-    public static String clusterTimeMsMetaAttribute(final MetaAttribute metaAttribute)
+    public static String clusterTimeUsMetaAttribute(final MetaAttribute metaAttribute)
     {
         if (MetaAttribute.PRESENCE == metaAttribute)
         {
@@ -387,22 +387,22 @@ public final class BookSnapshotEncoder
         return "";
     }
 
-    public static long clusterTimeMsNullValue()
+    public static long clusterTimeUsNullValue()
     {
         return -9223372036854775808L;
     }
 
-    public static long clusterTimeMsMinValue()
+    public static long clusterTimeUsMinValue()
     {
         return -9223372036854775807L;
     }
 
-    public static long clusterTimeMsMaxValue()
+    public static long clusterTimeUsMaxValue()
     {
         return 9223372036854775807L;
     }
 
-    public BookSnapshotEncoder clusterTimeMs(final long value)
+    public BookSnapshotEncoder clusterTimeUs(final long value)
     {
         buffer.putLong(offset + 36, value, BYTE_ORDER);
         return this;

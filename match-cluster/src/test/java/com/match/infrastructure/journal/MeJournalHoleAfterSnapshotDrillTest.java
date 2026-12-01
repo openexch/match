@@ -353,7 +353,7 @@ public class MeJournalHoleAfterSnapshotDrillTest {
                 || k.startsWith("TRANSPORT_") || k.startsWith("CLUSTER_") || k.startsWith("MATCH_")
                 || k.equals("BASE_DIR") || k.equals("METRICS_PORT") || k.equals("AERON_DIR"));
         env.put("CLUSTER_NODE", Integer.toString(node));
-        env.put("CLUSTER_TIME_UNIT", "ms");
+        env.put("CLUSTER_TIME_UNIT", "us");
         env.remove("ME_AUTH_CREDENTIAL");
         env.put("ME_AUTH_KEYS", com.match.infrastructure.persistence.TestAuth.KEYS); // Every node authenticates
         env.put("CLUSTER_ADDRESSES", "localhost,localhost,localhost");

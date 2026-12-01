@@ -24,7 +24,6 @@ import static org.junit.Assert.assertTrue;
 public class SnapshotCodecTest {
 
     private static final long TRADE_ID_IN = 7L;
-    private static final long TIMER_ID_IN = 1_000_000_000_000L;
 
     /** Serialize → deserialize into a fresh engine restores books, generators, and scalars exactly. */
     @Test
@@ -32,15 +31,14 @@ public class SnapshotCodecTest {
         Engine orig = varied();
 
         ExpandableArrayBuffer buf = new ExpandableArrayBuffer();
-        orig.setTradeIdGenerator(TRADE_ID_IN); int len = SnapshotCodec.serialize(orig, TIMER_ID_IN, buf);
+        orig.setTradeIdGenerator(TRADE_ID_IN); int len = SnapshotCodec.serialize(orig, java.util.concurrent.TimeUnit.MICROSECONDS, buf);
 
         Engine restored = Engine.deferredUntilConfig();
         SnapshotCodec.Decoded d = SnapshotCodec.deserialize(buf, 0, len, restored);
 
         assertEquals("orderId generator", orig.getOrderIdGenerator(), restored.getOrderIdGenerator());
         assertEquals("tradeId generator carried", TRADE_ID_IN, d.tradeIdGenerator);
-        assertTrue("timer correlation present", d.timerCorrelationIdPresent);
-        assertEquals("timer correlation carried", TIMER_ID_IN, d.timerCorrelationId);
+        assertEquals("cluster time unit carried", java.util.concurrent.TimeUnit.MICROSECONDS, d.clusterTimeUnit);
         assertEquals("no orders dropped", 0, d.rejectedOrders);
 
         // Books are byte-identical: getBidOrders/getAskOrders is the canonical book serialization.
@@ -60,9 +58,9 @@ public class SnapshotCodecTest {
         Engine orig = varied();
 
         ExpandableArrayBuffer b1 = new ExpandableArrayBuffer();
-        orig.setTradeIdGenerator(TRADE_ID_IN); int l1 = SnapshotCodec.serialize(orig, TIMER_ID_IN, b1);
+        orig.setTradeIdGenerator(TRADE_ID_IN); int l1 = SnapshotCodec.serialize(orig, java.util.concurrent.TimeUnit.MICROSECONDS, b1);
         ExpandableArrayBuffer b2 = new ExpandableArrayBuffer();
-        orig.setTradeIdGenerator(TRADE_ID_IN); int l2 = SnapshotCodec.serialize(orig, TIMER_ID_IN, b2);
+        orig.setTradeIdGenerator(TRADE_ID_IN); int l2 = SnapshotCodec.serialize(orig, java.util.concurrent.TimeUnit.MICROSECONDS, b2);
 
         assertEquals("payload length stable", l1, l2);
         assertArrayEquals("snapshot bytes must be deterministic", bytes(b1, l1), bytes(b2, l2));
@@ -73,17 +71,17 @@ public class SnapshotCodecTest {
     public void restoreIsIdempotent() {
         Engine orig = varied();
         ExpandableArrayBuffer buf = new ExpandableArrayBuffer();
-        orig.setTradeIdGenerator(TRADE_ID_IN); int len = SnapshotCodec.serialize(orig, TIMER_ID_IN, buf);
+        orig.setTradeIdGenerator(TRADE_ID_IN); int len = SnapshotCodec.serialize(orig, java.util.concurrent.TimeUnit.MICROSECONDS, buf);
 
         Engine e1 = Engine.deferredUntilConfig();
         SnapshotCodec.Decoded d1 = SnapshotCodec.deserialize(buf, 0, len, e1);
         ExpandableArrayBuffer r1 = new ExpandableArrayBuffer();
-        int lr1 = SnapshotCodec.serialize(e1, d1.timerCorrelationId, r1);
+        int lr1 = SnapshotCodec.serialize(e1, java.util.concurrent.TimeUnit.MICROSECONDS, r1);
 
         Engine e2 = Engine.deferredUntilConfig();
         SnapshotCodec.Decoded d2 = SnapshotCodec.deserialize(r1, 0, lr1, e2);
         ExpandableArrayBuffer r2 = new ExpandableArrayBuffer();
-        int lr2 = SnapshotCodec.serialize(e2, d2.timerCorrelationId, r2);
+        int lr2 = SnapshotCodec.serialize(e2, java.util.concurrent.TimeUnit.MICROSECONDS, r2);
 
         assertArrayEquals("re-serialized snapshot must be stable", bytes(r1, lr1), bytes(r2, lr2));
     }
@@ -100,7 +98,6 @@ public class SnapshotCodecTest {
         raw.putLong(p, 9);  p += 8;   // orderIdGen (the tag layout starts here, no envelope)
         raw.putLong(p, 3);  p += 8;   // tradeIdGen
         raw.putInt(p, 0);   p += 4;   // numMarkets = 0
-        raw.putLong(p, 0);  p += 8;   // timerCorrelationId
         raw.putInt(p, 0);   p += 4;   // omsMapCount = 0
         final int length = p;
 
@@ -145,7 +142,7 @@ public class SnapshotCodecTest {
         }
 
         ExpandableArrayBuffer buf = new ExpandableArrayBuffer();
-        orig.setTradeIdGenerator(TRADE_ID_IN); int len = SnapshotCodec.serialize(orig, TIMER_ID_IN, buf);
+        orig.setTradeIdGenerator(TRADE_ID_IN); int len = SnapshotCodec.serialize(orig, java.util.concurrent.TimeUnit.MICROSECONDS, buf);
 
         Engine restored = Engine.deferredUntilConfig();
         SnapshotCodec.deserialize(buf, 0, len, restored);
@@ -158,7 +155,7 @@ public class SnapshotCodecTest {
 
         // Determinism: the same populated state serializes byte-identically twice.
         ExpandableArrayBuffer buf2 = new ExpandableArrayBuffer();
-        orig.setTradeIdGenerator(TRADE_ID_IN); int len2 = SnapshotCodec.serialize(orig, TIMER_ID_IN, buf2);
+        orig.setTradeIdGenerator(TRADE_ID_IN); int len2 = SnapshotCodec.serialize(orig, java.util.concurrent.TimeUnit.MICROSECONDS, buf2);
         assertEquals("payload length stable with oms map", len, len2);
         assertArrayEquals("snapshot with oms map must be byte-deterministic", bytes(buf, len), bytes(buf2, len2));
     }
@@ -178,7 +175,7 @@ public class SnapshotCodecTest {
         }
 
         ExpandableArrayBuffer buf = new ExpandableArrayBuffer();
-        e.setTradeIdGenerator(TRADE_ID_IN); int len = SnapshotCodec.serialize(e, TIMER_ID_IN, buf);
+        e.setTradeIdGenerator(TRADE_ID_IN); int len = SnapshotCodec.serialize(e, java.util.concurrent.TimeUnit.MICROSECONDS, buf);
 
         long[] serializedIds = extractOmsMapOrderIds(buf);
         long[] expected = insertOrder.clone();
@@ -198,7 +195,6 @@ public class SnapshotCodecTest {
             int numBid = b.getInt(pos); pos += 4; pos += numBid * 4 * 8;
             int numAsk = b.getInt(pos); pos += 4; pos += numAsk * 4 * 8;
         }
-        pos += 8; // timerCorrelationId
         int count = b.getInt(pos); pos += 4;
         long[] ids = new long[count];
         for (int i = 0; i < count; i++) {

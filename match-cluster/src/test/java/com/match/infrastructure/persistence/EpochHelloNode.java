@@ -85,7 +85,7 @@ final class EpochHelloNode {
     EpochHelloNode attach(final Cluster.Role role, final long term) {
         cluster.role = role;
         MeStubCluster.attach(s, cluster);
-        s.onNewLeadershipTermEvent(term, cluster.logPosition, cluster.time, 0, 0, 7, TimeUnit.MILLISECONDS, 0);
+        s.onNewLeadershipTermEvent(term, cluster.logPosition, cluster.time, 0, 0, 7, TimeUnit.MICROSECONDS, 0);
         rig = new PublisherRig(svc.engine(), PublisherRig.broadcasterOf(s), MARKETS);
         return this;
     }
@@ -99,7 +99,7 @@ final class EpochHelloNode {
     void promote(final long term) {
         cluster.role = Cluster.Role.LEADER;
         s.onRoleChange(Cluster.Role.LEADER);
-        s.onNewLeadershipTermEvent(term, cluster.logPosition, cluster.time, 0, 0, 7, TimeUnit.MILLISECONDS, 0);
+        s.onNewLeadershipTermEvent(term, cluster.logPosition, cluster.time, 0, 0, 7, TimeUnit.MICROSECONDS, 0);
     }
 
     void demote() {
@@ -146,7 +146,7 @@ final class EpochHelloNode {
 
     byte[] snapshot() {
         final ExpandableArrayBuffer buf = new ExpandableArrayBuffer();
-        final int len = SnapshotCodec.serialize(svc.engine(), 0L, buf);
+        final int len = SnapshotCodec.serialize(svc.engine(), java.util.concurrent.TimeUnit.MICROSECONDS, buf);
         return Arrays.copyOf(buf.byteArray(), len);
     }
 

@@ -183,7 +183,7 @@ public class ApplyFailureFenceTest {
         ((Engine) field(service, "engine")).setEventPublisher(failingSink(failure));
         Field timer = AppClusteredService.class.getDeclaredField("flushTimerScheduled");
         timer.setAccessible(true); timer.setBoolean(service, true);
-        service.bindClusterTime(java.util.concurrent.TimeUnit.MILLISECONDS, "test");
+        service.bindClusterTime(java.util.concurrent.TimeUnit.MICROSECONDS, "test");
         return service;
     }
     private static void dispatch(AppClusteredService service) {

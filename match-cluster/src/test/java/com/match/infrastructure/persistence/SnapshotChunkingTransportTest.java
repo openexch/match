@@ -41,12 +41,12 @@ import static org.junit.Assert.assertTrue;
  * frames per message). A ~1,200-order book serializes to ~38 KiB, five-ish chunks, each spanning
  * multiple MTU fragments. The reassembled payload is asserted byte-identical to the original, then
  * decoded via the unchanged {@link SnapshotCodec} and asserted field-for-field against the source
- * engine (orderIdGenerator, tradeIdGenerator, timerCorrelationId, and both books of every market).
+ * engine (orderIdGenerator, tradeIdGenerator, the cluster time unit, and both books of every market).
  *
  * <p><b>Why a transport round-trip and not a full embedded-cluster restart?</b> There is no
  * restart/recovery harness in this module — {@code EmbeddedClusterTest} and
  * {@code SnapshotCadenceClusterTest} start a cluster but never stop-and-recover one — and the
- * recovered engine's scalars (orderIdGenerator, tradeIdGenerator, timerCorrelationId) are not
+ * recovered engine's scalars (orderIdGenerator, tradeIdGenerator, the cluster time unit) are not
  * observable through egress, so a restart test could not assert them. The fix is precisely the
  * two transport loops; this test exercises both (including the back-pressure retry branch, via a
  * subscriber-draining idle strategy) against real Aeron framing while asserting every recovered
@@ -59,7 +59,6 @@ public class SnapshotChunkingTransportTest {
     private static final String CHANNEL = "aeron:ipc?term-length=64k|mtu=1408";
     private static final int STREAM_ID = 1300;
     private static final long TRADE_ID_IN = 987_654_321L;
-    private static final long TIMER_ID_IN = 555_000_111_222L;
     private static final long ORDER_ID_GEN_IN = 4_242_424_242L;
     private static final int BID_ORDERS = 600;
     private static final int ASK_ORDERS = 600;
@@ -109,7 +108,7 @@ public class SnapshotChunkingTransportTest {
         orig.setOrderIdGenerator(ORDER_ID_GEN_IN);
 
         final ExpandableArrayBuffer payload = new ExpandableArrayBuffer();
-        orig.setTradeIdGenerator(TRADE_ID_IN); final int pos = SnapshotCodec.serialize(orig, TIMER_ID_IN, payload);
+        orig.setTradeIdGenerator(TRADE_ID_IN); final int pos = SnapshotCodec.serialize(orig, java.util.concurrent.TimeUnit.MICROSECONDS, payload);
         final byte[] expectedBytes = Arrays.copyOf(payload.byteArray(), pos);
 
         // ---- 2. Open a REAL Aeron IPC pub/sub whose small term forces multi-chunk + multi-fragment ----
@@ -170,8 +169,8 @@ public class SnapshotChunkingTransportTest {
 
             assertEquals("orderId generator", ORDER_ID_GEN_IN, restored.getOrderIdGenerator());
             assertEquals("tradeId generator carried", TRADE_ID_IN, decoded.tradeIdGenerator);
-            assertTrue("timer correlation present", decoded.timerCorrelationIdPresent);
-            assertEquals("timer correlation carried", TIMER_ID_IN, decoded.timerCorrelationId);
+            assertEquals("cluster time unit carried", java.util.concurrent.TimeUnit.MICROSECONDS,
+                    decoded.clusterTimeUnit);
             assertEquals("no resting order dropped across the chunked round-trip", 0, decoded.rejectedOrders);
 
             final var marketIt = orig.getEngines().keySet().iterator();

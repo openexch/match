@@ -47,9 +47,9 @@ public class SnapshotCodecEngineConfigTest {
         orig.legIndex().put(3, 9300);
 
         ExpandableArrayBuffer b1 = new ExpandableArrayBuffer();
-        orig.setTradeIdGenerator(7L); int l1 = SnapshotCodec.serialize(orig, 0L, b1);
+        orig.setTradeIdGenerator(7L); int l1 = SnapshotCodec.serialize(orig, java.util.concurrent.TimeUnit.MICROSECONDS, b1);
         ExpandableArrayBuffer b2 = new ExpandableArrayBuffer();
-        orig.setTradeIdGenerator(7L); int l2 = SnapshotCodec.serialize(orig, 0L, b2);
+        orig.setTradeIdGenerator(7L); int l2 = SnapshotCodec.serialize(orig, java.util.concurrent.TimeUnit.MICROSECONDS, b2);
         assertEquals("length stable across two passes", l1, l2);
         assertArrayEquals("config-bearing snapshot must be byte-deterministic", bytes(b1, l1), bytes(b2, l2));
 
@@ -71,7 +71,7 @@ public class SnapshotCodecEngineConfigTest {
 
         // ...and the rebuilt engine re-serializes to the SAME bytes (replica-identical snapshots).
         ExpandableArrayBuffer b3 = new ExpandableArrayBuffer();
-        int l3 = SnapshotCodec.serialize(restored, decoded.timerCorrelationId, b3);
+        int l3 = SnapshotCodec.serialize(restored, java.util.concurrent.TimeUnit.MICROSECONDS, b3);
         assertArrayEquals("fresh-from-snapshot rebuild must re-serialize byte-identically",
                 bytes(b1, l1), bytes(b3, l3));
     }
@@ -85,7 +85,7 @@ public class SnapshotCodecEngineConfigTest {
                         new EngineConfigState.MarketDef(7, "AAA-USD", 500_000_000L, 1_500_000_000L, 500_000L)}));
 
         ExpandableArrayBuffer b = new ExpandableArrayBuffer();
-        orig.setTradeIdGenerator(1L); int len = SnapshotCodec.serialize(orig, 0L, b);
+        orig.setTradeIdGenerator(1L); int len = SnapshotCodec.serialize(orig, java.util.concurrent.TimeUnit.MICROSECONDS, b);
 
         Engine restored = Engine.deferredUntilConfig();
         SnapshotCodec.Decoded decoded = SnapshotCodec.deserialize(b, 0, len, restored);
@@ -103,9 +103,9 @@ public class SnapshotCodecEngineConfigTest {
         LaunchModeServices.Service source = new LaunchModeServices.Service(true);
         assertTrue(source.engine().getEngines().isEmpty());
         ExpandableArrayBuffer b = new ExpandableArrayBuffer();
-        int len = SnapshotCodec.serialize(source.engine(), 0L, b);
-        assertEquals("pre-genesis image = envelope + 8 + 8 + 4 (numMarkets 0) + 8 + 4 + time trailer"
-                + " (no book clocks)", 20 + 8 + 8 + 4 + 8 + 4 + SnapshotCodec.TIME_TRAILER_FIXED_LENGTH, len);
+        int len = SnapshotCodec.serialize(source.engine(), java.util.concurrent.TimeUnit.MICROSECONDS, b);
+        assertEquals("pre-genesis image = envelope + 8 + 8 + 4 (numMarkets 0) + 4 (omsMap 0) + time trailer"
+                + " (no book clocks)", 20 + 8 + 8 + 4 + 4 + SnapshotCodec.TIME_TRAILER_FIXED_LENGTH, len);
         assertEquals(SnapshotCodec.DURABLE_MAGIC, b.getLong(0));
         assertEquals("envelope 4", SnapshotCodec.ENVELOPE_V4, b.getInt(8));
 
@@ -138,7 +138,6 @@ public class SnapshotCodecEngineConfigTest {
         body.putInt(p, 1); p += 4;                        // one ask
         body.putLong(p, 2); p += 8; body.putLong(p, 101); p += 8;
         body.putLong(p, 300_000_000_000L); p += 8; body.putLong(p, 100_000_000L); p += 8;
-        body.putLong(p, 0); p += 8;                       // timer
         body.putInt(p, 0); p += 4;                        // omsMap count
         final byte[] image = LaunchModeServices.envelopeV4(Arrays.copyOf(body.byteArray(), p));
 

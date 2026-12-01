@@ -48,7 +48,6 @@ public class BehaviourTwoOnlyTest {
                     durableCreate(0, 100, 9001, 0, 59_000, 1),
                     durable(1, 1, 100, 9001, 1, 0, 0, 0, 0, 0),
                     durable(2, 2, 100, 9001, 1, 0, 58_000, 1, 0, FixedPoint.fromDouble(1)),
-                    withHeaderVersion(durableCreate(3, 100, 9001, 0, 59_000, 1), 11),
                     releaseFrame(1, order(9001)));
             for (final byte[] f : durable) {
                 assertTrue("nothing journaled", MeSessionAuthorityTest.applyAs(r, FORWARDER, new Entry(f, p += 128, p))
@@ -96,10 +95,9 @@ public class BehaviourTwoOnlyTest {
                 FixedPoint.fromDouble(59_000), FixedPoint.fromDouble(1), 0, 1, 0, 0, 0, 0, 0);
         assertEquals(Engine.REFUSED_UNCONFIGURED, engine.acceptDurableV2(view, 1_000L));
         assertNull("the record-returning entry refuses too", engine.acceptDurable(create, 1_001L));
-        assertEquals(Engine.REFUSED_UNCONFIGURED, engine.journalInvalidWire(view, 1_002L));
         engine.journalInvalid(view, 1_003L);
         engine.applyRelease(1, 1, new long[] {9001}, new long[] {0}, new int[] {1});
-        assertEquals(5, engine.unconfiguredRefusalCount());
+        assertEquals(4, engine.unconfiguredRefusalCount());
         assertTrue("nothing changed", engine.isVirgin());
         assertEquals("nothing published", List.of(), sink.events());
     }
@@ -163,7 +161,6 @@ public class BehaviourTwoOnlyTest {
         body.putLong(p, 1); p += 8;     // orderIdGen
         body.putLong(p, 1); p += 8;     // tradeIdGen
         body.putInt(p, 0); p += 4;      // no market
-        body.putLong(p, 0); p += 8;     // timer
         body.putInt(p, 0); p += 4;      // empty omsMap
         final byte[] virgin = LaunchModeServices.envelopeV4(java.util.Arrays.copyOf(body.byteArray(), p));
         final Engine restored = Engine.deferredUntilConfig();

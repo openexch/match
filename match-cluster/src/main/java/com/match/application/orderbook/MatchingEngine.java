@@ -180,7 +180,7 @@ public interface MatchingEngine {
     /**
      * Writer thread: the cluster time of the book, stamped with its version. It is the engine's clamped log time
      * of the command that set the version, deterministic across replicas exactly as the version is, and
-     * published with the top of book (BookSnapshot and BookDelta {@code clusterTimeMs}). In the snapshot with the
+     * published with the top of book (BookSnapshot and BookDelta {@code clusterTimeUs}). In the snapshot with the
      * version (the time trailer's book clocks).
      */
     void setBookTime(long clusterTime);

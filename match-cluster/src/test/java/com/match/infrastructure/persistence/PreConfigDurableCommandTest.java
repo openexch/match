@@ -72,7 +72,7 @@ public class PreConfigDurableCommandTest {
 
         byte[] snapshot() {
             final ExpandableArrayBuffer buf = new ExpandableArrayBuffer();
-            final int len = SnapshotCodec.serialize(engine, 0L, buf);
+            final int len = SnapshotCodec.serialize(engine, java.util.concurrent.TimeUnit.MICROSECONDS, buf);
             return Arrays.copyOf(buf.byteArray(), len);
         }
 

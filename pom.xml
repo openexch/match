@@ -32,7 +32,7 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <maven.compiler.source>21</maven.compiler.source>
         <maven.compiler.target>21</maven.compiler.target>
-        <cluster-kit.version>0.1.42-runtime.20261201.clustertime.gf1fdd8c</cluster-kit.version>
+        <cluster-kit.version>0.1.43-runtime.20261201.clustertimeus.g5806e2b</cluster-kit.version>
         <aeron.version>1.54.3</aeron.version>
         <agrona.version>2.7.2</agrona.version>
         <sbe.version>1.40.1</sbe.version>
@@ -213,7 +213,7 @@
                             <ARCHIVE_HOST_RESTART_MIN_SEGMENTS>2</ARCHIVE_HOST_RESTART_MIN_SEGMENTS>
                             <ARCHIVE_EVIDENCE_MAX_BYTES>268435456</ARCHIVE_EVIDENCE_MAX_BYTES>
                             <!-- The cluster time unit (no default): every member and child process reads it. -->
-                            <CLUSTER_TIME_UNIT>ms</CLUSTER_TIME_UNIT>
+                            <CLUSTER_TIME_UNIT>us</CLUSTER_TIME_UNIT>
                         </environmentVariables>
                     </configuration>
                 </plugin>

@@ -38,10 +38,11 @@ import static org.junit.Assert.assertTrue;
  *   <li>Members bind the unit the log reports: from the first term event on a fresh member, from the snapshot on a
  *       member restarted onto one; every later term event re-checks it. "Bound" is the unit read back from the
  *       service, never "config parsed".</li>
- *   <li>A log of another unit (here a nanosecond consensus clock under {@code CLUSTER_TIME_UNIT=ms}) halts every
+ *   <li>A log of another unit (here a nanosecond consensus clock under {@code CLUSTER_TIME_UNIT=us}) halts every
  *       member FATAL with the {@code [CLUSTER-TIME]} text, and nothing is applied.</li>
- *   <li>A member process with the setting absent, misspelled or {@code us} (this build) exits 78 naming it, before any
- *       Aeron component; the same member directory then boots with {@code ms}.</li>
+ *   <li>A member process with the setting absent, misspelled or {@code ms} (not supported: cluster time is
+ *       microseconds) exits 78 naming it, before any Aeron component; the same member directory then boots with
+ *       {@code us}.</li>
  * </ul>
  */
 @RunWith(Parameterized.class)
@@ -74,7 +75,7 @@ public class ClusterTimeUnitBootClusterTest {
 
     private static void assertBound(final MeClusterHarness.Member m, final String source) {
         assertEquals("member " + m.id + " source", source, m.service.clusterTimeSource().replaceAll("[0-9]+", "N"));
-        assertEquals("member " + m.id + " binds the unit the log reports", TimeUnit.MILLISECONDS,
+        assertEquals("member " + m.id + " binds the unit the log reports", TimeUnit.MICROSECONDS,
                 m.service.clusterTime().unit());
         assertEquals("member " + m.id + " never halted", 0, m.failFast.get());
     }
@@ -107,7 +108,7 @@ public class ClusterTimeUnitBootClusterTest {
             h.awaitLeader(null, 30_000);
             for (final MeClusterHarness.Member m : h.members) {
                 assertEquals("member " + m.id + " never halted", 0, m.failFast.get());
-                assertEquals(TimeUnit.MILLISECONDS, m.service.clusterTime().unit());
+                assertEquals(TimeUnit.MICROSECONDS, m.service.clusterTime().unit());
             }
         }
     }
@@ -119,7 +120,7 @@ public class ClusterTimeUnitBootClusterTest {
         System.setErr(new PrintStream(new Tee(prior, err), true));
         try (MeClusterHarness h = new MeClusterHarness(portBase(1), "ctu-mismatch-" + mode)) {
             h.externalDriver = mode == MemberProcess.Driver.EXTERNAL;
-            // the consensus modules run a nanosecond clock; the members are configured for ms
+            // the consensus modules run a nanosecond clock; the members are configured for us
             h.afterConfig = m -> m.cfg.consensusModuleContext().clusterClock(new NanosecondClusterClock());
             h.startAll();
             final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
@@ -131,8 +132,8 @@ public class ClusterTimeUnitBootClusterTest {
                 assertNull("member " + m.id + " bound nothing", m.service.clusterTime());
             }
             final String text = err.toString(StandardCharsets.UTF_8);
-            assertTrue(text, text.contains("FATAL [CLUSTER-TIME] log unit NANOSECONDS != configured MILLISECONDS"
-                    + " (CLUSTER_TIME_UNIT=ms) (term "));
+            assertTrue(text, text.contains("FATAL [CLUSTER-TIME] log unit NANOSECONDS != configured MICROSECONDS"
+                    + " (CLUSTER_TIME_UNIT=us) (term "));
         } finally {
             System.setErr(prior);
         }
@@ -154,23 +155,23 @@ public class ClusterTimeUnitBootClusterTest {
     }
 
     @Test
-    public void aMemberProcessRefusesABadSettingWith78AndBootsTheSameDirectoryWithMs() throws Exception {
+    public void aMemberProcessRefusesABadSettingWith78AndBootsTheSameDirectoryWithUs() throws Exception {
         final Path work = Files.createTempDirectory("ctu-process-" + mode + "-");
         final int probe = freePort();
         final Map<String, String> base = MemberProcess.standaloneEnv(work,
                 probe - com.openexchange.cluster.ClusterPorts.NODE_ENDPOINT_OFFSET);
         try {
             assertRefused(work, base, null, "[CLUSTER-TIME] REFUSED CLUSTER_TIME_UNIT is not set (nor"
-                    + " -Dcluster.time.unit): set it to ms or us; it has no default");
-            assertRefused(work, base, "MS", "[CLUSTER-TIME] REFUSED CLUSTER_TIME_UNIT='MS' is not a cluster time"
-                    + " unit: expected exactly ms or us (lowercase, no whitespace)");
-            assertRefused(work, base, "us", "[CLUSTER-TIME] REFUSED CLUSTER_TIME_UNIT=us is not supported by this"
-                    + " build");
+                    + " -Dcluster.time.unit): set it to us; it has no default");
+            assertRefused(work, base, "US", "[CLUSTER-TIME] REFUSED CLUSTER_TIME_UNIT='US' is not a cluster time"
+                    + " unit: expected exactly us (lowercase, no whitespace)");
+            assertRefused(work, base, "ms", "[CLUSTER-TIME] REFUSED CLUSTER_TIME_UNIT=ms is not supported by this"
+                    + " build: cluster time is microseconds; set CLUSTER_TIME_UNIT=us");
             final Map<String, String> env = new HashMap<>(base);
-            env.put("CLUSTER_TIME_UNIT", "ms");
+            env.put("CLUSTER_TIME_UNIT", "us");
             try (MemberProcess p = MemberProcess.launch(work, mode, MatchMemberCompat.MEMBER_COMPAT, env, List.of())) {
                 assertNotNull(p.awaitReady(probe, 90_000));
-                assertTrue(p.log(), p.log().contains("[CLUSTER-TIME] bound MILLISECONDS from the term "));
+                assertTrue(p.log(), p.log().contains("[CLUSTER-TIME] bound MICROSECONDS from the term "));
             }
         } finally {
             org.agrona.IoUtil.delete(work.toFile(), true);

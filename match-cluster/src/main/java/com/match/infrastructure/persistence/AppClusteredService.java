@@ -70,7 +70,9 @@ public class AppClusteredService implements ClusteredService {
 
     private final ClientSessions clientSessions = new ClientSessions();
     private final SessionMessageContextImpl context = new SessionMessageContextImpl(clientSessions);
-    private final TimerManager timerManager = new TimerManager(context);
+    // Fired timers other than the flush timer. Nothing else is ever scheduled, so each one is a stray (match#25);
+    // service thread writes, the metrics thread reads.
+    private volatile long unknownTimerCount;
     private final SbeDemuxer sbeDemuxer = new SbeDemuxer(engine);
 
     // The EngineConfig decision table (fresh-create / duplicate / bump / reject) stops this node
@@ -776,7 +778,6 @@ public class AppClusteredService implements ClusteredService {
         this.cluster = cluster;
         if (consensusReadiness != null) { consensusReadiness.start(cluster.aeron()); }
         context.setIdleStrategy(cluster.idleStrategy());
-        timerManager.setCluster(cluster);
 
         System.out.println("SERVICE onStart: role=" + cluster.role() + ", memberId=" + cluster.memberId());
         System.out.flush();
@@ -1163,9 +1164,6 @@ public class AppClusteredService implements ClusteredService {
                     .counter("match_durable_released_total",
                             "Durable commands refused RELEASED (record 3 result 7): the id is under a floor or a tombstone",
                             engine::releasedCount)
-                    .counter("match_durable_invalid_wire_total",
-                            "Behaviour-2 durable commands with a v11 header journaled INVALID",
-                            engine::invalidWireCount)
                     .counter("match_durable_invalid_kind_bits_total",
                             "Behaviour-2 durable commands with (idLow & 3) != kind journaled INVALID",
                             engine::invalidKindBitsCount)
@@ -1242,7 +1240,7 @@ public class AppClusteredService implements ClusteredService {
                     .counter("match_egress_drain_capped_total", "Egress drains that hit the per-cycle drain cap (EGRESS_DRAIN_MAX) with work still queued; backlog deferred to the next flush (no loss). Climbs during a leader takeover inheriting a deep queue", this::drainCappedTotal)
                     .counter("match_publisher_dropped_trade_total", "Reliable OMS trade-egress dropped by market publishers (buffer-full or flush error; should stay 0)", eventPublisher::droppedTradeEgressTotal)
                     .counter("match_publisher_dropped_status_total", "Reliable OMS status-egress dropped by market publishers (buffer-full or flush error; should stay 0)", eventPublisher::droppedStatusEgressTotal)
-                    .counter("match_unknown_timers_total", "Fired cluster timers with no runnable", timerManager::getUnknownTimerCount)
+                    .counter("match_unknown_timers_total", "Fired cluster timers other than the flush timer (no other timer is ever scheduled)", () -> unknownTimerCount)
                     .counter("match_flush_timer_fires_total", "Egress flush timer fires while leading (per-term id)", () -> flushTimerFireCount)
                     .counter("match_epoch_hello_sent_total",
                             "ClusterHeartbeat epoch hellos sent to new sessions from the leader's flush timer",
@@ -1450,11 +1448,10 @@ public class AppClusteredService implements ClusteredService {
 
     // Fixed, reserved correlationId for the single egress flush timer (match#25 fix). The flush
     // chain is the ONLY cluster timer in the system and it self-reschedules forever. Using a
-    // CONSTANT id (recognized by value in onTimerEvent) instead of TimerManager's monotonic counter
-    // means every node recognizes this timer deterministically after recover/replay — eliminating
-    // the cross-node correlationId desync that made a freshly-armed timer fire as "unknown" and
-    // silently killed the chain (the egress wedge). 1e12 is far above any value the counter could
-    // ever reach (~4/s) so it can never collide, even across a mixed-version rolling deploy.
+    // CONSTANT id (recognized by value in onTimerEvent) instead of a monotonic counter means every
+    // node recognizes this timer deterministically after recover/replay: a counter id desynced across
+    // nodes, made a freshly-armed timer fire as "unknown" and silently killed the chain (the egress
+    // wedge).
     //
     // The id is now PER LEADERSHIP TERM, base + term * 1e6
     // (TermTimerId, the core arithmetic). The consensus module counts every TimerEvent it consumes while no
@@ -1492,8 +1489,7 @@ public class AppClusteredService implements ClusteredService {
         requireClusterTime("flush timer schedule");
         final long deadline = clusterTime.plus(cluster.time(), marketDataFlushInterval);
         final long id = currentFlushTimerId();
-        // Schedule the flush timer DIRECTLY (not via the TimerManager counter/runnable map, whose
-        // un-snapshotted runnable map is exactly what desynced across switchovers). Rescheduling the same
+        // Schedule the flush timer DIRECTLY under its reserved id (no counter, no runnable map). Rescheduling the same
         // id replaces it: at most one pending flush timer per term, never a second chain.
         cluster.idleStrategy().reset();
         while (!cluster.scheduleTimer(id, deadline)) {
@@ -1584,7 +1580,7 @@ public class AppClusteredService implements ClusteredService {
                         + " terminal=" + eventPublisher.terminalStatusCount()
                         + " overflowRej=" + engine.getOverflowRejectCount()
                         + " invalidQtyRej=" + engine.getInvalidQuantityRejectCount()
-                        + " unknownTimers=" + timerManager.getUnknownTimerCount()
+                        + " unknownTimers=" + unknownTimerCount
                         + " flushFires=" + flushTimerFireCount
                         + " lastEgressAgeMs=" + (now - lastEgressSendMs)
                         + " flushTimerScheduled=" + flushTimerScheduled);
@@ -1779,9 +1775,10 @@ public class AppClusteredService implements ClusteredService {
     }
 
     /**
-     * The onStart restore step: {@link #loadSnapshot} (which restores every market's book version and book time
-     * from the image), the bind of the cluster time unit the container read from the snapshot (a mismatch halts
-     * here, R1.6), then every configured market's top of book is published past the dirty gate. Without the
+     * The onStart restore step: the bind of the cluster time unit the container read from the snapshot (a mismatch
+     * halts here, R1.6), then {@link #loadSnapshot} (which refuses an image whose unit byte differs from the bound
+     * unit, and restores every market's book version and book time from the image), then every configured market's
+     * top of book is published past the dirty gate. Without the
      * republish a restored array engine publishes an empty top for every market without a command since the
      * restore, so its resnapshots send nothing for a quiet market. Egress only: no replicated state, no snapshot
      * bytes, no log entry. Not reached at genesis (no snapshot). Package-private for the restore tests.
@@ -1793,9 +1790,9 @@ public class AppClusteredService implements ClusteredService {
     void restoreSnapshot(final com.openexchange.cluster.SnapshotImageReader.Source snapshotImage,
                          final org.agrona.concurrent.IdleStrategy idleStrategy, final long snapshotPosition,
                          final java.util.concurrent.TimeUnit snapshotTimeUnit) {
-        final long stateHash = loadSnapshot(snapshotImage, idleStrategy);
         // The unit the container read from the snapshot: bound (or the member halts) before anything else runs.
         bindClusterTime(snapshotTimeUnit, "snapshot");
+        final long stateHash = loadSnapshot(snapshotImage, idleStrategy);
         nodeMetrics.stampSnapshotState(snapshotPosition, stateHash);
         if (restoreRepublish) {
             final int markets = engine.republishRestoredBooks();
@@ -1822,25 +1819,24 @@ public class AppClusteredService implements ClusteredService {
      */
     // Package-private for the restore tests (SnapshotIdentityBlockTest, EngineConfigCrossCheckTest).
     boolean processSnapshotPayload(final DirectBuffer buf, final int offset, final int length) {
+        // The image's cluster time unit against the unit this member bound from the log, before anything is
+        // decoded: an image of another unit is refused by name (Aeron's marker check covers Aeron's own snapshots,
+        // not this image's bytes). The restore step binds the unit first.
+        if (clusterTime == null) {
+            throw new IllegalStateException("[SNAPSHOT] refused: no cluster time unit is bound before the restore");
+        }
+        final java.util.concurrent.TimeUnit imageUnit = SnapshotCodec.clusterTimeUnit(buf, offset, length);
+        if (imageUnit != clusterTime.unit()) {
+            throw new IllegalStateException("[SNAPSHOT] refused: the image's cluster time unit " + imageUnit
+                    + " != bound " + clusterTime.unit() + " (" + clusterTimeSource + "); nothing was installed");
+        }
         // Decode via the shared codec (same class that wrote the bytes in onTakeSnapshot).
-        // The codec restores the engine's order books + order-id generator in place and hands
-        // back the scalars we own externally.
+        // The codec restores the engine's order books + order-id generator in place.
         final SnapshotCodec.Decoded decoded = SnapshotCodec.deserialize(buf, offset, length, engine);
 
         // The trade-id generator was restored into the engine in place by the codec.
         System.out.println("[SNAPSHOT] Restored OrderIdGenerator=" + decoded.orderIdGenerator
                 + " TradeIdGenerator=" + decoded.tradeIdGenerator);
-
-        if (decoded.timerCorrelationIdPresent) {
-            // Legacy counter only — the egress flush timer uses its own reserved id range
-            // (FLUSH_TIMER_BASE + term * 1e6) recognized by range in onTimerEvent and armed
-            // at every NewLeadershipTermEvent, so it never depends on this counter. A stray old
-            // counter-id timer re-delivered after recovery just routes to TimerManager and logs one
-            // harmless "unknown timer".
-            timerManager.setCorrelationId(decoded.timerCorrelationId);
-            System.out.println("[SNAPSHOT] Restored TimerCorrelationId (counter only): "
-                    + decoded.timerCorrelationId);
-        }
 
         // A config-bearing snapshot restored the recorded EngineConfig and rebuilt the engines from it,
         // identically to the original creation. The node-local check runs after every restore that
@@ -2090,7 +2086,8 @@ public class AppClusteredService implements ClusteredService {
         if (epochHelloPending.isEmpty() || !engine.configured()) {
             return;
         }
-        final int length = encodeKeepWarm(keepWarmBuffer, cluster.memberId(), System.currentTimeMillis());
+        final int length = encodeKeepWarm(keepWarmBuffer, cluster.memberId(),
+                org.agrona.concurrent.HighResolutionClock.epochMicros());
         final org.agrona.collections.LongHashSet.LongIterator it = epochHelloPending.iterator();
         while (it.hasNext()) {
             final long id = it.nextValue();
@@ -2123,7 +2120,8 @@ public class AppClusteredService implements ClusteredService {
      * Egress-only side effect — does not touch replicated state.
      */
     private void sendEgressKeepWarm() {
-        final int length = encodeKeepWarm(keepWarmBuffer, cluster.memberId(), System.currentTimeMillis());
+        final int length = encodeKeepWarm(keepWarmBuffer, cluster.memberId(),
+                org.agrona.concurrent.HighResolutionClock.epochMicros());
 
         for (ClientSession session : clientSessions.getAllSessions()) {
             // Best-effort send - don't block or retry. Behavior UNCHANGED; match#140 only observes
@@ -2144,15 +2142,15 @@ public class AppClusteredService implements ClusteredService {
     /**
      * Encode the ClusterHeartbeat keep-warm into {@code dst} and return its length. Package-private
      * for MeEpochIdentityTest. {@code meEpoch} (v12) is the recorded epoch from the engine's bound
-     * identity, 0 while unbound.
+     * identity, 0 while unbound. {@code nowUs} is the wall clock in epoch microseconds ({@code sentAtUs}).
      */
-    int encodeKeepWarm(final org.agrona.MutableDirectBuffer dst, final int memberId, final long nowMs) {
+    int encodeKeepWarm(final org.agrona.MutableDirectBuffer dst, final int memberId, final long nowUs) {
         keepWarmEncoder.wrapAndApplyHeader(dst, 0, keepWarmHeaderEncoder);
         keepWarmEncoder
             // v8: nodeId is uint8 on the wire (member ids are 0-2); SBE's Java codec
             // takes uint8 as short.
             .nodeId((short) memberId)
-            .sentAtMs(nowMs)
+            .sentAtUs(nowUs)
             .meEpoch(engine.meIdentity().meEpoch());
         return MessageHeaderEncoder.ENCODED_LENGTH + keepWarmEncoder.encodedLength();
     }
@@ -2179,16 +2177,18 @@ public class AppClusteredService implements ClusteredService {
         if (recordLogPosition && cluster != null) {
             nodeMetrics.recordLogPosition(cluster.logPosition());
         }
-        // match#25 fix: the egress flush timer is recognized by its FIXED reserved id, NOT via the
-        // TimerManager runnable map (which isn't restored on recovery — the desync source). This makes
-        // onFlushTimer fire deterministically on EVERY node after any recover/replay, so the chain
-        // cannot silently die. Any other timer id still routes through TimerManager.
+        // match#25 fix: the egress flush timer is recognized by its FIXED reserved id, so onFlushTimer fires
+        // deterministically on EVERY node after any recover/replay and the chain cannot silently die.
         // Every id at or above the base is the flush timer, whatever its term.
         if (com.openexchange.cluster.TermTimerId.isKind(correlationId, FLUSH_TIMER_BASE)) {
             onFlushTimer();
             return;
         }
-        timerManager.onTimerEvent(correlationId, logTime);
+        // No other timer is ever scheduled: a stray id is counted and logged, nothing runs.
+        final long n = ++unknownTimerCount;
+        if (n == 1 || n % 100_000 == 0) {
+            System.out.printf("Timer fired for unknown correlation id %d (total unknown: %d)%n", correlationId, n);
+        }
     }
 
     @Override
@@ -2205,6 +2205,16 @@ public class AppClusteredService implements ClusteredService {
         }
     }
 
+    /**
+     * The snapshot image of the engine, written at offset 0 of {@code buffer}; returns its length. The image records
+     * the unit its times are in: the one bound from the log (a snapshot follows the term event that binds it).
+     * Package-private for SnapshotUnitByteTest.
+     */
+    int encodeSnapshot(final org.agrona.MutableDirectBuffer buffer) {
+        requireClusterTime("snapshot");
+        return SnapshotCodec.serialize(engine, clusterTime.unit(), buffer);
+    }
+
     private void applyOnTakeSnapshot(final ExclusivePublication snapshotPublication) {
         System.out.println("[SNAPSHOT] onTakeSnapshot called");
 
@@ -2214,15 +2224,14 @@ public class AppClusteredService implements ClusteredService {
         final ExpandableArrayBuffer buffer = new ExpandableArrayBuffer();
         final long orderId = engine.getOrderIdGenerator();
         final long tradeId = engine.getTradeIdGenerator();
-        final long timerCorrelationId = timerManager.getCorrelationId();
         final long snapshotStartNs = System.nanoTime();
-        final int pos = SnapshotCodec.serialize(engine, timerCorrelationId, buffer);
+        final int pos = encodeSnapshot(buffer);
         final long serializedNs = System.nanoTime();
 
         System.out.println("[SNAPSHOT] OrderIdGenerator=" + orderId
                 + " TradeIdGenerator=" + tradeId
                 + " markets=" + engine.getEngines().size()
-                + " TimerCorrelationId=" + timerCorrelationId
+                + " clusterTimeUnit=" + clusterTime.unit()
                 + " totalBytes=" + pos);
 
         // CHUNK the snapshot. A single offer() throws IllegalArgumentException the moment
@@ -2372,7 +2381,7 @@ public class AppClusteredService implements ClusteredService {
                 + " terminal=" + eventPublisher.terminalStatusCount()
                 + " overflowRej=" + engine.getOverflowRejectCount()
                 + " invalidQtyRej=" + engine.getInvalidQuantityRejectCount()
-                + " unknownTimers=" + timerManager.getUnknownTimerCount()
+                + " unknownTimers=" + unknownTimerCount
                 + " flushFires=" + flushTimerFireCount + "]");
         System.out.flush();
         nodeMetrics.setRole(newRole.code());

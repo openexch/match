@@ -73,7 +73,7 @@ public class MatchLogTimeMonotoneTest {
 
         void term(final long term, final long timestamp) {
             svc.service.onNewLeadershipTermEvent(term, cluster.logPosition, timestamp, 0, 0, 7,
-                    TimeUnit.MILLISECONDS, 0);
+                    TimeUnit.MICROSECONDS, 0);
         }
 
         void apply(final ClusterSessionClass c, final long timestamp, final byte[] frame) {
@@ -90,7 +90,7 @@ public class MatchLogTimeMonotoneTest {
 
         byte[] snapshot() {
             final ExpandableArrayBuffer buf = new ExpandableArrayBuffer();
-            final int len = SnapshotCodec.serialize(svc.engine(), 0L, buf);
+            final int len = SnapshotCodec.serialize(svc.engine(), java.util.concurrent.TimeUnit.MICROSECONDS, buf);
             return Arrays.copyOf(buf.byteArray(), len);
         }
 
@@ -307,9 +307,9 @@ public class MatchLogTimeMonotoneTest {
         final UnsafeBuffer b = new UnsafeBuffer(f);
         final MessageHeaderDecoder h = new MessageHeaderDecoder();
         return switch (template(f)) {
-            case TradeDecoder.TEMPLATE_ID -> new TradeDecoder().wrapAndApplyHeader(b, 0, h).clusterTimeMs();
-            case TerminalDecoder.TEMPLATE_ID -> new TerminalDecoder().wrapAndApplyHeader(b, 0, h).clusterTimeMs();
-            case CommandOutcomeDecoder.TEMPLATE_ID -> new CommandOutcomeDecoder().wrapAndApplyHeader(b, 0, h).clusterTimeMs();
+            case TradeDecoder.TEMPLATE_ID -> new TradeDecoder().wrapAndApplyHeader(b, 0, h).clusterTimeUs();
+            case TerminalDecoder.TEMPLATE_ID -> new TerminalDecoder().wrapAndApplyHeader(b, 0, h).clusterTimeUs();
+            case CommandOutcomeDecoder.TEMPLATE_ID -> new CommandOutcomeDecoder().wrapAndApplyHeader(b, 0, h).clusterTimeUs();
             default -> Long.MIN_VALUE;
         };
     }
