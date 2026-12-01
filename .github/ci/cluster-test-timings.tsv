@@ -1,0 +1,23 @@
+# Seconds per cluster test class, from the surefire lines of a green CI run.
+# Regenerate: .github/ci/test-shards.py timings <job logs...> > this file
+com.match.infrastructure.persistence.ClusterTimeUnitBootClusterTest	14.55
+com.match.infrastructure.persistence.DurableLedgerRetentionClusterTest	17.67
+com.match.infrastructure.persistence.EmbeddedClusterTest	10.88
+com.match.infrastructure.persistence.EngineDriverLifecycleProcessTest	25.13
+com.match.infrastructure.persistence.ExitCodeSeamProcessTest	0.85
+com.match.infrastructure.persistence.FailFastHaltProcessTest	0.40
+com.match.infrastructure.persistence.IncompatibleMemberProcessTest	55.99
+com.match.infrastructure.persistence.MeArchiveTailClusterTest	65.57
+com.match.infrastructure.persistence.MeAuthenticatedClusterTest	4.53
+com.match.infrastructure.persistence.MeBackupAuthorityClusterTest	35.54
+com.match.infrastructure.persistence.MeHostRestartCutClusterTest	94.03
+com.match.infrastructure.persistence.MeJournalRecordingsAfterRestartsClusterTest	37.71
+com.match.infrastructure.persistence.MeJournalRetentionClusterTest	102.30
+com.match.infrastructure.persistence.MeJournalRetentionControlsClusterTest	28.01
+com.match.infrastructure.persistence.MeJournalRetentionExternalDriverProcessTest	34.88
+com.match.infrastructure.persistence.MeJournalRetentionHoldsClusterTest	35.30
+com.match.infrastructure.persistence.MeOffBoxRetentionClusterTest	110.00
+com.match.infrastructure.persistence.MeOffBoxRetentionExternalDriverProcessTest	21.79
+com.match.infrastructure.persistence.MeStartupRefusalProcessTest	68.68
+com.match.infrastructure.persistence.MixedLevelRollClusterTest	14.94
+com.match.infrastructure.persistence.SnapshotCadenceClusterTest	11.55
