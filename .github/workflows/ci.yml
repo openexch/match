@@ -626,7 +626,7 @@ jobs:
           retention-days: 1
 
       # ---- cross-repo wire artifact ----
-      # core and oms consume com.match:match-common. Until now they resolved it by
+      # core consumes com.match:match-common. Until now they resolved it by
       # checking out match at FLOATING main and mvn-installing a permanently-static
       # "1.0" into ~/.m2 — a mutable coordinate whose bytes change under every
       # consumer silently (and whose stale local copies decode the wire wrongly with
@@ -656,14 +656,14 @@ jobs:
 
       # Consumers must MOVE to the new version, and no human remembers that reliably:
       # open the bump PRs from here. Commits go through the contents API so GitHub
-      # signs them (both consumer repos require signed commits). Needs a cross-repo
+      # signs them (the consumer repo requires signed commits). Needs a cross-repo
       # fine-grained PAT in the CONSUMER_BUMP_TOKEN secret; until the secret exists
       # this step skips and says so. continue-on-error: a failed bump must not
       # unpublish anything — it shows yellow and the next push retries.
       #
       # ONE branch per producer, not one per version. A version-scoped branch name
       # opened a NEW pr on every push, and because every bump edits the same two
-      # lines of pom.xml (and, in oms, the same producers.lock), the queue was
+      # lines of pom.xml, the queue was
       # self-conflicting: merging any one of them turned all the others DIRTY. On
       # 2026-08-12 that queue reached 16 open PRs in oms and 11 in assets, all
       # blocked on required_signatures, all superseded by each other. The fixed
@@ -681,7 +681,7 @@ jobs:
             echo "CONSUMER_BUMP_TOKEN not set; skipping consumer bump PRs (pins go stale until it exists)."
             exit 0
           fi
-          for REPO in core oms; do
+          for REPO in core; do
             BRANCH="bump/match-common"
             BASE=$(gh api "repos/openexch/${REPO}/git/ref/heads/main" --jq .object.sha)
             # Create the branch, or force it back onto main if a previous bump is
@@ -707,25 +707,6 @@ jobs:
               -f message="build: match-common ${V}" \
               -f content="$(printf '%s' "$NEW" | base64 -w0)" \
               -f sha="$SHA" -f branch="$BRANCH" >/dev/null
-            # oms also records the producing sha for its e2e checkout pin. One
-            # file per producer, so this bump and the core one never touch the
-            # same lines and stay independently mergeable. oms's e2e fails if
-            # this write is skipped while the pom pin moved, so a partial bump
-            # is loud rather than a green build of a combination nobody ships.
-            if [ "$REPO" = "oms" ]; then
-              LPATH="producers/match.lock"
-              LSHA=$(gh api "repos/openexch/oms/contents/${LPATH}?ref=${BRANCH}" --jq .sha 2>/dev/null || true)
-              if [ -n "$LSHA" ]; then
-                LOCK=$(gh api "repos/openexch/oms/contents/${LPATH}?ref=${BRANCH}" --jq .content | base64 -d \
-                  | sed -E "s|^[0-9a-f]{7,40}$|${GITHUB_SHA}|")
-                gh api -X PUT "repos/openexch/oms/contents/${LPATH}" \
-                  -f message="build: ${LPATH} match=${GITHUB_SHA::7}" \
-                  -f content="$(printf '%s' "$LOCK" | base64 -w0)" \
-                  -f sha="$LSHA" -f branch="$BRANCH" >/dev/null
-              else
-                echo "oms: ${LPATH} missing; pom pin moved without the lock (e2e will fail loudly)"
-              fi
-            fi
             # Reuse the open PR when there is one: retitle it to the version it now
             # carries (a stale title is a lie about what would merge) instead of
             # stacking another PR behind it.
