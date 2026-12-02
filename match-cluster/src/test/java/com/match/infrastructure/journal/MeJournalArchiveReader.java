@@ -8,7 +8,6 @@ import io.aeron.archive.client.AeronArchive;
 import io.aeron.logbuffer.FragmentHandler;
 import org.agrona.concurrent.UnsafeBuffer;
 
-import java.net.DatagramSocket;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -118,11 +117,7 @@ public final class MeJournalArchiveReader {
     }
 
     private static int freeUdpPort() {
-        try (DatagramSocket s = new DatagramSocket(0)) {
-            return s.getLocalPort();
-        } catch (final java.io.IOException e) {
-            throw new IllegalStateException(e);
-        }
+        return com.match.TestPorts.port();
     }
 
     /** The highest journalSeq across every recording, 0 when there is none. */

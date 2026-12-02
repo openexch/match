@@ -54,6 +54,8 @@ jobs:
     permissions:
       contents: read
       packages: read
+    outputs:
+      m2-key: ${{ steps.m2.outputs.cache-primary-key }}
     steps:
       - uses: actions/checkout@v7
 
@@ -62,7 +64,19 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-          cache: maven
+
+      # The Maven repository every job of this run resolves from, keyed on the pom files. This job is the only one
+      # that fills and saves it: on a key it has not seen it warms the repository with everything the test jobs
+      # resolve (below) and saves it; the test and publish jobs restore it and never save. Without this each test
+      # job resolved its plugins from Maven Central on its own, and one throttled or failed download (HTTP 429,
+      # "absent") failed a job before any test ran.
+      - name: Restore the Maven repository
+        id: m2
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.m2/repository
+          key: maven-repo-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-repo-${{ runner.os }}-
 
       # The SBE codecs under match-common are committed sources that Maven
       # regenerates at generate-sources from the schema XML (order-schema id=1 and
@@ -128,11 +142,35 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-      # This run's own modules must not reach the shared Maven cache that setup-java saves after the job: a later
-      # run restoring it would find a build of some other commit under the same version.
+      # Only for a pom hash with no saved repository yet, and after the build was packed (the test run below writes
+      # into target/). dependency:go-offline resolves every module's plugins and dependencies; surefire resolves its
+      # JUnit Platform provider only when a test runs, which go-offline never sees, so one fast class runs here
+      # with the goals the test jobs run. The ls fails the job if that ever stops fetching it, rather than leaving
+      # every test job to download it again.
+      - name: Warm the Maven repository for the test jobs
+        if: steps.m2.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          mvn -B -s .mvn-settings.xml dependency:go-offline
+          mvn -B -s .mvn-settings.xml -pl match-common \
+            org.jacoco:jacoco-maven-plugin:prepare-agent org.apache.maven.plugins:maven-surefire-plugin:test \
+            -Dtest=FixedPointTest
+          ls ~/.m2/repository/org/apache/maven/surefire/surefire-junit-platform
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # This run's own modules must not reach the saved Maven repository: a later run restoring it would find a build
+      # of some other commit under the same version.
       - name: Keep this build out of the Maven cache
         if: always()
         run: rm -rf ~/.m2/repository/com/match
+
+      - name: Save the Maven repository
+        if: steps.m2.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.m2/repository
+          key: ${{ steps.m2.outputs.cache-primary-key }}
 
   unit:
     needs: [compile]
@@ -167,7 +205,14 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-          cache: maven
+
+      # The compile job's Maven repository (see "Restore the Maven repository" there). Restored, never saved here.
+      - name: Restore the Maven repository
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.m2/repository
+          key: ${{ needs.compile.outputs.m2-key }}
+          restore-keys: maven-repo-${{ runner.os }}-
 
       - name: Fetch the build
         uses: actions/download-artifact@v4
@@ -210,10 +255,6 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-      - name: Keep this build out of the Maven cache
-        if: always()
-        run: rm -rf ~/.m2/repository/com/match
-
   cluster:
     needs: [compile]
     name: cluster (${{ matrix.shard }}/${{ strategy.job-total }})
@@ -236,7 +277,14 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-          cache: maven
+
+      # The compile job's Maven repository (see "Restore the Maven repository" there). Restored, never saved here.
+      - name: Restore the Maven repository
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.m2/repository
+          key: ${{ needs.compile.outputs.m2-key }}
+          restore-keys: maven-repo-${{ runner.os }}-
 
       - name: Fetch the build
         uses: actions/download-artifact@v4
@@ -276,10 +324,6 @@ jobs:
             **/hs_err_pid*.log
           if-no-files-found: ignore
           retention-days: 7
-
-      - name: Keep this build out of the Maven cache
-        if: always()
-        run: rm -rf ~/.m2/repository/com/match
 
   # The gate. Green only when the build and every test job are green; a skipped or cancelled test job is not a pass.
   # Named build so the check that has always meant "the build and its tests passed" keeps its name.
@@ -326,7 +370,8 @@ jobs:
   # A job here rather than its own workflow so `needs` is a real gate: two
   # workflows cannot depend on each other.
   publish:
-    needs: [build, security, edge]
+    # compile for the key of the Maven repository it restores (build already waits for it).
+    needs: [compile, build, security, edge]
     # Opt-in per repo. Publishing needs an S3 bucket and an OIDC role that do not
     # exist in a fresh clone or a fork, and a workflow that hard-fails on absent
     # infrastructure turns main red for a reason unrelated to the code. Turn it on
@@ -364,7 +409,14 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-          cache: maven
+
+      # The compile job's Maven repository (see "Restore the Maven repository" there). Restored, never saved here.
+      - name: Restore the Maven repository
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.m2/repository
+          key: ${{ needs.compile.outputs.m2-key }}
+          restore-keys: maven-repo-${{ runner.os }}-
 
       # -DbuildSha is not decoration. The jar's manifest carries it, every
       # bundle's manifest copies it from there, and a replay uses it to find the

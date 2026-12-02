@@ -89,7 +89,7 @@ public class MeJournalHoleAfterSnapshotDrillTest {
         root = Files.createTempDirectory("s3drill");
         shmRoot = new File("/dev/shm/s3drill-" + UUID.randomUUID());
         assertTrue(shmRoot.mkdirs());
-        portBase = 30_000 + ThreadLocalRandom.current().nextInt(0, 30) * 1_000;
+        portBase = 11_000 + ThreadLocalRandom.current().nextInt(0, 20) * 1_000;
         for (int i = 0; i < NODES; i++) {
             start(i);
         }

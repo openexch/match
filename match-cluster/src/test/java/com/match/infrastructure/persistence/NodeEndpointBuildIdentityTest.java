@@ -7,7 +7,6 @@ import org.junit.Test;
 
 import java.io.InputStream;
 import java.net.HttpURLConnection;
-import java.net.ServerSocket;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 
@@ -36,10 +35,7 @@ public class NodeEndpointBuildIdentityTest {
 
     @Test
     public void healthAndReadyEndWithTheBuildTheServiceRuns() throws Exception {
-        final int port;
-        try (ServerSocket probe = new ServerSocket(0)) {
-            port = probe.getLocalPort();
-        }
+        final int port = com.match.TestPorts.port();
         final MeStubCluster c = new MeStubCluster();
         final AppClusteredService s = new AppClusteredService();
         // ClusterConfig.create hands the service its computed port; this test drives onStart directly

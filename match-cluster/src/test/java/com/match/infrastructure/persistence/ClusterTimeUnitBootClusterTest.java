@@ -13,7 +13,6 @@ import org.junit.runners.Parameterized;
 import java.io.ByteArrayOutputStream;
 import java.io.OutputStream;
 import java.io.PrintStream;
-import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -62,7 +61,7 @@ public class ClusterTimeUnitBootClusterTest {
     }
 
     private int portBase(final int row) {
-        return 31_000 + mode.ordinal() * 1_000 + row * 400;
+        return 11_000 + mode.ordinal() * 1_000 + row * 400;
     }
 
     private static void awaitBound(final MeClusterHarness.Member m, final long timeoutMs) throws InterruptedException {
@@ -191,10 +190,9 @@ public class ClusterTimeUnitBootClusterTest {
         }
     }
 
-    private static int freePort() throws Exception {
-        try (ServerSocket s = new ServerSocket(0)) {
-            return s.getLocalPort();
-        }
+    /** A free port whose stride-0 member block (the child's port base is this minus the endpoint offset) is free too. */
+    private static int freePort() {
+        return com.match.TestPorts.base() + com.openexchange.cluster.ClusterPorts.NODE_ENDPOINT_OFFSET;
     }
 
     /** Writes to both streams (System.err is shared by every member's threads). */

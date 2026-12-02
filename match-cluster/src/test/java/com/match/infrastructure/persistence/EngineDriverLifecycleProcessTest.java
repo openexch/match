@@ -6,7 +6,6 @@ import org.junit.Test;
 
 import java.io.IOException;
 import java.net.HttpURLConnection;
-import java.net.ServerSocket;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -294,10 +293,9 @@ public class EngineDriverLifecycleProcessTest {
         return d;
     }
 
-    private static int freePort() throws IOException {
-        try (ServerSocket s = new ServerSocket(0)) {
-            return s.getLocalPort();
-        }
+    /** A free port whose stride-0 member block (the child's port base is this minus the endpoint offset) is free too. */
+    private static int freePort() {
+        return com.match.TestPorts.base() + com.openexchange.cluster.ClusterPorts.NODE_ENDPOINT_OFFSET;
     }
 
     private static void deleteTree(final Path root) throws IOException {

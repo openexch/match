@@ -3,7 +3,6 @@ package com.match.infrastructure.persistence;
 
 import org.junit.Test;
 
-import java.net.ServerSocket;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -32,10 +31,9 @@ public class MeArchiveDurabilityBootTest {
     private static final String MIN_SEGMENTS = "ARCHIVE_HOST_RESTART_MIN_SEGMENTS";
     private static final String EVIDENCE = "ARCHIVE_EVIDENCE_MAX_BYTES";
 
-    private static int freePort() throws Exception {
-        try (ServerSocket s = new ServerSocket(0)) {
-            return s.getLocalPort();
-        }
+    /** A free port whose stride-0 member block (the child's port base is this minus the endpoint offset) is free too. */
+    private static int freePort() {
+        return com.match.TestPorts.base() + com.openexchange.cluster.ClusterPorts.NODE_ENDPOINT_OFFSET;
     }
 
     /** A standalone member with the profile's four values, {@code overrides} applied (null removes a key). */

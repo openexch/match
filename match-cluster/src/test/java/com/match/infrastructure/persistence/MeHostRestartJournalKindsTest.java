@@ -27,7 +27,7 @@ public class MeHostRestartJournalKindsTest {
     @Test
     public void aLostWriteInTheSettlementJournalTailAfterAHostRestartRefusesTheCut() throws Exception {
         assertTrue("no journal kind is proven continuous", MatchArchiveBoot.CONTINUITY_PROVEN.isEmpty());
-        try (ArchiveRestartRig rig = new ArchiveRestartRig(35_000, "journal-kinds", MemberProcess.Driver.EMBEDDED)) {
+        try (ArchiveRestartRig rig = new ArchiveRestartRig(15_000, "journal-kinds", MemberProcess.Driver.EMBEDDED)) {
             rig.start();
             rig.configure();
             rig.load(300);
