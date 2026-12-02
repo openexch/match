@@ -215,7 +215,7 @@ jobs:
           restore-keys: maven-repo-${{ runner.os }}-
 
       - name: Fetch the build
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: build-output
           path: ${{ runner.temp }}
@@ -287,7 +287,7 @@ jobs:
           restore-keys: maven-repo-${{ runner.os }}-
 
       - name: Fetch the build
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: build-output
           path: ${{ runner.temp }}
@@ -756,7 +756,7 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Fetch the jar the build job made
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: image-jar
           path: image-context
@@ -806,7 +806,7 @@ jobs:
           fetch-depth: 0
 
       - name: Fetch the published jar
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: image-jar
           path: image-context
