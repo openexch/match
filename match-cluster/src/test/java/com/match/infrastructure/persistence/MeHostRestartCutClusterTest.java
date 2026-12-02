@@ -59,7 +59,7 @@ public class MeHostRestartCutClusterTest {
     }
 
     private int portBase() {
-        return 33_000 + mode.ordinal() * 1_000;
+        return 13_000 + mode.ordinal() * 1_000;
     }
 
     private static void restartAndAwaitReady(final ArchiveRestartRig rig) throws Exception {

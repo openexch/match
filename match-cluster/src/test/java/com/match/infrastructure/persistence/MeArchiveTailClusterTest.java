@@ -42,7 +42,7 @@ public class MeArchiveTailClusterTest {
     }
 
     private int portBase() {
-        return 31_000 + mode.ordinal() * 1_000;
+        return 11_000 + mode.ordinal() * 1_000;
     }
 
     /** Kill member 2, tear its newest log frame, start it again; returns the torn frame's log position. */

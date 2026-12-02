@@ -47,7 +47,7 @@ public class EmbeddedFreshClusterConfigTest {
     private static File baseDir;
     private static AppClusteredService service;
 
-    private static final int PORT_BASE = 31000 + (int) (Math.random() * 10000);
+    private static final int PORT_BASE = 11000 + (int) (Math.random() * 10000);
     private static final List<byte[]> egressMessages = new CopyOnWriteArrayList<>();
 
     private static final MessageHeaderEncoder headerEncoder = new MessageHeaderEncoder();

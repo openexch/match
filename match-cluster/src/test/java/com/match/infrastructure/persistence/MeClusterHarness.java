@@ -482,7 +482,7 @@ final class MeClusterHarness implements AutoCloseable {
     }
 
     MeClusterHarness(int portBase, String name) {
-        this.portBase = portBase;
+        this.portBase = com.match.TestPorts.requireRigBase(portBase);
         System.setProperty("cluster.port.stride", Integer.toString(com.openexchange.cluster.ClusterPorts.SHARED_HOST_STRIDE));
         com.openexchange.cluster.ClusterPorts.resetStrideForTest();
         System.setProperty("match.engine.from.config", "true");

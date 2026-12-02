@@ -43,7 +43,7 @@ public class SnapshotCadenceClusterTest {
     /** Small enough that a few hundred orders cross it, large enough to be a real Aeron term. */
     private static final int SEGMENT_LENGTH = 64 * 1024;
 
-    private static final int PORT_BASE = 29000 + (int) (Math.random() * 10000);
+    private static final int PORT_BASE = 12000 + (int) (Math.random() * 10000);
     private static final long TIMEOUT_MS = 90_000;
 
     private static ClusteredMediaDriver clusteredMediaDriver;

@@ -6,7 +6,6 @@ import com.openexchange.cluster.auth.ClusterSessionClass;
 import io.aeron.cluster.client.AeronCluster;
 import org.junit.Test;
 
-import java.net.ServerSocket;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
@@ -68,10 +67,9 @@ public class LaunchModeRemovedTest {
         }
     }
 
-    private static int freePort() throws Exception {
-        try (ServerSocket s = new ServerSocket(0)) {
-            return s.getLocalPort();
-        }
+    /** A free port whose stride-0 member block (the child's port base is this minus the endpoint offset) is free too. */
+    private static int freePort() {
+        return com.match.TestPorts.base() + com.openexchange.cluster.ClusterPorts.NODE_ENDPOINT_OFFSET;
     }
 
     private static void assertProcessRefuses(final MemberProcess.Driver mode, final String name, final String value,

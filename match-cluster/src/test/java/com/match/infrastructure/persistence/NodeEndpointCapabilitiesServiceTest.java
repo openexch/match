@@ -10,7 +10,6 @@ import org.junit.Test;
 
 import java.io.InputStream;
 import java.net.HttpURLConnection;
-import java.net.ServerSocket;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 
@@ -50,10 +49,7 @@ public class NodeEndpointCapabilitiesServiceTest {
 
     @Test
     public void theCapabilityTokensFollowBuildAndTheRecordedValuesFollowTheApply() throws Exception {
-        final int port;
-        try (ServerSocket probe = new ServerSocket(0)) {
-            port = probe.getLocalPort();
-        }
+        final int port = com.match.TestPorts.port();
         final MeStubCluster c = new MeStubCluster();
         final AppClusteredService s = new AppClusteredService();
         s.nodeEndpointPort(port);
