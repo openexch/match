@@ -5,7 +5,8 @@
 #      and manifest.json. A merge is never a deploy: dispatching this workflow is the deliberate act that makes a main
 #      commit deployable on the edge channel. Input `ref` (default main) resolves to a full sha that must be on main's
 #      history and must have a CI run of its push to main whose gate jobs (compile build security edge) succeeded.
-#      `dry_run` packages into a local OCI layout and pushes nothing.
+#      `dry_run` packages into a local OCI layout and pushes nothing; a pull request that changes this workflow or its
+#      scripts runs the same dry run on main's tip.
 #   Release (v* tag, automatic): when the CI run of the tag push completes green, a GitHub Release with every file and
 #      SHA256SUMS and manifest.json uploaded last, and the same files on GHCR under the tag's sha.
 #
@@ -32,6 +33,13 @@ on:
   workflow_run:
     workflows: [CI]
     types: [completed]
+  # A change to this workflow or its scripts is proven on its pull request by a dry run of main's tip: gate check,
+  # jars, manifest and the local OCI layout round trip. It never pushes to GHCR and never creates a release.
+  pull_request:
+    paths:
+      - .github/workflows/package.yml
+      - .github/scripts/package.py
+      - .github/scripts/install-oras.sh
 
 permissions:
   contents: read
@@ -39,9 +47,10 @@ permissions:
 jobs:
   # What this run packages and where it goes. Everything downstream reads these outputs, never the event again.
   resolve:
-    # A dispatch, or a completed CI run of a v* tag push (any other completed CI run is not a release and is skipped).
+    # A dispatch, a pull request dry run, or a completed CI run of a v* tag push (any other completed CI run is not a
+    # release and is skipped).
     if: >-
-      github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' ||
       (github.event.workflow_run.event == 'push' && startsWith(github.event.workflow_run.head_branch, 'v'))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -72,8 +81,9 @@ jobs:
         id: r
         env:
           EVENT: ${{ github.event_name }}
-          INPUT_REF: ${{ inputs.ref }}
-          DRY_RUN: ${{ inputs.dry_run }}
+          # A pull request is a dry run of main's tip
+          INPUT_REF: ${{ github.event_name == 'pull_request' && 'main' || inputs.ref }}
+          DRY_RUN: ${{ github.event_name == 'pull_request' || inputs.dry_run }}
           WR_ID: ${{ github.event.workflow_run.id }}
           WR_SHA: ${{ github.event.workflow_run.head_sha }}
           WR_BRANCH: ${{ github.event.workflow_run.head_branch }}
@@ -96,7 +106,7 @@ jobs:
               [ "${TAG_SHA}" = "${SHA}" ] || refuse "tag ${TAG} names ${TAG_SHA}, the CI run built ${SHA}"
               VERSION="${TAG#v}"; REF="refs/tags/${TAG}"; CHANNEL=release; PUSH_GHCR=true; RELEASE=true
               ;;
-            workflow_dispatch)
+            workflow_dispatch|pull_request)
               [[ "${INPUT_REF}" =~ ^[A-Za-z0-9._/-]+$ ]] || refuse "ref '${INPUT_REF}' is not a branch, tag or sha name"
               if [[ "${INPUT_REF}" =~ ^[0-9a-f]{40}$ ]]; then
                 git cat-file -e "${INPUT_REF}^{commit}" 2>/dev/null || refuse "commit ${INPUT_REF} is not in this repository"
