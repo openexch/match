@@ -36,6 +36,12 @@ public record MarketDataDbConfig(String url, String user, String password) {
         return new MarketDataDbConfig(url, user, password);
     }
 
+    /** The record's generated form would print the password; this one never does. */
+    @Override
+    public String toString() {
+        return "MarketDataDbConfig[url=" + url + ", user=" + user + ", password=<redacted>]";
+    }
+
     private static String env(UnaryOperator<String> env, String name, String defaultValue) {
         String value = env.apply(name);
         return value != null && !value.isEmpty() ? value : defaultValue;

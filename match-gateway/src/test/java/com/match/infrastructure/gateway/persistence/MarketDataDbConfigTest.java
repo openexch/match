@@ -31,6 +31,14 @@ public class MarketDataDbConfigTest {
     }
 
     @Test
+    public void toStringNeverPrintsThePassword() {
+        MarketDataDbConfig cfg = MarketDataDbConfig.fromEnv(env(Map.of(
+                "MARKET_PG_PASSWORD", "hunter2-not-printed")));
+        assertTrue(cfg.toString(), !cfg.toString().contains("hunter2"));
+        assertTrue(cfg.toString(), cfg.toString().contains("<redacted>"));
+    }
+
+    @Test
     public void thereIsNoOffSwitch() {
         // MARKET_PG_ENABLED used to declare persistence off; the mode is gone — the
         // flag is ignored and the password requirement stands.
