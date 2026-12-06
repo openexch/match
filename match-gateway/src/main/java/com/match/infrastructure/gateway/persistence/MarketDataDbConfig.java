@@ -3,6 +3,7 @@ package com.match.infrastructure.gateway.persistence;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Locale;
 import java.util.function.UnaryOperator;
 
 /**
@@ -17,6 +18,29 @@ import java.util.function.UnaryOperator;
  * first restart silently discarded every chart.</p>
  */
 public record MarketDataDbConfig(String url, String user, String password) {
+
+    /**
+     * A database URL may not carry a credential: the URL is printed at boot and the pool and driver print it in
+     * their own errors. Refused before any pool or driver sees it: an {@code @} anywhere, or {@code password} (any
+     * case) anywhere after the first {@code ?}. Deliberately crude, so it over-refuses. The refusal is a fixed
+     * text with no byte of the URL.
+     */
+    public MarketDataDbConfig {
+        refuseCredentialInUrl(url);
+    }
+
+    static void refuseCredentialInUrl(String url) {
+        if (url == null) {
+            return;
+        }
+        int query = url.indexOf('?');
+        if (url.indexOf('@') >= 0
+                || (query >= 0 && url.substring(query).toLowerCase(Locale.ROOT).contains("password"))) {
+            throw new IllegalStateException("MARKET_PG_URL is refused: it contains an '@' or a password parameter"
+                    + " (the URL is not printed). Keep credentials out of the URL: the user goes in MARKET_PG_USER,"
+                    + " the password in MARKET_PG_PASSWORD or MARKET_PG_PASSWORD_FILE.");
+        }
+    }
 
     public static MarketDataDbConfig fromEnv() {
         return fromEnv(System::getenv);
@@ -34,6 +58,12 @@ public record MarketDataDbConfig(String url, String user, String password) {
                             + " database — there is no in-memory mode; charts must survive restarts.");
         }
         return new MarketDataDbConfig(url, user, password);
+    }
+
+    /** The record's generated form would print the password; this one never does. */
+    @Override
+    public String toString() {
+        return "MarketDataDbConfig[url=" + url + ", user=" + user + ", password=<redacted>]";
     }
 
     private static String env(UnaryOperator<String> env, String name, String defaultValue) {

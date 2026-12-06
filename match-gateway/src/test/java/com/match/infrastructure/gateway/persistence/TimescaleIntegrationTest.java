@@ -19,7 +19,8 @@ import static org.junit.Assert.*;
 /**
  * Integration test against a real TimescaleDB. Skipped unless
  * MARKET_PG_TEST_URL is set (CI runs a timescale/timescaledb service; on a
- * dev box: MARKET_PG_TEST_URL='jdbc:postgresql://localhost:5432/marketdata?user=market&password=...').
+ * dev box: MARKET_PG_TEST_URL='jdbc:postgresql://localhost:5432/marketdata', MARKET_PG_TEST_USER=market,
+ * MARKET_PG_TEST_PASSWORD=...; a URL with a credential in it is refused).
  *
  * The core assertion: an identical trade stream fed to the database (candles
  * derived by continuous aggregates) and to InMemoryCandleProvider (candles
