@@ -196,7 +196,9 @@ jobs:
           --health-timeout 3s
           --health-retries 10
     env:
-      MARKET_PG_TEST_URL: jdbc:postgresql://localhost:5432/marketdata?user=market&password=ci
+      MARKET_PG_TEST_URL: jdbc:postgresql://localhost:5432/marketdata
+      MARKET_PG_TEST_USER: market
+      MARKET_PG_TEST_PASSWORD: ci
     steps:
       - uses: actions/checkout@v7
 

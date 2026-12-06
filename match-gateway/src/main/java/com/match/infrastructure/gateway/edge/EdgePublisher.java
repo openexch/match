@@ -28,8 +28,12 @@ import io.netty.handler.timeout.IdleStateEvent;
 import io.netty.handler.timeout.IdleStateHandler;
 
 import java.net.URI;
+import java.net.URISyntaxException;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Locale;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -111,18 +115,69 @@ public final class EdgePublisher implements AutoCloseable {
             return null;
         }
         try {
+            refuseCredentialInUrl(url);
             String token = resolveToken();
             if (token == null || token.isBlank()) {
                 System.err.println("[EDGE] MARKET_EDGE_URL is set but no MARKET_EDGE_TOKEN(_FILE); publisher disabled");
                 return null;
             }
-            EdgePublisher publisher = new EdgePublisher(new URI(url), token, stateManager);
+            URI uri;
+            try {
+                uri = new URI(url);
+            } catch (URISyntaxException e) {
+                // not its message: it quotes the URL
+                throw new IllegalArgumentException("MARKET_EDGE_URL is not a valid URI");
+            }
+            EdgePublisher publisher = new EdgePublisher(uri, token, stateManager);
             publisher.start();
             System.out.println("[EDGE] Publishing market data to " + url);
             return publisher;
         } catch (Exception e) {
             System.err.println("[EDGE] Invalid edge publisher config, disabled: " + e.getMessage());
             return null;
+        }
+    }
+
+    private static final String[] SECRET_PARAMETER_WORDS = {"token", "key", "secret", "password"};
+
+    /**
+     * The edge URL may not carry a credential: it is printed at boot. Refused before any HTTP client sees it: an
+     * {@code @} in the authority, or a query parameter whose name contains token, key, secret or password (any
+     * case, raw or percent-decoded). Deliberately crude, so it over-refuses. The refusal is a fixed text with no
+     * byte of the URL.
+     */
+    static void refuseCredentialInUrl(String url) {
+        int scheme = url.indexOf("://");
+        int start = scheme < 0 ? 0 : scheme + 3;
+        int end = start;
+        while (end < url.length() && "/?#".indexOf(url.charAt(end)) < 0) {
+            end++;
+        }
+        boolean refused = url.substring(start, end).indexOf('@') >= 0;
+        int query = url.indexOf('?');
+        if (!refused && query >= 0) {
+            int fragment = url.indexOf('#', query);
+            String q = url.substring(query + 1, fragment < 0 ? url.length() : fragment);
+            for (String pair : q.split("[&;]")) {
+                String name = pair.split("=", 2)[0];
+                String decoded;
+                try {
+                    decoded = URLDecoder.decode(name, StandardCharsets.UTF_8);
+                } catch (IllegalArgumentException e) {
+                    decoded = name; // no message used: it would quote the name
+                }
+                for (String n : new String[] {name, decoded}) {
+                    String lower = n.toLowerCase(Locale.ROOT);
+                    for (String word : SECRET_PARAMETER_WORDS) {
+                        refused |= lower.contains(word);
+                    }
+                }
+            }
+        }
+        if (refused) {
+            throw new IllegalArgumentException("MARKET_EDGE_URL is refused: it contains user info ('@') or a"
+                    + " token, key, secret or password query parameter (the URL is not printed). The token goes in"
+                    + " MARKET_EDGE_TOKEN or MARKET_EDGE_TOKEN_FILE.");
         }
     }
 
