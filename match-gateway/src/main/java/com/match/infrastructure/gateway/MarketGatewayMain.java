@@ -24,6 +24,8 @@ public class MarketGatewayMain implements AutoCloseable {
     private final AllMarketTickersPublisher tickersPublisher;
 
     public MarketGatewayMain() {
+        // The cluster settings first: a missing or malformed one refuses the start (exit 78) before anything opens
+        this.aeronGateway = AeronGateway.fromEnvironment();
         this.clusterStatus = new ClusterStatus();
 
         // Create state manager for local state caching
@@ -34,7 +36,6 @@ public class MarketGatewayMain implements AutoCloseable {
         this.persistence = MarketDataPersistence.start(stateManager);
         this.stateManager.setPersistence(persistence);
 
-        this.aeronGateway = new AeronGateway();
         this.aeronGateway.setClusterStatus(clusterStatus);
 
         this.marketDataWebSocket = new MarketDataWebSocket();
@@ -112,6 +113,10 @@ public class MarketGatewayMain implements AutoCloseable {
             Runtime.getRuntime().addShutdownHook(new Thread(gateway::close));
             gateway.start();
             gateway.startPolling();
+        } catch (com.match.infrastructure.ClusterMembership.Refused refused) {
+            // a missing or malformed setting: exit 78, which the units never restart
+            System.err.println(refused.line());
+            System.exit(refused.exitCode());
         } catch (Throwable t) {
             System.err.println("Failed to start market gateway: " + t.getMessage());
             t.printStackTrace();

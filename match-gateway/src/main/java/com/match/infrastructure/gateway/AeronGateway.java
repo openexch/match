@@ -12,14 +12,12 @@ import io.aeron.cluster.codecs.EventCode;
 import io.aeron.driver.MediaDriver;
 import io.aeron.driver.ThreadingMode;
 import io.aeron.logbuffer.Header;
-import io.aeron.samples.cluster.ClusterConfig;
 import org.agrona.CloseHelper;
 import org.agrona.DirectBuffer;
 import org.agrona.concurrent.BackoffIdleStrategy;
 import org.agrona.concurrent.IdleStrategy;
 import org.agrona.concurrent.UnsafeBuffer;
 
-import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -117,17 +115,45 @@ public class AeronGateway implements EgressListener, AutoCloseable {
 
     public long getEgressAgeMs() { return System.currentTimeMillis() - lastEgressMessageMs; }
 
-    public AeronGateway() {
-        // Use environment variable or default to 127.0.0.1 for development (avoids IPv6 issues)
-        final String clusterAddresses = System.getenv().getOrDefault("CLUSTER_ADDRESSES", "127.0.0.1,127.0.0.1,127.0.0.1");
-        final String egressHost = System.getenv().getOrDefault("EGRESS_HOST", "127.0.0.1");
-        final int egressPort = Integer.parseInt(System.getenv().getOrDefault("EGRESS_PORT", "9091"));
+    /**
+     * A gateway that dials {@code ingressEndpoints} (Aeron's {@code id=host:port,...} form) and receives egress on
+     * {@code egressChannel}. Does not connect.
+     */
+    public AeronGateway(final String ingressEndpoints, final String egressChannel) {
+        this.ingressEndpoints = ingressEndpoints;
+        this.egressChannel = egressChannel;
+    }
 
-        final List<String> hostnames = Arrays.asList(clusterAddresses.split(","));
-        this.ingressEndpoints = ClusterConfig.ingressEndpoints(
-            hostnames, 9000, ClusterConfig.CLIENT_FACING_PORT_OFFSET);
-        this.egressChannel = "aeron:udp?endpoint=" + egressHost + ":" + egressPort;
+    /**
+     * The gateway of the process settings, all required ({@link com.match.infrastructure.ClusterMembership}: a missing
+     * or malformed one is refused with exit 78): {@code CLUSTER_ADDRESSES}, {@code CLUSTER_PORT_BASE},
+     * {@code EGRESS_HOST}, {@code EGRESS_PORT}. Each member's ingress port follows the member port rule
+     * ({@link com.openexchange.cluster.ClusterPorts}, the configured stride).
+     */
+    public static AeronGateway fromEnvironment() {
+        final java.util.function.UnaryOperator<String> env = System::getenv;
+        final java.util.function.UnaryOperator<String> props = System::getProperty;
+        final List<String> hosts = com.match.infrastructure.ClusterMembership.hosts(env, props);
+        final int portBase = com.match.infrastructure.ClusterMembership.portBase(env, props);
+        final String egressHost = com.match.infrastructure.ClusterMembership.host(env, props, "EGRESS_HOST",
+                "egress.host", "the address the cluster sends this gateway's egress to");
+        final int egressPort = com.match.infrastructure.ClusterMembership.port(env, props, "EGRESS_PORT",
+                "egress.port", "the port the cluster sends this gateway's egress to");
+        return new AeronGateway(ingressEndpoints(hosts, portBase, com.openexchange.cluster.ClusterPorts.stride()),
+                "aeron:udp?endpoint=" + egressHost + ":" + egressPort);
+    }
 
+    /** {@code 0=host0:port0,1=host1:port1,...}: each member's client-facing port under the given stride. */
+    static String ingressEndpoints(final List<String> hosts, final int portBase, final int stride) {
+        final StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < hosts.size(); i++) {
+            if (i > 0) {
+                sb.append(',');
+            }
+            sb.append(i).append('=').append(hosts.get(i)).append(':').append(com.openexchange.cluster.ClusterPorts
+                    .port(i, portBase, com.openexchange.cluster.ClusterPorts.CLIENT_FACING_OFFSET, stride));
+        }
+        return sb.toString();
     }
 
     public void setEgressListener(EgressMessageListener listener) {

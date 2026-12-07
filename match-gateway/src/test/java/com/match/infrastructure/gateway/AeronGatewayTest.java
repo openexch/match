@@ -16,18 +16,34 @@ import static org.junit.Assert.*;
  */
 public class AeronGatewayTest {
 
+    private static AeronGateway gateway() {
+        return new AeronGateway("0=127.0.0.1:9002", "aeron:udp?endpoint=127.0.0.1:9091");
+    }
+
+    // ==================== Ingress endpoints ====================
+
+    @Test
+    public void ingressEndpointsFollowTheMemberPortRule() {
+        // one member per address (stride 0): every member's ingress on the same port
+        assertEquals("0=a:9002,1=b:9002,2=c:9002",
+                AeronGateway.ingressEndpoints(java.util.List.of("a", "b", "c"), 9000, 0));
+        // co-located members (stride 100): the shared-host layout
+        assertEquals("0=h:9002,1=h:9102,2=h:9202",
+                AeronGateway.ingressEndpoints(java.util.List.of("h", "h", "h"), 9000, 100));
+    }
+
     // ==================== Constructor and Accessors ====================
 
     @Test
     public void testConstructor_DoesNotConnect() {
-        AeronGateway gateway = new AeronGateway();
+        AeronGateway gateway = gateway();
         assertFalse(gateway.isConnected());
         gateway.close();
     }
 
     @Test
     public void testIsConnected_FalseInitially() {
-        AeronGateway gateway = new AeronGateway();
+        AeronGateway gateway = gateway();
         assertFalse(gateway.isConnected());
         gateway.close();
     }
@@ -36,7 +52,7 @@ public class AeronGatewayTest {
 
     @Test(expected = IllegalStateException.class)
     public void testOffer_ThrowsWhenNotConnected() {
-        AeronGateway gateway = new AeronGateway();
+        AeronGateway gateway = gateway();
         try {
             UnsafeBuffer buf = new UnsafeBuffer(new byte[64]);
             gateway.offer(buf, 0, 64);
@@ -49,14 +65,14 @@ public class AeronGatewayTest {
 
     @Test
     public void testClose_MultipleTimes_NoCrash() {
-        AeronGateway gateway = new AeronGateway();
+        AeronGateway gateway = gateway();
         gateway.close();
         gateway.close(); // Should not crash
     }
 
     @Test
     public void testClose_BeforeConnect() {
-        AeronGateway gateway = new AeronGateway();
+        AeronGateway gateway = gateway();
         gateway.close(); // Never connected — should be fine
     }
 
@@ -64,7 +80,7 @@ public class AeronGatewayTest {
 
     @Test
     public void testOnMessage_BookSnapshot_DispatchesToListener() {
-        AeronGateway gateway = new AeronGateway();
+        AeronGateway gateway = gateway();
         TestListener listener = new TestListener();
         gateway.setEgressListener(listener);
 
@@ -79,7 +95,7 @@ public class AeronGatewayTest {
 
     @Test
     public void testOnMessage_TradesBatch_DispatchesToListener() {
-        AeronGateway gateway = new AeronGateway();
+        AeronGateway gateway = gateway();
         TestListener listener = new TestListener();
         gateway.setEgressListener(listener);
 
@@ -94,7 +110,7 @@ public class AeronGatewayTest {
 
     @Test
     public void testOnMessage_BookDelta_DispatchesToListener() {
-        AeronGateway gateway = new AeronGateway();
+        AeronGateway gateway = gateway();
         TestListener listener = new TestListener();
         gateway.setEgressListener(listener);
 
@@ -109,7 +125,7 @@ public class AeronGatewayTest {
 
     @Test
     public void testOnMessage_OrderStatusBatch_DispatchesToListener() {
-        AeronGateway gateway = new AeronGateway();
+        AeronGateway gateway = gateway();
         TestListener listener = new TestListener();
         gateway.setEgressListener(listener);
 
@@ -124,7 +140,7 @@ public class AeronGatewayTest {
 
     @Test
     public void testOnMessage_UnknownTemplateId_NoCrash() {
-        AeronGateway gateway = new AeronGateway();
+        AeronGateway gateway = gateway();
         TestListener listener = new TestListener();
         gateway.setEgressListener(listener);
 
@@ -147,7 +163,7 @@ public class AeronGatewayTest {
     /** A frame below the clean-genesis floor (v13) or of another schema is dropped before any decode, and counted. */
     @Test
     public void testOnMessage_PreV13OrForeignSchema_DroppedAndCounted() {
-        AeronGateway gateway = new AeronGateway();
+        AeronGateway gateway = gateway();
         TestListener listener = new TestListener();
         gateway.setEgressListener(listener);
 
@@ -172,7 +188,7 @@ public class AeronGatewayTest {
 
     @Test
     public void testOnMessage_TooShortBuffer_NoCrash() {
-        AeronGateway gateway = new AeronGateway();
+        AeronGateway gateway = gateway();
         TestListener listener = new TestListener();
         gateway.setEgressListener(listener);
 
@@ -186,7 +202,7 @@ public class AeronGatewayTest {
 
     @Test
     public void testOnMessage_NoListener_NoCrash() {
-        AeronGateway gateway = new AeronGateway();
+        AeronGateway gateway = gateway();
         // Don't set listener
 
         UnsafeBuffer buffer = encodeBookSnapshot(1, 12345L);
@@ -201,7 +217,7 @@ public class AeronGatewayTest {
 
     @Test
     public void testOnSessionEvent_OK_NoCrash() {
-        AeronGateway gateway = new AeronGateway();
+        AeronGateway gateway = gateway();
         gateway.onSessionEvent(0L, 0L, 1L, 0,
             io.aeron.cluster.codecs.EventCode.OK, "Connected");
         gateway.close();
@@ -209,7 +225,7 @@ public class AeronGatewayTest {
 
     @Test
     public void testOnSessionEvent_ERROR_NoCrash() {
-        AeronGateway gateway = new AeronGateway();
+        AeronGateway gateway = gateway();
         gateway.onSessionEvent(0L, 0L, 1L, 0,
             io.aeron.cluster.codecs.EventCode.ERROR, "Session error");
         gateway.close();
@@ -217,7 +233,7 @@ public class AeronGatewayTest {
 
     @Test
     public void testOnSessionEvent_CLOSED_NoCrash() {
-        AeronGateway gateway = new AeronGateway();
+        AeronGateway gateway = gateway();
         gateway.onSessionEvent(0L, 0L, 1L, 0,
             io.aeron.cluster.codecs.EventCode.CLOSED, "Session closed");
         gateway.close();
@@ -225,7 +241,7 @@ public class AeronGatewayTest {
 
     @Test
     public void testOnSessionEvent_WithClusterStatus() {
-        AeronGateway gateway = new AeronGateway();
+        AeronGateway gateway = gateway();
         com.match.infrastructure.admin.ClusterStatus status = new com.match.infrastructure.admin.ClusterStatus();
         gateway.setClusterStatus(status);
 
@@ -239,14 +255,14 @@ public class AeronGatewayTest {
 
     @Test
     public void testOnNewLeader_NoCrash() {
-        AeronGateway gateway = new AeronGateway();
+        AeronGateway gateway = gateway();
         gateway.onNewLeader(0L, 2L, 1, "localhost:9000");
         gateway.close();
     }
 
     @Test
     public void testOnNewLeader_UpdatesClusterStatus() {
-        AeronGateway gateway = new AeronGateway();
+        AeronGateway gateway = gateway();
         com.match.infrastructure.admin.ClusterStatus status = new com.match.infrastructure.admin.ClusterStatus();
         gateway.setClusterStatus(status);
 
@@ -259,7 +275,7 @@ public class AeronGatewayTest {
 
     @Test
     public void testOnNewLeader_NotifiesListener() {
-        AeronGateway gateway = new AeronGateway();
+        AeronGateway gateway = gateway();
         TestListener listener = new TestListener();
         gateway.setEgressListener(listener);
 
@@ -273,7 +289,7 @@ public class AeronGatewayTest {
 
     @Test
     public void testOnNewLeader_NoListenerOrStatus_NoCrash() {
-        AeronGateway gateway = new AeronGateway();
+        AeronGateway gateway = gateway();
         // Don't set listener or clusterStatus
         gateway.onNewLeader(0L, 1L, 0, "localhost:9000");
         // No crash = pass
@@ -284,14 +300,14 @@ public class AeronGatewayTest {
 
     @Test
     public void testSetEgressListener_Null_NoCrash() {
-        AeronGateway gateway = new AeronGateway();
+        AeronGateway gateway = gateway();
         gateway.setEgressListener(null);
         gateway.close();
     }
 
     @Test
     public void testSetClusterStatus_Null_NoCrash() {
-        AeronGateway gateway = new AeronGateway();
+        AeronGateway gateway = gateway();
         gateway.setClusterStatus(null);
         gateway.close();
     }
