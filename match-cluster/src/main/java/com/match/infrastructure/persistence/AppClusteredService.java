@@ -809,9 +809,16 @@ public class AppClusteredService implements ClusteredService {
 
         // Slice C: EngineConfig commands route to the decision table. Order commands before the
         // genesis are refused by the demuxer (counted, nothing changes).
-        sbeDemuxer.setEngineConfigHandler(engineConfigStateMachine::onEngineConfig);
+        sbeDemuxer.setEngineConfigHandler(this::applyEngineConfig);
 
         startMetricsServer();
+        // The config status file of this member, written for the restored config right away when the snapshot
+        // brought one. The cluster directory is resolved inside the guarded start: a failure there leaves the
+        // writer unstarted and counted, never the callback failed.
+        startConfigStatusWriter(() -> cluster.context().clusterDir().toPath());
+        if (engine.configured()) {
+            submitConfigStatus(null, null);
+        }
         startDurability(cluster);
         startJournalRetention(cluster);
         startStallMetrics(cluster);
@@ -1004,6 +1011,78 @@ public class AppClusteredService implements ClusteredService {
                         com.openexchange.cluster.OffBoxWatermark.DEFAULT_STALE_MS);
     }
 
+    // ==================== config status file ====================
+
+    /** Test seam: the writer's file operation (a failing disk in the fault tests). */
+    volatile ConfigStatusWriter.Sink configStatusSink = ConfigStatusWriter.ATOMIC_FILE;
+    // The writer of config-status.json in this member's cluster directory; null before onStart or when it failed
+    // to start (configStatusStartFailed).
+    private volatile ConfigStatusWriter configStatusWriter;
+    private volatile boolean configStatusStartFailed;
+    // The recorded config last handed to the writer (service thread only): a new reference is a FRESH or a BUMP.
+    private com.match.application.engine.EngineConfigState configStatusSubmitted;
+    // The member id ClusterConfig.create was given; -1 when the service runs without it (then the metrics' id).
+    private volatile int configuredMemberId = -1;
+    private String configStatusBuild = com.openexchange.cluster.BuildInfo.UNKNOWN;
+    // The log time of the session message being applied (applyOnSessionMessage), the appliedAt of a config it records.
+    private long entryLogTime;
+
+    /** Set by {@code ClusterConfig.create} before launch: this member's id. */
+    void memberId(final int memberId) {
+        this.configuredMemberId = memberId;
+    }
+
+    /**
+     * Start the writer thread of the config status file in {@code clusterDir}. Loud and not fatal when it cannot
+     * start: the file is then not written and {@code match_config_status_write_failures_total} reads 1. Package-
+     * private for the tests that drive the service without onStart.
+     */
+    void startConfigStatusWriter(final java.util.function.Supplier<java.nio.file.Path> clusterDir) {
+        try {
+            configStatusBuild = (buildInfo != null ? buildInfo
+                    : com.openexchange.cluster.BuildInfo.of(AppClusteredService.class)).build();
+            configStatusWriter = new ConfigStatusWriter(clusterDir.get(), configStatusSink).start();
+        } catch (final Throwable t) {
+            configStatusStartFailed = true;
+            System.err.println("SERVICE CRITICAL: the config status writer did not start, "
+                    + ConfigStatusWriter.FILE_NAME + " is not written on this member: " + t);
+        }
+    }
+
+    /** The config status writer of this member; null before it started (tests). */
+    ConfigStatusWriter configStatusWriter() {
+        return configStatusWriter;
+    }
+
+    /**
+     * The EngineConfig handler: the decision table, then, when the recorded config changed (FRESH, BUMP), the
+     * config status of the entry that applied it. Every other decision records nothing and writes nothing.
+     */
+    private void applyEngineConfig(final com.match.application.engine.EngineConfigState incoming) {
+        engineConfigStateMachine.onEngineConfig(incoming);
+        if (engine.getEngineConfig() != configStatusSubmitted) {
+            submitConfigStatus(entryLogTime, engine.getCurrentLogPosition());
+        }
+    }
+
+    /**
+     * Service thread: hand the recorded config to the writer (an immutable value and one reference store; the
+     * writer thread renders and writes). {@code appliedAt} and {@code logPosition} are null after a snapshot
+     * load, which does not carry the entry that applied the config.
+     */
+    private void submitConfigStatus(final Long appliedAt, final Long logPosition) {
+        final com.match.application.engine.EngineConfigState recorded = engine.getEngineConfig();
+        if (recorded == null) {
+            return;
+        }
+        configStatusSubmitted = recorded;
+        final ConfigStatusWriter writer = configStatusWriter;
+        if (writer != null) {
+            final int member = configuredMemberId >= 0 ? configuredMemberId : nodeMetrics.memberId();
+            writer.submit(new ConfigStatusWriter.Status(member, configStatusBuild, recorded, appliedAt, logPosition));
+        }
+    }
+
     /** Service thread: publish the recorded genesis id when it changed (a FRESH config, a restore). */
     private void publishGenesisId() {
         final com.match.application.engine.EngineConfigState config = engine.getEngineConfig();
@@ -1126,6 +1205,13 @@ public class AppClusteredService implements ClusteredService {
                     .gaugeUnsigned("match_engine_effective_config_hash",
                             "Canonical hash of THIS node's effective engine-creation config: SHA-256 of the canonical string (see EngineConfigState.canonicalString), first 8 bytes as unsigned 64-bit big-endian; 0 pre-config. Compare as text — identity, not magnitude (#224)",
                             engineConfigStateMachine::effectiveConfigHash)
+                    .counter("match_config_status_writes_total",
+                            "config-status.json files written in this member's cluster directory (after the genesis, a snapshot load or a config change)",
+                            () -> { final ConfigStatusWriter w = configStatusWriter; return w == null ? 0L : w.writeCount(); })
+                    .counter("match_config_status_write_failures_total",
+                            "config-status.json writes that failed on this member (the writer not starting counts 1); nothing in the cluster depends on the file",
+                            () -> { final ConfigStatusWriter w = configStatusWriter;
+                                    return w == null ? (configStatusStartFailed ? 1L : 0L) : w.failureCount(); })
                     .counter("match_engine_config_duplicates_total",
                             "EngineConfig commands identical to the recorded config — idempotent no-op ACKs",
                             engineConfigStateMachine::duplicateCount)
@@ -1997,6 +2083,7 @@ public class AppClusteredService implements ClusteredService {
         requireClusterTime("session message");
         // Every use below takes the monotone log time, never the raw entry timestamp.
         final long logTime = logTime(timestamp);
+        entryLogTime = logTime;
         context.setSessionContext(session, logTime);
 
         // Book-version source for market data: the log position of this
@@ -2481,6 +2568,11 @@ public class AppClusteredService implements ClusteredService {
         final com.openexchange.cluster.journal.JournalRetentionAgent retention = journalRetention;
         if (retention != null) {
             retention.stop();
+        }
+        final ConfigStatusWriter statusWriter = configStatusWriter;
+        if (statusWriter != null) {
+            configStatusWriter = null;
+            statusWriter.close();
         }
         if (nodeEndpoint != null) {
             nodeEndpoint.stop();
