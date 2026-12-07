@@ -302,6 +302,7 @@ public final class ClusterConfig
             engineService.readinessConsensus(consensusModuleContext);
             engineService.sessionAuthority(authenticator, authorisation);
             engineService.clusterTimeUnit(timeUnit);
+            engineService.memberId(memberId);
         }
 
         final List<ClusteredServiceContainer.Context> serviceContexts = new ArrayList<>();
