@@ -19,7 +19,7 @@ export GITHUB_TOKEN=<token with read:packages>
 mvn -B -s .mvn-settings.xml clean verify
 ```
 
-CI runs the same build, an SBE codec drift check (`mvn -pl match-common generate-sources` must leave the generated sources unchanged), the edge relay tests (`edge/market-relay`: `npm ci && npm run typecheck && npm test`) and a Trivy dependency and secret scan. All must pass before merge.
+CI runs the same build, an SBE codec drift check (`mvn -pl match-common generate-sources` must leave the generated sources unchanged) and a Trivy dependency and secret scan. All must pass before merge.
 
 ## Design constraints
 

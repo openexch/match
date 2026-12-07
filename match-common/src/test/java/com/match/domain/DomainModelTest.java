@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 package com.match.domain;
 
-import com.match.domain.enums.OrderEventType;
 import com.match.domain.enums.OrderSide;
 import com.match.domain.enums.OrderType;
 import org.junit.Before;
@@ -10,7 +9,7 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 /**
- * Comprehensive tests for domain model classes: Order, OrderEvent.
+ * Comprehensive tests for domain model class Order.
  */
 public class DomainModelTest {
 
@@ -193,31 +192,5 @@ public class DomainModelTest {
     public void testOrder_IsFilled_DefaultIsZero_SoFilled() {
         // Default remainingQuantity is 0, so isFilled() should be true
         assertTrue(new Order().isFilled());
-    }
-
-    // ==================== OrderEvent ====================
-
-    @Test
-    public void testOrderEvent_Constructor_AndGetters() {
-        Order o = new Order();
-        o.setId(42L);
-        OrderEvent event = new OrderEvent(o, OrderEventType.CREATE);
-
-        assertSame(o, event.getOrder());
-        assertEquals(OrderEventType.CREATE, event.getType());
-    }
-
-    @Test
-    public void testOrderEvent_CancelType() {
-        Order o = new Order();
-        OrderEvent event = new OrderEvent(o, OrderEventType.CANCEL);
-        assertEquals(OrderEventType.CANCEL, event.getType());
-    }
-
-    @Test
-    public void testOrderEvent_UpdateType() {
-        Order o = new Order();
-        OrderEvent event = new OrderEvent(o, OrderEventType.UPDATE);
-        assertEquals(OrderEventType.UPDATE, event.getType());
     }
 }

@@ -4,7 +4,7 @@
 #   GHCR edge (workflow_dispatch ONLY): ghcr.io/openexch/match-package:<full sha>, one OCI artifact holding every file
 #      and manifest.json. A merge is never a deploy: dispatching this workflow is the deliberate act that makes a main
 #      commit deployable on the edge channel. Input `ref` (default main) resolves to a full sha that must be on main's
-#      history and must have a CI run of its push to main whose gate jobs (compile build security edge) succeeded.
+#      history and must have a CI run of its push to main whose gate jobs (compile build security) succeeded.
 #      `dry_run` packages into a local OCI layout and pushes nothing; a pull request that changes this workflow or its
 #      scripts runs the same dry run on main's tip.
 #   Release (v* tag, automatic): when the CI run of the tag push completes green, a GitHub Release with every file and
@@ -90,7 +90,7 @@ jobs:
           WR_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
           GH_TOKEN: ${{ github.token }}
           # The CI jobs that gate a publish, the same ones ci.yml's S3 publish job needs
-          GATES: compile build security edge
+          GATES: compile build security
         run: |
           set -euo pipefail
           refuse() { echo "::error::$*"; exit 1; }

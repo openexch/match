@@ -2,7 +2,6 @@
 # A high-performance, fault-tolerant order matching engine using Aeron Cluster
 #
 # Build & Setup: Use this Makefile
-# Runtime Management: Use Admin Gateway (see ../admin-gateway)
 #
 # Quick Start:
 #   make install-deps    # Install system dependencies (once)
@@ -10,7 +9,7 @@
 #
 # ==================================================================
 
-.PHONY: tune tune-report audit-arm install install-deps optimize-os help build build-java build-cluster sbe os-check determinism update-goldens durability p1-gate p1-gate-smoke
+.PHONY: tune tune-report audit-arm install install-deps optimize-os help build build-java build-cluster sbe os-check determinism update-goldens
 
 # ==================== CONFIGURATION ====================
 PROJECT_DIR := $(shell pwd)
@@ -56,10 +55,10 @@ install-deps:
 # driver dir (/dev/shm/aeron-<user>-N-driver) has repeatedly been deleted out
 # from under a live node by an unattributed process, bypassing the PM cleanup
 # logs. This records the deleting pid/comm/auid so the culprit can be identified.
-# Scoped to DIRECTORY-removal syscalls (rmdir + renames), NOT file unlinks: the
-# prime suspect is the admin-gateway's own Go os.RemoveAll, which removes a dir
-# via rmdir(2) on amd64 (unlinkat flag 0 -> EISDIR -> rmdir fallback) — so this
-# catches it while staying near-silent (no per-file /dev/shm chatter). Trade-off:
+# Scoped to DIRECTORY-removal syscalls (rmdir + renames), NOT file unlinks: Go's
+# os.RemoveAll removes a dir via rmdir(2) on amd64 (unlinkat flag 0 -> EISDIR ->
+# rmdir fallback), so this catches it while staying near-silent (no per-file
+# /dev/shm chatter). Trade-off:
 # a manual coreutils `rm -rf` uses unlinkat(AT_REMOVEDIR) and would slip past;
 # add unlink,unlinkat to the -S list if you ever need to catch that too.
 # Idempotent; never fails the install (|| true). Read hits with:
@@ -105,9 +104,6 @@ install:
 	@echo ""
 	@echo "╔══════════════════════════════════════════════════════════════════╗"
 	@echo "║  ✓ Match engine built!                                           ║"
-	@echo "║                                                                  ║"
-	@echo "║  To start the cluster, install and run the admin gateway:       ║"
-	@echo "║    cd ../admin-gateway && make install                          ║"
 	@echo "╚══════════════════════════════════════════════════════════════════╝"
 
 # Transport-critical tuning (idempotent, before/after report, safe without sudo).
@@ -207,20 +203,6 @@ determinism:
 update-goldens:
 	mvn -pl match-cluster -am test -Dtest=DeterminismCorpusTest -Dsurefire.failIfNoSpecifiedTests=false -DargLine="-Dupdate.golden=true"
 
-# Multi-node durability scenarios against a LIVE cluster (manual / nightly, NOT the per-push CI gate).
-durability:
-	python3 tools/durability/durability.py all
-
-# P1 acceptance gate (match#32): load + 50 leader switchovers + divergence/overflow
-# report. Needs a live cluster AND an admin-gateway with the #13 truthful-status fix.
-p1-gate:
-	python3 tools/durability/storm.py --switchovers 50 --pg-reconcile
-	python3 tools/durability/stranded.py
-
-# ~5 minute smoke of the same harness (3 switchovers).
-p1-gate-smoke:
-	python3 tools/durability/storm.py --switchovers 3
-
 # ==================== HELP ====================
 
 help:
@@ -241,8 +223,3 @@ help:
 	@echo "Testing:"
 	@echo "  make determinism        Fast determinism + snapshot/durability unit suite"
 	@echo "  make update-goldens     Regenerate determinism goldens (after intentional changes)"
-	@echo "  make durability         Multi-node durability scenarios (needs a live cluster)"
-	@echo "  make p1-gate            P1 acceptance storm: 50 switchovers + divergence report"
-	@echo "  make p1-gate-smoke      Same harness, 3 switchovers (~5 min)"
-	@echo ""
-	@echo "Runtime management: see ../admin-gateway"

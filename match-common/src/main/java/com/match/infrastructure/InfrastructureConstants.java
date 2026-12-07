@@ -8,19 +8,7 @@ package com.match.infrastructure;
 public final class InfrastructureConstants {
     private InfrastructureConstants() {}
 
-    // ==================== AERON BUFFER CONFIGURATION ====================
-    /** Socket buffer size - must match cluster for optimal flow control (4MB) */
-    public static final int SOCKET_BUFFER_LENGTH = 4 * 1024 * 1024;
-    /** Publication/IPC term buffer size - large for high throughput (16MB) */
-    public static final int TERM_BUFFER_LENGTH = 16 * 1024 * 1024;
-    /** Initial window length for flow control (4MB) */
-    public static final int INITIAL_WINDOW_LENGTH = 4 * 1024 * 1024;
-
     // ==================== CLUSTER TIMEOUTS (nanoseconds) ====================
-    /** Leader heartbeat interval - how often leader sends heartbeats (100ms) */
-    public static final long LEADER_HEARTBEAT_INTERVAL_NS = 100_000_000L;
-    /** Leader heartbeat timeout - 10x interval for stability (1s) */
-    public static final long LEADER_HEARTBEAT_TIMEOUT_NS = 1_000_000_000L;
     /** Session timeout - close stale sessions to allow reconnection (10s) */
     public static final long SESSION_TIMEOUT_NS = 10_000_000_000L;
 
