@@ -12,7 +12,7 @@ Units, a launcher and an image definition for running matching engine cluster me
 | `render-verify.sh` | renders a 3-member cluster and checks the result |
 | `media-driver/driver.properties` | the external driver's properties: cluster-tools publishes a byte copy of this file (pinned by commit and sha256) as the `driver.properties` its `aeronmd@.service` loads |
 | `media-driver/launch-driver.sh` | the driver launcher for a process manager or a manual run; the systemd units use the cluster-tools `aeronmd@.service` instead |
-| `tuning/`, `oom-protect/` | host tuning (the socket buffers `driver.properties` needs, isolated cores), OOM protection |
+| `tuning/` | host tuning (the socket buffers `driver.properties` needs, isolated cores) |
 
 The external media driver unit, `aeronmd@.service`, ships with cluster-tools (`deploy/systemd`).
 

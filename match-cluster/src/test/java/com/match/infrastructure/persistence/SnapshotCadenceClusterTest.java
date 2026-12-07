@@ -27,7 +27,7 @@ import static org.junit.Assert.fail;
  * the engine: <b>a cluster with nothing else running snapshots itself and
  * reclaims its own disk.</b>
  *
- * <p>There is no admin gateway in this JVM, no ClusterTool, no scheduler and no
+ * <p>There is no outside process in this JVM, no ClusterTool, no scheduler and no
  * HTTP call. A single node is started, orders are pushed until the log passes a
  * (deliberately tiny) threshold, and the test then waits for two things that
  * used to require an external process: a snapshot entry in recording.log, and
@@ -152,7 +152,7 @@ public class SnapshotCadenceClusterTest {
         assertTrue("a snapshot should have been taken with nothing external asking for one",
                 snapshotPosition >= 0);
         System.out.println("[TEST] snapshot taken at log position " + snapshotPosition
-                + " - no admin gateway, no ClusterTool");
+                + " - no outside scheduler, no ClusterTool");
 
         // Keep the log moving: the purge only deletes segments that are complete
         // and behind the snapshot, and the pruner wakes on a timer.

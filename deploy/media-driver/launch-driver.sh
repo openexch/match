@@ -25,7 +25,7 @@
 #
 # Idempotent: exits 0 if this instance's driver is already running.
 # The script execs into the driver, so the PID the caller sees IS the driver's PID
-# and SIGTERM/SIGKILL propagate directly (required by the admin-gateway process manager).
+# and SIGTERM/SIGKILL propagate directly to it.
 #
 # Safety: refuses (exit non-zero) to start over a live driver pid instead of silently
 # proceeding, even for manual/out-of-band runs -- see the IDEMPOTENCY / LIVE-DRIVER
@@ -85,8 +85,7 @@ done
 
 # ==================== AERON DIR ====================
 # nodeN instances MUST match ClusterConfig.java / TransportConfig.aeronDir naming
-# (/dev/shm/aeron-<user>-<N>-driver) so engine defaults and admin-gateway
-# housekeeping keep working unchanged.
+# (/dev/shm/aeron-<user>-<N>-driver) so the engine's defaults find this driver.
 if [[ -n "${AERON_DIR_OVERRIDE}" ]]; then
     AERON_DIR="${AERON_DIR_OVERRIDE}"
 elif [[ "${INSTANCE}" =~ ^node([0-9]+)$ ]]; then
@@ -101,20 +100,17 @@ PID_FILE="${AERON_DIR}.pid"
 # detection, driver selection, property merge, exec, all further down) and nothing
 # below -- including any future --force-style flag -- is allowed to bypass it.
 #
-# Why this exists (match#76, companion to admin-gateway#42/#43/#47): driver.properties
+# Why this exists (match#76): driver.properties
 # sets aeron.dir.delete.on.start=true, which is what makes a crash-and-restart of
 # this instance idempotent -- a *dead* driver's leftover aeron.dir gets wiped and
 # recreated cleanly on the next start. We keep that setting; legitimate restarts
 # depend on it. The danger is a *second* aeronmd starting against a dir whose
 # current occupant is only stalled, not dead (e.g. a conductor thread frozen by
-# host-wide OOM pressure -- admin-gateway#43 measured a 17.38s stall against the
-# driver's own 10s liveness timeout). That second aeronmd judges the dir orphaned
-# from its own cnc.dat heartbeat check and deletes/recreates it out from under the
-# still-live first driver: same end state as admin-gateway#42 (live driver process,
-# missing dir/cnc.dat, node unstartable). The admin-gateway API paths already
-# refuse to launch over a live pid and never delete a dir a live pid owns
-# (admin-gateway#47); this block is the same refusal for direct or manual
-# invocations of this script, which that API-side guard cannot see.
+# host-wide OOM pressure: a 17.38s stall was measured against the driver's own
+# 10s liveness timeout). That second aeronmd judges the dir orphaned from its own
+# cnc.dat heartbeat check and deletes/recreates it out from under the still-live
+# first driver: a live driver process, a missing dir/cnc.dat, a node that cannot
+# start. This block refuses to start over a live pid, whoever invokes the script.
 if [[ -f "${PID_FILE}" ]]; then
     existing_pid="$(cat "${PID_FILE}" 2>/dev/null || true)"
     if [[ -n "${existing_pid}" ]] && kill -0 "${existing_pid}" 2>/dev/null; then

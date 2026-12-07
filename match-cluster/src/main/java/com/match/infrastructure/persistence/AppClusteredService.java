@@ -412,10 +412,9 @@ public class AppClusteredService implements ClusteredService {
         }
     }
 
-    // What makes this cluster snapshot itself with no admin gateway running.
-    // Aeron calls onTakeSnapshot but nothing calls Aeron; the rhythm used to
-    // live in the gateway's Go scheduler, so an engine run on its own never
-    // truncated its log and eventually filled its disk (2026-07-25).
+    // What makes this cluster snapshot itself, with no outside scheduler.
+    // Aeron calls onTakeSnapshot but nothing calls Aeron; without this rhythm
+    // an engine never truncates its log and eventually fills its disk (2026-07-25).
     private final com.openexchange.cluster.SnapshotCadence snapshotCadence =
             com.openexchange.cluster.SnapshotCadence.fromEnv();
     // ...and what turns the snapshot into reclaimed disk on THIS node.
@@ -1348,8 +1347,7 @@ public class AppClusteredService implements ClusteredService {
                             () -> { final var z = sessionAuthorisation; return z == null ? 0L
                                     : z.deniedCount(com.openexchange.cluster.auth.ClassAuthorisationService.BACKUP_QUERY); })
                     .counter("match_aeron_errors_total", "Aeron error handler invocations", AeronCluster.AERON_ERROR_COUNT::get)
-                    // Durability, scrapeable. With no admin gateway to ask, these four
-                    // are the whole answer to "is this cluster still writing restore
+                    // Durability, scrapeable. These four are the whole answer to "is this cluster still writing restore
                     // points and still reclaiming disk" — the question that went
                     // unanswered for sixteen hours on 2026-07-25.
                     .gauge("match_log_bytes_since_snapshot",

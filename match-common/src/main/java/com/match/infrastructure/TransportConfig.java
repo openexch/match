@@ -144,8 +144,8 @@ public final class TransportConfig {
 
     /**
      * The aeron.dir this process should use to reach its media driver. The default matches
-     * both ClusterConfig's embedded-driver naming and the admin-gateway housekeeping pattern
-     * (/dev/shm/aeron-&lt;user&gt;-&lt;nodeId&gt;-driver), so EXTERNAL and EMBEDDED modes share one layout.
+     * ClusterConfig's embedded-driver naming (/dev/shm/aeron-&lt;user&gt;-&lt;nodeId&gt;-driver), so
+     * EXTERNAL and EMBEDDED modes share one layout.
      *
      * @param nodeId cluster member id used in the default directory name.
      * @return aeron directory path.
