@@ -64,6 +64,7 @@ public class AeronGateway implements EgressListener, AutoCloseable {
     // Cluster connection config
     private final String ingressEndpoints;
     private final String egressChannel;
+    private final String gatewayType;
 
     // Decoders for inbound SBE messages (egress from cluster)
     private final MessageHeaderDecoder headerDecoder = new MessageHeaderDecoder();
@@ -116,18 +117,20 @@ public class AeronGateway implements EgressListener, AutoCloseable {
     public long getEgressAgeMs() { return System.currentTimeMillis() - lastEgressMessageMs; }
 
     /**
-     * A gateway that dials {@code ingressEndpoints} (Aeron's {@code id=host:port,...} form) and receives egress on
-     * {@code egressChannel}. Does not connect.
+     * A gateway that dials {@code ingressEndpoints} (Aeron's {@code id=host:port,...} form), receives egress on
+     * {@code egressChannel} and names its media driver directory after {@code gatewayType}. Does not connect.
      */
-    public AeronGateway(final String ingressEndpoints, final String egressChannel) {
+    public AeronGateway(final String ingressEndpoints, final String egressChannel, final String gatewayType) {
         this.ingressEndpoints = ingressEndpoints;
         this.egressChannel = egressChannel;
+        this.gatewayType = gatewayType;
     }
 
     /**
      * The gateway of the process settings, all required ({@link com.match.infrastructure.ClusterMembership}: a missing
      * or malformed one is refused with exit 78): {@code CLUSTER_ADDRESSES}, {@code CLUSTER_PORT_BASE},
-     * {@code EGRESS_HOST}, {@code EGRESS_PORT}. Each member's ingress port follows the member port rule
+     * {@code EGRESS_HOST}, {@code EGRESS_PORT}, {@code GATEWAY_TYPE} (lower-case letters, digits and '-'; it names the
+     * media driver directory). Each member's ingress port follows the member port rule
      * ({@link com.openexchange.cluster.ClusterPorts}, the configured stride).
      */
     public static AeronGateway fromEnvironment() {
@@ -135,12 +138,14 @@ public class AeronGateway implements EgressListener, AutoCloseable {
         final java.util.function.UnaryOperator<String> props = System::getProperty;
         final List<String> hosts = com.match.infrastructure.ClusterMembership.hosts(env, props);
         final int portBase = com.match.infrastructure.ClusterMembership.portBase(env, props);
-        final String egressHost = com.match.infrastructure.ClusterMembership.host(env, props, "EGRESS_HOST",
+        final String egressHost = com.match.infrastructure.ClusterMembership.required(env, props, "EGRESS_HOST",
                 "egress.host", "the address the cluster sends this gateway's egress to");
         final int egressPort = com.match.infrastructure.ClusterMembership.port(env, props, "EGRESS_PORT",
                 "egress.port", "the port the cluster sends this gateway's egress to");
+        final String gatewayType = com.match.infrastructure.ClusterMembership.name(env, props, "GATEWAY_TYPE",
+                null, "the gateway's name in its media driver directory, e.g. market");
         return new AeronGateway(ingressEndpoints(hosts, portBase, com.openexchange.cluster.ClusterPorts.stride()),
-                "aeron:udp?endpoint=" + egressHost + ":" + egressPort);
+                "aeron:udp?endpoint=" + egressHost + ":" + egressPort, gatewayType);
     }
 
     /** {@code 0=host0:port0,1=host1:port1,...}: each member's client-facing port under the given stride. */
@@ -202,7 +207,6 @@ public class AeronGateway implements EgressListener, AutoCloseable {
 
         // Use /dev/shm for pure memory operations (tmpfs in RAM)
         // Fixed directory name per process - dirDeleteOnStart handles stale state
-        String gatewayType = System.getenv().getOrDefault("GATEWAY_TYPE", "gateway");
         String dir = "/dev/shm/aeron-" + gatewayType + "-" + ProcessHandle.current().pid();
 
         mediaDriver = MediaDriver.launchEmbedded(new MediaDriver.Context()

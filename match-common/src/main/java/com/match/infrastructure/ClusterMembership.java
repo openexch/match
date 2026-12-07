@@ -9,11 +9,14 @@ import java.util.function.UnaryOperator;
 /**
  * The one reader of the boot settings that place a process in the cluster: {@code CLUSTER_NODE} (or
  * {@code -Dnode.id}), {@code CLUSTER_ADDRESSES} (or {@code -Dcluster.addresses}), {@code CLUSTER_PORT_BASE} (or
- * {@code -Dport.base}), {@code BASE_DIR}, and the host and port settings of the processes that are not members (the
- * backup's {@code BACKUP_HOST}, the gateway's {@code EGRESS_HOST} and {@code EGRESS_PORT}). Strict: a missing value, a
+ * {@code -Dport.base}), {@code BASE_DIR}, and the boot settings of the processes that are not members (the backup's
+ * {@code BACKUP_HOST}, {@code BACKUP_INTERVAL_SEC}, {@code BACKUP_STALL_EXIT_SEC}; the gateway's {@code EGRESS_HOST},
+ * {@code EGRESS_PORT}, {@code GATEWAY_TYPE}, and with the edge publisher on {@code MARKET_EDGE_MARKETS} and
+ * {@code MARKET_EDGE_BUNDLE_MS}). Strict: a missing value, a
  * value the environment and the system property both give differently, a node id that is not a non-negative integer,
  * an empty host entry, a node id that names no host, a port base outside 1..{@value #PORT_BASE_MAX}, a port outside
- * 1..65535 and a state directory that is not an absolute path are refused; nothing is defaulted. Each entry point
+ * 1..65535, a number outside its range and a state directory that is not an absolute path are refused; nothing is
+ * defaulted. Each entry point
  * reads it once and hands the result on; nothing else reads these settings. The same rules and refusal texts as the
  * core's reader; both move to cluster-kit with the next kit release that carries one.
  */
@@ -143,9 +146,12 @@ public final class ClusterMembership {
         return dir;
     }
 
-    /** A required host setting ({@code BACKUP_HOST}, {@code EGRESS_HOST}); {@code what} says what it names. */
-    public static String host(final UnaryOperator<String> env, final UnaryOperator<String> properties,
-                              final String envName, final String propertyName, final String what) {
+    /**
+     * A required text setting ({@code BACKUP_HOST}, {@code EGRESS_HOST}, {@code GATEWAY_TYPE}); {@code what} says what
+     * it names. A null {@code propertyName} reads the environment only.
+     */
+    public static String required(final UnaryOperator<String> env, final UnaryOperator<String> properties,
+                                  final String envName, final String propertyName, final String what) {
         final String value = one(env, properties, envName, propertyName);
         if (value == null) {
             throw new Refused(envName + " is required (" + what + ")");
@@ -153,18 +159,67 @@ public final class ClusterMembership {
         return value;
     }
 
+    /**
+     * A required name setting ({@code GATEWAY_TYPE}): lower-case letters, digits and '-' only, since it becomes part
+     * of a path; {@code what} says what it names.
+     */
+    public static String name(final UnaryOperator<String> env, final UnaryOperator<String> properties,
+                              final String envName, final String propertyName, final String what) {
+        final String value = required(env, properties, envName, propertyName, what);
+        if (!value.matches("[a-z0-9-]+")) {
+            throw new Refused(envName + " '" + value + "' is not a name (lower-case letters, digits and '-')");
+        }
+        return value;
+    }
+
     /** A required port setting ({@code EGRESS_PORT}): an integer in 1..65535; {@code what} says what it names. */
     public static int port(final UnaryOperator<String> env, final UnaryOperator<String> properties,
                            final String envName, final String propertyName, final String what) {
-        final String value = one(env, properties, envName, propertyName);
-        if (value == null) {
-            throw new Refused(envName + " is required (" + what + ")");
-        }
+        final String value = required(env, properties, envName, propertyName, what);
         final int port = parseIntIn(value, 1, 65_535);
         if (port < 0) {
             throw new Refused(envName + " '" + value + "' is not a port (an integer in 1..65535)");
         }
         return port;
+    }
+
+    /**
+     * A required integer setting in [{@code min}, {@code max}] ({@code BACKUP_INTERVAL_SEC},
+     * {@code MARKET_EDGE_BUNDLE_MS}); {@code what} says what it is.
+     */
+    public static long integer(final UnaryOperator<String> env, final UnaryOperator<String> properties,
+                               final String envName, final String propertyName, final String what,
+                               final long min, final long max) {
+        final String value = required(env, properties, envName, propertyName, what);
+        long v;
+        try {
+            v = Long.parseLong(value);
+        } catch (final NumberFormatException e) {
+            v = Long.MIN_VALUE;
+        }
+        if (v < min || v > max) {
+            throw new Refused(envName + " '" + value + "' is not an integer in " + min + ".." + max);
+        }
+        return v;
+    }
+
+    /**
+     * A required list of ids ({@code MARKET_EDGE_MARKETS}): comma-separated integers in 1..2147483647, no empty entry,
+     * at least one; {@code what} says what they are.
+     */
+    public static int[] ids(final UnaryOperator<String> env, final UnaryOperator<String> properties,
+                            final String envName, final String propertyName, final String what) {
+        final String value = required(env, properties, envName, propertyName, what);
+        final String[] parts = value.split(",", -1);
+        final int[] ids = new int[parts.length];
+        for (int i = 0; i < parts.length; i++) {
+            final int id = parseIntIn(parts[i].trim(), 1, Integer.MAX_VALUE);
+            if (id < 0) {
+                throw new Refused(envName + " '" + value + "' is not a list of ids (comma-separated integers >= 1)");
+            }
+            ids[i] = id;
+        }
+        return ids;
     }
 
     /** {@code value} as an int in [min, max], or -1 when it is not one. */

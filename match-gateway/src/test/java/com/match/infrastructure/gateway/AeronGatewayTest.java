@@ -17,7 +17,7 @@ import static org.junit.Assert.*;
 public class AeronGatewayTest {
 
     private static AeronGateway gateway() {
-        return new AeronGateway("0=127.0.0.1:9002", "aeron:udp?endpoint=127.0.0.1:9091");
+        return new AeronGateway("0=127.0.0.1:9002", "aeron:udp?endpoint=127.0.0.1:9091", "test");
     }
 
     // ==================== Ingress endpoints ====================

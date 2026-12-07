@@ -41,11 +41,36 @@ public class EdgePublisherTest {
     @Before
     public void setUp() throws Exception {
         Constructor<EdgePublisher> ctor = EdgePublisher.class.getDeclaredConstructor(
-            URI.class, String.class, GatewayStateManager.class);
+            URI.class, String.class, GatewayStateManager.class, int[].class, long.class);
         ctor.setAccessible(true);
         // No connection is made and no start() is called; the event loop group
         // is created by the constructor and torn down in tearDown.
-        publisher = ctor.newInstance(new URI("wss://relay.invalid/publish"), "token", null);
+        publisher = ctor.newInstance(new URI("wss://relay.invalid/publish"), "token", null, new int[] {1}, 5000L);
+    }
+
+    @Test
+    public void theMarketsAndTheBundleIntervalAreRequiredNotDefaulted() {
+        final java.util.Map<String, String> none = java.util.Map.of();
+        assertEquals("MARKET_EDGE_MARKETS is required (the market ids the edge publisher bundles, e.g. 1,2,3)",
+            refusal(() -> EdgePublisher.markets(none::get)));
+        assertEquals("MARKET_EDGE_BUNDLE_MS is required (milliseconds between the edge publisher's cache bundles)",
+            refusal(() -> EdgePublisher.bundleIntervalMs(none::get)));
+        assertEquals("MARKET_EDGE_MARKETS '1,,3' is not a list of ids (comma-separated integers >= 1)",
+            refusal(() -> EdgePublisher.markets(java.util.Map.of("MARKET_EDGE_MARKETS", "1,,3")::get)));
+        assertEquals("MARKET_EDGE_BUNDLE_MS '99' is not an integer in 100..3600000",
+            refusal(() -> EdgePublisher.bundleIntervalMs(java.util.Map.of("MARKET_EDGE_BUNDLE_MS", "99")::get)));
+        org.junit.Assert.assertArrayEquals(new int[] {1, 2, 7},
+            EdgePublisher.markets(java.util.Map.of("MARKET_EDGE_MARKETS", "1, 2,7")::get));
+        assertEquals(5000L, EdgePublisher.bundleIntervalMs(java.util.Map.of("MARKET_EDGE_BUNDLE_MS", "5000")::get));
+    }
+
+    private static String refusal(final Runnable r) {
+        try {
+            r.run();
+        } catch (final com.match.infrastructure.ClusterMembership.Refused e) {
+            return e.getMessage();
+        }
+        throw new AssertionError("expected a refusal");
     }
 
     @After
