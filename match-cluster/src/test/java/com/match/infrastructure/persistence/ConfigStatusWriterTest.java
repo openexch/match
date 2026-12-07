@@ -178,6 +178,67 @@ public class ConfigStatusWriterTest {
         assertEquals(1, writer.failureCount());
     }
 
+    /** 2^53 and above are strings (2^53 + 1 does not survive a double); 2^53 - 1 is a number. */
+    @Test
+    public void integersFromTwoToThe53AreStrings() {
+        assertEquals("\"9007199254740992\"", genesisIdOf(1L << 53));
+        assertEquals("9007199254740991", genesisIdOf((1L << 53) - 1));
+    }
+
+    private static String genesisIdOf(final long genesisId) {
+        final EngineConfigState c = EngineConfigState.of(1, EngineConfigState.IMPL_ARRAY, 4096, 100, 0,
+                config(1).markets, 2, 50_000, genesisId, 13);
+        final String json = new String(new ConfigStatusWriter.Status(0, "b", c, 1L, 2L).toJson(1),
+                StandardCharsets.UTF_8);
+        final java.util.regex.Matcher m = java.util.regex.Pattern.compile("\"genesisId\":(\"?[0-9]+\"?),")
+                .matcher(json);
+        assertTrue(json, m.find());
+        return m.group(1);
+    }
+
+    /**
+     * A write stuck on the disk never holds the caller of close: it returns after the bounded wait, counts the
+     * failure and leaves the daemon thread behind.
+     */
+    @Test(timeout = 10_000)
+    public void closeDoesNotWaitForAStuckWrite() throws Exception {
+        final java.util.concurrent.CountDownLatch entered = new java.util.concurrent.CountDownLatch(1);
+        final java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        final ConfigStatusWriter writer = new ConfigStatusWriter(tmp.newFolder().toPath(), (d, bytes) -> {
+            entered.countDown();
+            try {
+                release.await();
+            } catch (final InterruptedException e) {
+                throw new IOException(e);
+            }
+        });
+        writer.start();
+        try {
+            final Thread t = writerThread();
+            assertTrue("the writer thread is a daemon", t.isDaemon());
+            writer.submit(new ConfigStatusWriter.Status(0, "b", config(1), 10L, 20L));
+            assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS));
+            final long start = System.nanoTime();
+            writer.close();
+            final long tookMs = (System.nanoTime() - start) / 1_000_000;
+            assertTrue("close returned after " + tookMs + " ms",
+                    tookMs < ConfigStatusWriter.CLOSE_WAIT_MS + 2_000);
+            assertEquals("the stuck writer is counted", 1, writer.failureCount());
+            assertTrue("left behind, still stuck", t.isAlive());
+        } finally {
+            release.countDown();
+        }
+    }
+
+    private static Thread writerThread() {
+        for (Thread t : Thread.getAllStackTraces().keySet()) {
+            if (t.getName().equals("match-config-status-writer") && t.isAlive()) {
+                return t;
+            }
+        }
+        throw new AssertionError("no writer thread");
+    }
+
     /** The writer's own thread writes what the service submits, and the last value is written at close. */
     @Test
     public void theWriterThreadWritesAndFlushesAtClose() throws Exception {

@@ -2,11 +2,6 @@
 package com.match.infrastructure.persistence;
 
 import com.match.application.engine.EngineConfigState;
-import org.agrona.ErrorHandler;
-import org.agrona.concurrent.Agent;
-import org.agrona.concurrent.AgentRunner;
-import org.agrona.concurrent.SleepingMillisIdleStrategy;
-
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
@@ -19,7 +14,9 @@ import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.LockSupport;
 
 /**
  * Writes {@value #FILE_NAME} into this member's cluster directory: the replicated engine config this member
@@ -37,17 +34,23 @@ import java.util.concurrent.atomic.AtomicReference;
  *
  * <p><b>Failures.</b> A failed write is logged and counted ({@link #failureCount()}, exported as
  * {@code match_config_status_write_failures_total}); nothing leaves the writer thread and the next submitted value
- * is written as usual.</p>
+ * is written as usual. The thread is a daemon and {@link #close} waits for it at most {@link #CLOSE_WAIT_MS}: a
+ * stuck disk never holds the service's termination or the JVM's exit. The file is best-effort; the next start
+ * writes the recorded config again.</p>
  */
-final class ConfigStatusWriter implements Agent, AutoCloseable {
+final class ConfigStatusWriter implements AutoCloseable {
 
     static final String FILE_NAME = "config-status.json";
     static final String TMP_NAME = FILE_NAME + ".tmp";
     static final String FORMAT = "oe-config-status/1";
     static final String ENGINE = "match";
 
-    /** Largest integer written as a JSON number; larger magnitudes are written as strings (2^53). */
+    /** 2^53: integers of this magnitude or more are written as JSON strings, smaller ones as numbers. */
     static final long MAX_JSON_SAFE_INTEGER = 1L << 53;
+
+    /** How long {@link #close} waits for the writer thread before it gives up on it. */
+    static final long CLOSE_WAIT_MS = 1_000;
+    private static final long IDLE_NS = TimeUnit.MILLISECONDS.toNanos(20);
 
     private static final Set<PosixFilePermission> MODE_0644 = PosixFilePermissions.fromString("rw-r--r--");
 
@@ -132,11 +135,13 @@ final class ConfigStatusWriter implements Agent, AutoCloseable {
     private final Path dir;
     private final Sink sink;
     private final AtomicReference<Status> pending = new AtomicReference<>();
-    private volatile AgentRunner runner;
+    private volatile Thread thread;
+    private volatile boolean running;
 
     // Written on the writer thread only, read by /metrics.
     private volatile long writeCount;
-    private volatile long failureCount;
+    // the writer thread and a timed-out close both count
+    private final java.util.concurrent.atomic.AtomicLong failureCount = new java.util.concurrent.atomic.AtomicLong();
     private volatile String lastError;
 
     ConfigStatusWriter(final Path dir, final Sink sink) {
@@ -144,16 +149,23 @@ final class ConfigStatusWriter implements Agent, AutoCloseable {
         this.sink = sink;
     }
 
-    /** Start the writer thread. */
+    /** Start the writer thread (a daemon). */
     ConfigStatusWriter start() {
-        final ErrorHandler onError = t -> {
-            failureCount++;
-            System.err.println("[CONFIG-STATUS] writer error: " + t);
-        };
-        final AgentRunner r = new AgentRunner(new SleepingMillisIdleStrategy(20), onError, null, this);
-        runner = r;
-        AgentRunner.startOnThread(r);
+        running = true;
+        final Thread t = new Thread(this::run, "match-config-status-writer");
+        t.setDaemon(true);
+        thread = t;
+        t.start();
         return this;
+    }
+
+    private void run() {
+        while (running) {
+            if (doWork() == 0) {
+                LockSupport.parkNanos(IDLE_NS);
+            }
+        }
+        doWork(); // the last value handed over before the stop is still written
     }
 
     /**
@@ -164,8 +176,8 @@ final class ConfigStatusWriter implements Agent, AutoCloseable {
         pending.set(status);
     }
 
-    @Override
-    public int doWork() {
+    /** One pass of the writer: write the pending value, if any; 1 when it wrote (or tried to). */
+    int doWork() {
         final Status status = pending.getAndSet(null);
         if (status == null) {
             return 0;
@@ -179,7 +191,7 @@ final class ConfigStatusWriter implements Agent, AutoCloseable {
             sink.write(dir, status.toJson(nowMicros()));
             writeCount++;
         } catch (final Throwable t) {
-            final long n = ++failureCount;
+            final long n = failureCount.incrementAndGet();
             lastError = t.toString();
             if (n == 1 || n % 100 == 0) {
                 System.err.println("[CONFIG-STATUS] could not write " + dir.resolve(FILE_NAME) + " (failures=" + n
@@ -193,20 +205,6 @@ final class ConfigStatusWriter implements Agent, AutoCloseable {
         return now.getEpochSecond() * 1_000_000L + now.getNano() / 1_000;
     }
 
-    @Override
-    public void onClose() {
-        // the last value handed over before the stop is still written
-        final Status status = pending.getAndSet(null);
-        if (status != null) {
-            write(status);
-        }
-    }
-
-    @Override
-    public String roleName() {
-        return "match-config-status-writer";
-    }
-
     /** Files written. */
     long writeCount() {
         return writeCount;
@@ -214,7 +212,7 @@ final class ConfigStatusWriter implements Agent, AutoCloseable {
 
     /** Writes that failed (match_config_status_write_failures_total). */
     long failureCount() {
-        return failureCount;
+        return failureCount.get();
     }
 
     /** The last write failure, or null. */
@@ -222,12 +220,29 @@ final class ConfigStatusWriter implements Agent, AutoCloseable {
         return lastError;
     }
 
+    /**
+     * Stop the writer thread: it writes the last pending value and exits. Waits at most {@link #CLOSE_WAIT_MS};
+     * a thread still inside a write then (a stuck disk) is logged, counted as a failure and left behind (a daemon).
+     * No file I/O on the calling thread.
+     */
     @Override
     public void close() {
-        final AgentRunner r = runner;
-        if (r != null) {
-            runner = null;
-            r.close();
+        final Thread t = thread;
+        if (t == null) {
+            return;
+        }
+        thread = null;
+        running = false;
+        LockSupport.unpark(t);
+        try {
+            t.join(CLOSE_WAIT_MS);
+        } catch (final InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        }
+        if (t.isAlive()) {
+            final long n = failureCount.incrementAndGet();
+            System.err.println("[CONFIG-STATUS] the writer did not stop within " + CLOSE_WAIT_MS
+                    + " ms (a write is stuck); left behind as a daemon (failures=" + n + ")");
         }
     }
 
@@ -242,7 +257,7 @@ final class ConfigStatusWriter implements Agent, AutoCloseable {
 
     private static StringBuilder num(final StringBuilder sb, final String key, final long value) {
         sb.append('"').append(key).append("\":");
-        if (value > MAX_JSON_SAFE_INTEGER || value < -MAX_JSON_SAFE_INTEGER) {
+        if (value >= MAX_JSON_SAFE_INTEGER || value <= -MAX_JSON_SAFE_INTEGER) {
             return sb.append('"').append(value).append('"');
         }
         return sb.append(value);

@@ -26,8 +26,9 @@ import static org.junit.Assert.assertTrue;
 /**
  * Three real members write {@code config-status.json} in their cluster directories: nothing before the genesis;
  * after the genesis EngineConfig every member's file carries the replicated config and the same entry (log
- * position, cluster time); order traffic writes nothing; a BUMP rewrites it; a member restarted from a snapshot
- * writes it from the loaded config. One member's disk fails throughout: it counts the failures, and its journal and
+ * position, cluster time); a follower restarted with no snapshot writes the same values from the replayed genesis;
+ * DUPLICATE, STALE and REJECTED configs and order traffic write nothing; a BUMP rewrites it; a member restarted from a
+ * snapshot writes it from the loaded config. One member's disk fails throughout: it counts the failures, and its journal and
  * snapshot state stay equal to the other members'.
  */
 public class ConfigStatusFileClusterTest {
@@ -111,6 +112,36 @@ public class ConfigStatusFileClusterTest {
         }, 20_000);
     }
 
+    private static MeClusterHarness.Member healthyFollower(final MeClusterHarness h,
+                                                          final MeClusterHarness.Member leader) {
+        for (MeClusterHarness.Member m : h.members) {
+            if (m != leader && m.id != FAULTY) {
+                return m;
+            }
+        }
+        throw new AssertionError("no healthy follower");
+    }
+
+    /** Every member rendered {@code line} on /metrics: it decided the EngineConfig. */
+    private static void awaitDecided(final AeronCluster client, final MeClusterHarness h, final String line) {
+        assertTrue("every member rendered " + line.trim(), MeClusterHarness.await(client, () -> {
+            for (MeClusterHarness.Member m : h.members) {
+                if (!m.metrics().contains(line)) {
+                    return false;
+                }
+            }
+            return true;
+        }, 20_000));
+    }
+
+    /** After several writer idle periods, still {@code n} writes (failures on the faulty member). */
+    private static void assertNoNewWrite(final AeronCluster client, final MeClusterHarness h, final long n) {
+        MeClusterHarness.await(client, () -> false, 300);
+        for (MeClusterHarness.Member m : h.members) {
+            assertEquals("member " + m.id + ": no write", n, m.id == FAULTY ? failures(m) : writes(m));
+        }
+    }
+
     @Test
     public void everyMemberWritesTheAppliedConfigAndOnlyWhenTheConfigChanges() throws Exception {
         try (MeClusterHarness h = new MeClusterHarness(PORT_BASE, "config-status")) {
@@ -160,6 +191,26 @@ public class ConfigStatusFileClusterTest {
                 assertTrue("on /metrics", faulty.metrics().contains("match_config_status_write_failures_total 1\n"));
                 assertTrue("the faulty member applied the genesis", faulty.engine().configured());
 
+                // A follower restarted with no snapshot replays the genesis from the log and writes the same values.
+                final MeClusterHarness.Member replayed = healthyFollower(h, leader);
+                final String beforeRestart = read(replayed);
+                replayed.close();
+                Files.delete(statusFile(replayed));
+                replayed.start();
+                assertTrue("member " + replayed.id + " joined", h.awaitJoined(replayed, leader, admin, 30_000));
+                assertTrue("written again from the replayed genesis", awaitWrites(h, admin, 1, replayed));
+                assertEquals(1, writes(replayed));
+                final String afterReplay = read(replayed);
+                assertEquals("the replayed genesis writes the genesis values", replicated(beforeRestart),
+                        replicated(afterReplay));
+                assertEquals(genesisPosition, field(afterReplay, "logPosition"));
+                assertEquals(genesisTime, field(afterReplay, "appliedAt"));
+
+                // A DUPLICATE of the genesis writes nothing.
+                assertTrue(MeClusterHarness.offer(admin, engineConfig(1, 2, G, 13, 1_000), 10_000) > 0);
+                awaitDecided(admin, h, "match_engine_config_duplicates_total 1\n");
+                assertNoNewWrite(admin, h, 1);
+
                 // Order traffic writes nothing.
                 final byte[][] before = new byte[h.members.length][];
                 for (MeClusterHarness.Member m : h.members) {
@@ -197,6 +248,13 @@ public class ConfigStatusFileClusterTest {
                 }
                 assertTrue("a later entry", Long.parseLong(bumpPosition) > Long.parseLong(genesisPosition));
 
+                // A STALE config (cv 1 under the recorded 2) and a REJECTED one (another genesis id) write nothing.
+                assertTrue(MeClusterHarness.offer(admin, engineConfig(1, 2, G, 13, 1_000), 10_000) > 0);
+                awaitDecided(admin, h, "match_engine_config_stale_total 1\n");
+                assertTrue(MeClusterHarness.offer(admin, engineConfig(3, 2, G + 1, 13, 1_000), 10_000) > 0);
+                awaitDecided(admin, h, "match_engine_config_rejects_total 1\n");
+                assertNoNewWrite(admin, h, 2);
+
                 // The failing disk changed nothing in the cluster: one snapshot state on every member.
                 h.snapshot(leader, admin);
                 final long[][] series = h.awaitSnapshotSeries(admin, -1, 30_000);
@@ -209,14 +267,7 @@ public class ConfigStatusFileClusterTest {
                 assertEquals("equal journals on every member", 0, h.unionMismatches.get());
 
                 // A member restarted from the snapshot writes the loaded config (its file removed while it is down).
-                MeClusterHarness.Member follower = null;
-                for (MeClusterHarness.Member m : h.members) {
-                    if (m != leader && m.id != FAULTY) {
-                        follower = m;
-                        break;
-                    }
-                }
-                final MeClusterHarness.Member restarted = follower;
+                final MeClusterHarness.Member restarted = healthyFollower(h, leader);
                 restarted.close();
                 Files.delete(statusFile(restarted));
                 restarted.start();

@@ -812,9 +812,10 @@ public class AppClusteredService implements ClusteredService {
         sbeDemuxer.setEngineConfigHandler(this::applyEngineConfig);
 
         startMetricsServer();
-        // After the metrics server (it sets the member id): the config status file, written for the restored
-        // config right away when the snapshot brought one.
-        startConfigStatusWriter(cluster.context().clusterDir().toPath());
+        // The config status file of this member, written for the restored config right away when the snapshot
+        // brought one. The cluster directory is resolved inside the guarded start: a failure there leaves the
+        // writer unstarted and counted, never the callback failed.
+        startConfigStatusWriter(() -> cluster.context().clusterDir().toPath());
         if (engine.configured()) {
             submitConfigStatus(null, null);
         }
@@ -1023,6 +1024,8 @@ public class AppClusteredService implements ClusteredService {
     // The member id ClusterConfig.create was given; -1 when the service runs without it (then the metrics' id).
     private volatile int configuredMemberId = -1;
     private String configStatusBuild = com.openexchange.cluster.BuildInfo.UNKNOWN;
+    // The log time of the session message being applied (applyOnSessionMessage), the appliedAt of a config it records.
+    private long entryLogTime;
 
     /** Set by {@code ClusterConfig.create} before launch: this member's id. */
     void memberId(final int memberId) {
@@ -1034,11 +1037,11 @@ public class AppClusteredService implements ClusteredService {
      * start: the file is then not written and {@code match_config_status_write_failures_total} reads 1. Package-
      * private for the tests that drive the service without onStart.
      */
-    void startConfigStatusWriter(final java.nio.file.Path clusterDir) {
+    void startConfigStatusWriter(final java.util.function.Supplier<java.nio.file.Path> clusterDir) {
         try {
             configStatusBuild = (buildInfo != null ? buildInfo
                     : com.openexchange.cluster.BuildInfo.of(AppClusteredService.class)).build();
-            configStatusWriter = new ConfigStatusWriter(clusterDir, configStatusSink).start();
+            configStatusWriter = new ConfigStatusWriter(clusterDir.get(), configStatusSink).start();
         } catch (final Throwable t) {
             configStatusStartFailed = true;
             System.err.println("SERVICE CRITICAL: the config status writer did not start, "
@@ -1058,7 +1061,7 @@ public class AppClusteredService implements ClusteredService {
     private void applyEngineConfig(final com.match.application.engine.EngineConfigState incoming) {
         engineConfigStateMachine.onEngineConfig(incoming);
         if (engine.getEngineConfig() != configStatusSubmitted) {
-            submitConfigStatus(engine.logTime(), engine.getCurrentLogPosition());
+            submitConfigStatus(entryLogTime, engine.getCurrentLogPosition());
         }
     }
 
@@ -2080,6 +2083,7 @@ public class AppClusteredService implements ClusteredService {
         requireClusterTime("session message");
         // Every use below takes the monotone log time, never the raw entry timestamp.
         final long logTime = logTime(timestamp);
+        entryLogTime = logTime;
         context.setSessionContext(session, logTime);
 
         // Book-version source for market data: the log position of this
