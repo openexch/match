@@ -179,26 +179,6 @@ jobs:
     permissions:
       contents: read
       packages: read
-    # Market-data persistence integration tests (TimescaleIntegrationTest) run
-    # against this service; without MARKET_PG_TEST_URL they self-skip (Assume).
-    services:
-      timescaledb:
-        image: timescale/timescaledb:latest-pg16
-        env:
-          POSTGRES_DB: marketdata
-          POSTGRES_USER: market
-          POSTGRES_PASSWORD: ci
-        ports:
-          - "5432:5432"
-        options: >-
-          --health-cmd "pg_isready -U market -d marketdata"
-          --health-interval 5s
-          --health-timeout 3s
-          --health-retries 10
-    env:
-      MARKET_PG_TEST_URL: jdbc:postgresql://localhost:5432/marketdata
-      MARKET_PG_TEST_USER: market
-      MARKET_PG_TEST_PASSWORD: ci
     steps:
       - uses: actions/checkout@v7
 
@@ -429,9 +409,7 @@ jobs:
         run: |
           set -euo pipefail
           # Only the modules this job publishes, and their in-reactor
-          # dependencies. A full reactor build would also build what this job
-          # never ships (match-gateway), and building it to throw it away is
-          # work either way. Cross-repo dependencies resolve pinned from
+          # dependencies. Cross-repo dependencies resolve pinned from
           # Packages, as in the core repo's twin of this step.
           mvn -B -s .mvn-settings.xml clean package -pl "${JARS// /,}" -am -DskipTests \
             -DbuildSha=$(git rev-parse --short=7 HEAD)

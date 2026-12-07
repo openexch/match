@@ -1,6 +1,6 @@
 # Contributing to match
 
-`match` is the Open Exchange matching engine: a deterministic, Raft-replicated (Aeron Cluster) matching core, plus a market-data gateway and a load generator. General project information is at https://openexchange.dev/docs.
+`match` is the Open Exchange matching engine: a deterministic, Raft-replicated (Aeron Cluster) matching core. General project information is at https://openexchange.dev/docs.
 
 ## Before you start
 

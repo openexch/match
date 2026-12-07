@@ -4,20 +4,9 @@ package com.match.infrastructure;
 /**
  * Centralized infrastructure configuration constants.
  * Groups related timing, port, and cluster configuration values.
- *
- * IMPORTANT: These constants must be consistent across all components:
- * - Cluster nodes (AeronCluster.java, ClusterConfig.java)
- * - Gateways (AeronGateway.java)
- * - Load generator (LoadGenerator.java)
  */
 public final class InfrastructureConstants {
     private InfrastructureConstants() {}
-
-    // ==================== GATEWAY PORTS ====================
-    /** Market data WebSocket port */
-    public static final int MARKET_GATEWAY_PORT = 8081;
-    /** Admin API HTTP port */
-    public static final int ADMIN_GATEWAY_PORT = 8082;
 
     // ==================== AERON BUFFER CONFIGURATION ====================
     /** Socket buffer size - must match cluster for optimal flow control (4MB) */
@@ -34,16 +23,6 @@ public final class InfrastructureConstants {
     public static final long LEADER_HEARTBEAT_TIMEOUT_NS = 1_000_000_000L;
     /** Session timeout - close stale sessions to allow reconnection (10s) */
     public static final long SESSION_TIMEOUT_NS = 10_000_000_000L;
-
-    // ==================== GATEWAY TIMING ====================
-    /**
-     * Protocol-level session keep-alive interval (AeronCluster.sendKeepAlive).
-     * Handled by the consensus module — never enters the Raft log.
-     * Must be well under SESSION_TIMEOUT_NS (10s); 1s gives 10x margin.
-     */
-    public static final long SESSION_KEEPALIVE_INTERVAL_MS = 1_000;
-    /** Minimum delay between reconnection attempts (ms) */
-    public static final long RECONNECT_COOLDOWN_MS = 500;
 
     // ==================== SETTLEMENT JOURNAL ====================
     // The settlement journal is a per-node, disk-backed second Aeron archive: a recorded
