@@ -374,11 +374,6 @@ public class AeronCluster {
      */
     private static void awaitDnsResolution(final String host)
     {
-        if (applyDnsDelay())
-        {
-            quietSleep(5000);
-        }
-
         final long endTime = SystemEpochClock.INSTANCE.time() + 60000;
         java.security.Security.setProperty("networkaddress.cache.ttl", "0");
 
@@ -424,18 +419,4 @@ public class AeronCluster {
             Thread.currentThread().interrupt();
         }
     }
-
-    /**
-     * Apply DNS delay
-     * @return true if DNS delay should be applied
-     */
-    private static boolean applyDnsDelay()
-    {
-        final String dnsDelay = System.getenv("DNS_DELAY");
-        if (null == dnsDelay || dnsDelay.isEmpty())
-        {
-            return false;
-        }
-        return Boolean.parseBoolean(dnsDelay);
-    }
-} 
+}
