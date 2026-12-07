@@ -7,6 +7,7 @@
  */
 package com.match.infrastructure.persistence;
 
+import com.match.infrastructure.ClusterMembership;
 import io.aeron.CommonContext;
 import io.aeron.archive.Archive;
 import io.aeron.archive.ArchiveThreadingMode;
@@ -33,7 +34,7 @@ import java.util.concurrent.TimeUnit;
  *
  * This node:
  * - Connects to the cluster leader as a non-voting observer
- * - Retrieves snapshots periodically (default 60s) WITHOUT pausing the cluster
+ * - Retrieves snapshots every BACKUP_INTERVAL_SEC WITHOUT pausing the cluster
  * - Replicates log entries after the snapshot for complete recovery
  * - Can be used to seed new nodes or recover from cluster failure
  *
@@ -48,19 +49,18 @@ import java.util.concurrent.TimeUnit;
  * writes a heartbeat JSON next to the backup data for the admin gateway's
  * backup-info freshness reporting.
  *
- * Environment variables:
+ * Environment variables, all required, read by {@link com.match.infrastructure.ClusterMembership}; a missing or
+ * malformed one exits 78 with one line naming it:
  * - CLUSTER_ADDRESSES: Comma-separated list of cluster member addresses
  * - BACKUP_HOST: This backup node's address
- * - CLUSTER_PORT_BASE: Base port for cluster (default 9000)
- * - BACKUP_INTERVAL_SEC: Interval between backup queries (default 60)
- * - BASE_DIR: Directory for backup data (default ./backup)
+ * - CLUSTER_PORT_BASE: Base port of the cluster
+ * - BASE_DIR: Directory for backup data (absolute)
+ * - BACKUP_INTERVAL_SEC: Interval between backup queries (1..86400)
  * - BACKUP_STALL_EXIT_SEC: halt the JVM when no backup progress (response,
- *   recording-log update, or live-log advance) for this long (default 300, 0 disables)
+ *   recording-log update, or live-log advance) for this long (0..86400, 0 disables)
  */
 public class ClusterBackupApp {
 
-    private static final long DEFAULT_BACKUP_INTERVAL_SEC = 60;
-    private static final long DEFAULT_STALL_EXIT_SEC = 300;
     private static final long WATCHDOG_TICK_MS = 5_000;
     static final String PROGRESS_FILE_NAME = "backup-progress.json";
 
@@ -74,13 +74,29 @@ public class ClusterBackupApp {
                         com.openexchange.cluster.auth.ClusterSessionClass.REPLICA);
         final ShutdownSignalBarrier barrier = new ShutdownSignalBarrier();
 
-        final String clusterAddresses = getClusterAddresses();
-        final String backupHost = getBackupHost();
-        final int portBase = getBasePort();
-        final long backupIntervalNs = getBackupIntervalNs();
-        final File baseDir = getBaseDir();
-
-        final List<String> hostAddresses = List.of(clusterAddresses.split(","));
+        final List<String> hostAddresses;
+        final String backupHost;
+        final int portBase;
+        final File baseDir;
+        final long backupIntervalNs;
+        final long stallExitSec;
+        try {
+            hostAddresses = ClusterMembership.hosts(System::getenv, System::getProperty);
+            backupHost = ClusterMembership.required(System::getenv, System::getProperty, "BACKUP_HOST", "backup.host",
+                    "this backup node's address");
+            portBase = ClusterMembership.portBase(System::getenv, System::getProperty);
+            baseDir = ClusterMembership.baseDir(System::getenv);
+            backupIntervalNs = TimeUnit.SECONDS.toNanos(ClusterMembership.integer(System::getenv, System::getProperty,
+                    "BACKUP_INTERVAL_SEC", "backup.interval.sec", "seconds between backup queries", 1, 86_400));
+            stallExitSec = ClusterMembership.integer(System::getenv, System::getProperty, "BACKUP_STALL_EXIT_SEC",
+                    "backup.stall.exit.sec", "seconds without backup progress before the process halts; 0 disables",
+                    0, 86_400);
+        } catch (final ClusterMembership.Refused refused) {
+            // a missing or malformed setting: exit 78, which the units never restart
+            System.err.println(refused.line());
+            System.exit(refused.exitCode());
+            return;
+        }
 
         // Wait for DNS resolution of all cluster hosts
         hostAddresses.forEach(ClusterBackupApp::awaitDnsResolution);
@@ -140,7 +156,7 @@ public class ClusterBackupApp {
             mediaDriver = MediaDriver.launch(mediaDriverContext);
             archive = Archive.launch(archiveContext);
             clusterBackup = ClusterBackup.launch(clusterBackupContext);
-            startWatchdog(baseDir, eventsListener, getStallExitSec());
+            startWatchdog(baseDir, eventsListener, stallExitSec);
             barrier.await();
         } catch (final Exception e) {
             System.err.println("FATAL: ClusterBackup failed: " + e.getMessage());
@@ -273,54 +289,6 @@ public class ClusterBackupApp {
         return sb.toString();
     }
 
-    private static String getClusterAddresses() {
-        String clusterAddresses = System.getenv("CLUSTER_ADDRESSES");
-        if (null == clusterAddresses || clusterAddresses.isEmpty()) {
-            clusterAddresses = System.getProperty("cluster.addresses", "localhost");
-        }
-        return clusterAddresses;
-    }
-
-    private static String getBackupHost() {
-        String backupHost = System.getenv("BACKUP_HOST");
-        if (null == backupHost || backupHost.isEmpty()) {
-            backupHost = System.getProperty("backup.host", "localhost");
-        }
-        return backupHost;
-    }
-
-    private static int getBasePort() {
-        String portBaseString = System.getenv("CLUSTER_PORT_BASE");
-        if (null == portBaseString || portBaseString.isEmpty()) {
-            portBaseString = System.getProperty("port.base", "9000");
-        }
-        return Integer.parseInt(portBaseString);
-    }
-
-    private static long getBackupIntervalNs() {
-        String intervalString = System.getenv("BACKUP_INTERVAL_SEC");
-        if (null == intervalString || intervalString.isEmpty()) {
-            intervalString = System.getProperty("backup.interval.sec", String.valueOf(DEFAULT_BACKUP_INTERVAL_SEC));
-        }
-        return TimeUnit.SECONDS.toNanos(Long.parseLong(intervalString));
-    }
-
-    private static File getBaseDir() {
-        final String baseDir = System.getenv("BASE_DIR");
-        if (null == baseDir || baseDir.isEmpty()) {
-            return new File(System.getProperty("user.dir"), "backup");
-        }
-        return new File(baseDir);
-    }
-
-    private static long getStallExitSec() {
-        String value = System.getenv("BACKUP_STALL_EXIT_SEC");
-        if (null == value || value.isEmpty()) {
-            value = System.getProperty("backup.stall.exit.sec", String.valueOf(DEFAULT_STALL_EXIT_SEC));
-        }
-        return Long.parseLong(value);
-    }
-
     /**
      * Wait for DNS resolution of the given host.
      */
@@ -331,8 +299,9 @@ public class ClusterBackupApp {
         boolean resolved = false;
         while (!resolved) {
             if (SystemEpochClock.INSTANCE.time() > endTime) {
+                // a fault a restart may clear (exit 1), not a refused setting (78)
                 System.err.println("FATAL: Cannot resolve DNS name " + host + ", exiting");
-                System.exit(-1);
+                System.exit(1);
             }
 
             try {

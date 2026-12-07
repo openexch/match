@@ -66,6 +66,7 @@ make update-goldens    # regenerate determinism goldens after an intentional out
 ```bash
 CLUSTER_NODE=0 \
 CLUSTER_ADDRESSES=host0,host1,host2 \
+CLUSTER_PORT_BASE=9000 \
 CLUSTER_TIME_UNIT=us \
 BASE_DIR=/var/lib/match/node0 \
 ME_AUTH_KEYS='<keyId>:<CLASS>:<secretHex>::users=*;...' \
@@ -74,7 +75,7 @@ java -jar match-cluster/target/match-cluster.jar
 
 The jar manifest carries the required `Add-Opens`, so a plain `java -jar` works. Aeron needs a writable `/dev/shm` and raised socket buffers (`sudo make tune-persist`, see `deploy/tuning/system-tuning.sh`).
 
-The backup agent runs from the same jar: `java -cp match-cluster/target/match-cluster.jar com.match.infrastructure.persistence.ClusterBackupApp`.
+The backup agent runs from the same jar: `java -cp match-cluster/target/match-cluster.jar com.match.infrastructure.persistence.ClusterBackupApp`. It requires `CLUSTER_ADDRESSES`, `CLUSTER_PORT_BASE`, `BASE_DIR`, `BACKUP_HOST`, `BACKUP_INTERVAL_SEC` (1..86400) and `BACKUP_STALL_EXIT_SEC` (0..86400, 0 disables); a missing or malformed one exits 78. The market gateway requires `CLUSTER_ADDRESSES`, `CLUSTER_PORT_BASE`, `EGRESS_HOST`, `EGRESS_PORT` and `GATEWAY_TYPE`, plus `MARKET_EDGE_MARKETS` and `MARKET_EDGE_BUNDLE_MS` when `MARKET_EDGE_URL` is set.
 
 ## Key configuration
 
@@ -82,11 +83,11 @@ All knobs are environment variables (most also accept a system property). The fu
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `CLUSTER_NODE` | `0` | Member id |
-| `CLUSTER_ADDRESSES` | `localhost` | Comma-separated member hosts |
+| `CLUSTER_NODE` | none, required | Member id (a non-negative integer naming a host in `CLUSTER_ADDRESSES`). Missing or malformed refuses the boot (exit 78) |
+| `CLUSTER_ADDRESSES` | none, required | Comma-separated member hosts, no empty entry (exit 78 otherwise) |
 | `CLUSTER_TIME_UNIT` | none, required | The cluster time unit: exactly `us`, cluster time in microseconds of the epoch (`ms`, any other spelling or an unset value refuse the boot with exit 78). It selects the consensus module's clock; the engine binds the unit the log reports (the snapshot, or the first term event) and a mismatch halts the member (exit 1, `[CLUSTER-TIME] log unit X != configured Y`). Same value on every member. `-Daeron.cluster.clock` must not be set |
-| `CLUSTER_PORT_BASE` | `9000` | Base port; per-member offsets come from cluster-kit `ClusterPorts` |
-| `BASE_DIR` | `<cwd>/node<N>` | Cluster data directory |
+| `CLUSTER_PORT_BASE` | none, required | Base port (1..65529); per-member offsets come from cluster-kit `ClusterPorts` (exit 78 otherwise) |
+| `BASE_DIR` | none, required | Cluster data directory, an absolute path (exit 78 otherwise) |
 | `METRICS_PORT` | computed: `CLUSTER_PORT_BASE + nodeId x CLUSTER_PORT_STRIDE + 6` | `/health`, `/ready`, Prometheus `/metrics`: the same on every host at stride 0. Optional; a value that disagrees with the computed port refuses the boot |
 | `TRANSPORT_CONSENSUS_TERM_LENGTH` | `1m` | The consensus channel's term. Without it the channel took the driver's term (16m): two publications and two images of 48 MB per member of three. A power of two in [64k, 1g]; anything else refuses the boot |
 | `ME_AUTH_KEYS` | unset (every session rejected) | Node key table: `keyId:CLASS:secretHex::users=*` entries joined by `;`. Classes: `GATEWAY`, `FORWARDER`, `ADMIN`, `REPLICA`. A malformed table stops the node at boot |

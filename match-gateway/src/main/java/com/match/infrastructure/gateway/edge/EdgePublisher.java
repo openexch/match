@@ -108,12 +108,18 @@ public final class EdgePublisher implements AutoCloseable {
     private volatile boolean closed;
     private long reconnectDelayMs = RECONNECT_MIN_MS;
 
-    /** Returns null (publisher disabled) unless MARKET_EDGE_URL is configured. */
+    /**
+     * Returns null (publisher disabled) unless MARKET_EDGE_URL is configured. With it, MARKET_EDGE_MARKETS and
+     * MARKET_EDGE_BUNDLE_MS are required: a missing or malformed one refuses the start
+     * ({@link com.match.infrastructure.ClusterMembership.Refused}, exit 78), it does not disable the publisher.
+     */
     public static EdgePublisher startOrNull(GatewayStateManager stateManager) {
         String url = System.getenv("MARKET_EDGE_URL");
         if (url == null || url.isBlank()) {
             return null;
         }
+        final int[] marketIds = markets(System::getenv);
+        final long bundleIntervalMs = bundleIntervalMs(System::getenv);
         try {
             refuseCredentialInUrl(url);
             String token = resolveToken();
@@ -128,7 +134,7 @@ public final class EdgePublisher implements AutoCloseable {
                 // not its message: it quotes the URL
                 throw new IllegalArgumentException("MARKET_EDGE_URL is not a valid URI");
             }
-            EdgePublisher publisher = new EdgePublisher(uri, token, stateManager);
+            EdgePublisher publisher = new EdgePublisher(uri, token, stateManager, marketIds, bundleIntervalMs);
             publisher.start();
             System.out.println("[EDGE] Publishing market data to " + url);
             return publisher;
@@ -193,21 +199,25 @@ public final class EdgePublisher implements AutoCloseable {
         return null;
     }
 
-    private EdgePublisher(URI uri, String token, GatewayStateManager stateManager) {
+    private EdgePublisher(URI uri, String token, GatewayStateManager stateManager, int[] marketIds,
+                          long bundleIntervalMs) {
         this.uri = uri;
         this.token = token;
         this.stateManager = stateManager;
-        this.marketIds = parseMarkets(System.getenv().getOrDefault("MARKET_EDGE_MARKETS", "1,2,3,4,5"));
-        this.bundleIntervalMs = Long.parseLong(System.getenv().getOrDefault("MARKET_EDGE_BUNDLE_MS", "5000"));
+        this.marketIds = marketIds;
+        this.bundleIntervalMs = bundleIntervalMs;
     }
 
-    private static int[] parseMarkets(String csv) {
-        String[] parts = csv.split(",");
-        int[] ids = new int[parts.length];
-        for (int i = 0; i < parts.length; i++) {
-            ids[i] = Integer.parseInt(parts[i].trim());
-        }
-        return ids;
+    /** {@code MARKET_EDGE_MARKETS}: the market ids whose cache bundles are published, required. */
+    static int[] markets(java.util.function.UnaryOperator<String> env) {
+        return com.match.infrastructure.ClusterMembership.ids(env, name -> null, "MARKET_EDGE_MARKETS", null,
+                "the market ids the edge publisher bundles, e.g. 1,2,3");
+    }
+
+    /** {@code MARKET_EDGE_BUNDLE_MS}: the cache bundle interval, required, 100..3600000. */
+    static long bundleIntervalMs(java.util.function.UnaryOperator<String> env) {
+        return com.match.infrastructure.ClusterMembership.integer(env, name -> null, "MARKET_EDGE_BUNDLE_MS", null,
+                "milliseconds between the edge publisher's cache bundles", 100, 3_600_000);
     }
 
     private void start() {

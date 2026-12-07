@@ -87,7 +87,7 @@ public class GatewayHttpHandlerTest {
 
     /** AeronGateway stub reporting fixed bridge signals — never touches a real cluster. */
     private static AeronGateway stubGateway(boolean connected, long egressAgeMs) {
-        return new AeronGateway() {
+        return new AeronGateway("0=127.0.0.1:9002", "aeron:udp?endpoint=127.0.0.1:9091", "test") {
             @Override public boolean isConnected() { return connected; }
             @Override public long getEgressAgeMs() { return egressAgeMs; }
         };

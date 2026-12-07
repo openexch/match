@@ -22,7 +22,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static com.match.infrastructure.InfrastructureConstants.SESSION_TIMEOUT_NS;
-import static java.lang.Integer.parseInt;
 
 public class AeronCluster {
     private static final Logger log = Logger.getLogger(AeronCluster.class);
@@ -63,6 +62,11 @@ public class AeronCluster {
                 // reason and manual step. Nothing on disk was changed.
                 lifecycle.fatal(refused.exitCode(), refused.line());
             }
+            if (t instanceof com.match.infrastructure.ClusterMembership.Refused refused) {
+                // CLUSTER_NODE / CLUSTER_ADDRESSES / CLUSTER_PORT_BASE / BASE_DIR missing, ambiguous or malformed:
+                // exit 78, never restarted
+                lifecycle.fatal(refused.exitCode(), refused.line());
+            }
             if (t instanceof com.openexchange.cluster.time.ClusterTimeUnitSetting.Refused refused) {
                 // CLUSTER_TIME_UNIT absent, misspelled or unsupported, or -Daeron.cluster.clock set: exit 78, which
                 // the units never restart; the recovery is to set it to the profile's unit.
@@ -80,11 +84,12 @@ public class AeronCluster {
     }
 
     private static void run(final EngineLifecycle lifecycle) {
-        final int portBase = getBasePort();
-        final int nodeId = getClusterNode();
-        final String hosts = getClusterAddresses();
-
-        final List<String> hostAddresses = List.of(hosts.split(","));
+        // The four boot settings, read once and strictly: a missing or malformed one exits 78 before anything exists
+        final com.match.infrastructure.ClusterMembership membership =
+                com.match.infrastructure.ClusterMembership.fromEnvironment();
+        final int portBase = membership.portBase();
+        final int nodeId = membership.nodeId();
+        final List<String> hostAddresses = membership.hosts();
         final AppClusteredService appService = new AppClusteredService();
         final ClusterConfig clusterConfig = ClusterConfig.create(nodeId, hostAddresses, hostAddresses, portBase,
                 appService);
@@ -103,7 +108,7 @@ public class AeronCluster {
         // refuses the start here, before anything is launched.
         com.match.infrastructure.journal.MatchJournalProfiles.checkBoot(journalRuntime != null);
 
-        clusterConfig.baseDir(getBaseDir(nodeId));
+        clusterConfig.baseDir(membership.baseDir());
         // RETENTION_OFFBOX=off with an off-box watermark file in the cluster directory refuses the start (the
         // lifecycle prints the line and exits 1): a setting that was lost must not turn a bounded purge into an
         // unbounded one.
@@ -363,64 +368,6 @@ public class AeronCluster {
         return launched;
     }
 
-    /***
-     * Get the base directory for the cluster configuration
-     * @param nodeId node id
-     * @return base directory
-     */
-    private static File getBaseDir(final int nodeId)
-    {
-        final String baseDir = System.getenv("BASE_DIR");
-        if (null == baseDir || baseDir.isEmpty())
-        {
-            return new File(System.getProperty("user.dir"), "node" + nodeId);
-        }
-
-        return new File(baseDir);
-    }
-
-    /**
-     * Read the cluster addresses from the environment variable CLUSTER_ADDRESSES or the
-     * system property cluster. Addresses
-     * @return cluster addresses
-     */
-    private static String getClusterAddresses()
-    {
-        String clusterAddresses = System.getenv("CLUSTER_ADDRESSES");
-        if (null == clusterAddresses || clusterAddresses.isEmpty())
-        {
-            clusterAddresses = System.getProperty("cluster.addresses", "localhost");
-        }
-        return clusterAddresses;
-    }
-
-    /**
-     * Get the cluster node id
-     * @return cluster node id, default 0
-     */
-    private static int getClusterNode()
-    {
-        String clusterNode = System.getenv("CLUSTER_NODE");
-        if (null == clusterNode || clusterNode.isEmpty())
-        {
-            clusterNode = System.getProperty("node.id", "0");
-        }
-        return parseInt(clusterNode);
-    }
-
-    /**
-     * Get the base port for the cluster configuration
-     * @return base port, default 9000
-     */
-    private static int getBasePort()
-    {
-        String portBaseString = System.getenv("CLUSTER_PORT_BASE");
-        if (null == portBaseString || portBaseString.isEmpty())
-        {
-            portBaseString = System.getProperty("port.base", "9000");
-        }
-        return parseInt(portBaseString);
-    }
     /**
      * Await DNS resolution of the given host. Under Kubernetes, this can take a while.
      * @param host of the node to resolve

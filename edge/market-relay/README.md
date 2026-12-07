@@ -2,7 +2,8 @@
 
 Edge fan-out for the public market-data WebSocket. The match gateway
 publishes each frame ONCE over an outbound WebSocket (`EdgePublisher`,
-enabled by `MARKET_EDGE_URL` + `MARKET_EDGE_TOKEN(_FILE)`); a Cloudflare
+enabled by `MARKET_EDGE_URL` + `MARKET_EDGE_TOKEN(_FILE)`, which then
+requires `MARKET_EDGE_MARKETS` and `MARKET_EDGE_BUNDLE_MS`); a Cloudflare
 Durable Object caches subscribe-time state and rebroadcasts to every
 viewer at the edge. Origin upload stays O(1) in viewer count.
 

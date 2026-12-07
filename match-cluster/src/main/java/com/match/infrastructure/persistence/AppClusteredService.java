@@ -1107,16 +1107,12 @@ public class AppClusteredService implements ClusteredService {
      * base, the member id and the stride (the same port on every host at the default stride).
      */
     private void startMetricsServer() {
-        // cluster.memberId() is -1 during onStart (not yet joined) — use the
-        // CLUSTER_NODE env / node.id prop, exactly like AeronCluster bootstrap.
-        int nodeId;
-        try {
-            String envNode = System.getenv("CLUSTER_NODE");
-            nodeId = Integer.parseInt(envNode != null ? envNode : System.getProperty("node.id", "0"));
-        } catch (NumberFormatException e) {
-            nodeId = 0;
+        // cluster.memberId() is -1 during onStart (not yet joined): the id is the one the launcher read
+        // (ClusterMembership) and ClusterConfig.create handed over. Without it no port was handed over either,
+        // and the endpoint below is not started.
+        if (configuredMemberId >= 0) {
+            nodeMetrics.setMemberId(configuredMemberId);
         }
-        nodeMetrics.setMemberId(nodeId);
         nodeMetrics.setRole(cluster.role().code());
         isLeader = cluster.role() == Cluster.Role.LEADER;
         try {
