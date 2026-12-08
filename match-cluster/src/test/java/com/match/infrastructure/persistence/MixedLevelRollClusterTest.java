@@ -18,6 +18,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 /**
  * S4 T4 (match, embedded driver, in-process rig): three real members roll from level N-1 to N by the R-B4 walk.
@@ -70,7 +71,9 @@ public class MixedLevelRollClusterTest {
         for (int i = 0; i < n; i++) {
             final long id = nextId++;
             sent.add(id);
-            assertTrue(MeClusterHarness.offer(forwarder, order(id), 10_000) > 0);
+            if (offer(forwarder, order(id), 10_000) <= 0) {
+                fail("the forwarder's offer of order " + id + " took no position in 10 s" + diagnosis(h, forwarder));
+            }
         }
     }
 
@@ -86,14 +89,98 @@ public class MixedLevelRollClusterTest {
         final long deadline = System.currentTimeMillis() + 60_000;
         while (!MeClusterHarness.await(forwarder, () -> withoutOutcome(h).isEmpty(), 2_000)) {
             final List<Long> missing = withoutOutcome(h);
-            assertTrue("every order has an outcome; none yet for " + missing, System.currentTimeMillis() < deadline);
+            if (System.currentTimeMillis() >= deadline) {
+                fail("every order has an outcome; none yet for " + missing + diagnosis(h, forwarder));
+            }
             System.err.println("[T4] resending " + missing + " (no outcome yet)");
             resent.addAll(missing);
             for (final long id : missing) {
-                assertTrue(MeClusterHarness.offer(forwarder, order(id), 10_000) > 0);
+                if (offer(forwarder, order(id), 10_000) <= 0) {
+                    fail("the forwarder's offer of order " + id + " took no position in 10 s"
+                            + diagnosis(h, forwarder));
+                }
             }
         }
-        assertTrue(h.awaitQuiescence(forwarder, 30_000));
+        if (!h.awaitQuiescence(forwarder, 30_000)) {
+            fail("the cluster did not go quiet" + diagnosis(h, forwarder));
+        }
+    }
+
+    /** The result of the forwarder's last {@code offer}: a position, or Aeron's negative publication code. */
+    private long lastOffer = Long.MIN_VALUE;
+
+    /** {@link MeClusterHarness#offer}, keeping the last result code for {@link #diagnosis}. */
+    private long offer(final AeronCluster client, final byte[] frame, final long timeoutMs) {
+        final org.agrona.concurrent.UnsafeBuffer b = new org.agrona.concurrent.UnsafeBuffer(frame);
+        final long deadline = System.currentTimeMillis() + timeoutMs;
+        final org.agrona.concurrent.BackoffIdleStrategy idle = new org.agrona.concurrent.BackoffIdleStrategy();
+        while (System.currentTimeMillis() < deadline) {
+            lastOffer = client.offer(b, 0, frame.length);
+            if (lastOffer > 0) {
+                return lastOffer;
+            }
+            client.pollEgress();
+            idle.idle();
+        }
+        return -1;
+    }
+
+    private static String offerCode(final long result) {
+        if (result == Long.MIN_VALUE) {
+            return "none";
+        }
+        if (result > 0) {
+            return "position " + result;
+        }
+        if (result == io.aeron.Publication.NOT_CONNECTED) {
+            return "NOT_CONNECTED";
+        }
+        if (result == io.aeron.Publication.BACK_PRESSURED) {
+            return "BACK_PRESSURED";
+        }
+        if (result == io.aeron.Publication.ADMIN_ACTION) {
+            return "ADMIN_ACTION";
+        }
+        if (result == io.aeron.Publication.CLOSED) {
+            return "CLOSED";
+        }
+        if (result == io.aeron.Publication.MAX_POSITION_EXCEEDED) {
+            return "MAX_POSITION_EXCEEDED";
+        }
+        return "code " + result;
+    }
+
+    /**
+     * What the forwarder believes (its leader, session, closed or not, the last offer's result) and what each member
+     * is (role, leadership term, election state, commit position): printed on a settle failure.
+     */
+    private String diagnosis(final MeClusterHarness h, final AeronCluster forwarder) {
+        final StringBuilder sb = new StringBuilder("\n[T4] diagnosis: forwarder leaderMemberId=")
+                .append(forwarder.leaderMemberId()).append(" leadershipTermId=").append(forwarder.leadershipTermId())
+                .append(" clusterSessionId=").append(forwarder.clusterSessionId())
+                .append(" isClosed=").append(forwarder.isClosed())
+                .append(" ingressConnected=").append(forwarder.ingressPublication() != null
+                        && forwarder.ingressPublication().isConnected())
+                .append(" lastOffer=").append(offerCode(lastOffer));
+        for (final MeClusterHarness.Member m : h.members) {
+            sb.append("\n[T4]   member ").append(m.id).append(" level ").append(levels[m.id]);
+            if (!m.live) {
+                sb.append(" closed");
+                continue;
+            }
+            try {
+                final io.aeron.cluster.ConsensusModule.Context cm = m.cfg.consensusModuleContext();
+                sb.append(" role ").append(m.role())
+                        .append(" term ").append(cm.leadershipTermIdCounter().get())
+                        .append(" election ").append(io.aeron.cluster.ElectionState.get(cm.electionStateCounter()))
+                        .append(" commit ").append(cm.commitPositionCounter().get());
+            } catch (final RuntimeException e) {
+                sb.append(" unreadable: ").append(e);
+            }
+        }
+        final String text = sb.toString();
+        System.err.println(text);
+        return text;
     }
 
     private void assertEveryOrderApplied(final MeClusterHarness h, final AeronCluster client) {
