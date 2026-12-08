@@ -71,7 +71,7 @@ java -jar match-cluster/target/match-cluster.jar
 
 The jar manifest carries the required `Add-Opens`, so a plain `java -jar` works. Aeron needs a writable `/dev/shm` and raised socket buffers (`sudo make tune-persist`, see `deploy/tuning/system-tuning.sh`).
 
-The backup agent runs from the same jar: `java -cp match-cluster/target/match-cluster.jar com.match.infrastructure.persistence.ClusterBackupApp`. It requires `CLUSTER_ADDRESSES`, `CLUSTER_PORT_BASE`, `BASE_DIR`, `BACKUP_HOST`, `BACKUP_INTERVAL_SEC` (1..86400) and `BACKUP_STALL_EXIT_SEC` (0..86400, 0 disables); a missing or malformed one exits 78.
+The backup agent runs from the same jar: `java -cp match-cluster/target/match-cluster.jar com.match.infrastructure.persistence.ClusterBackupApp`. It requires `CLUSTER_ADDRESSES`, `CLUSTER_PORT_BASE`, `CLUSTER_PORT_STRIDE`, `BASE_DIR`, `BACKUP_HOST`, `BACKUP_INTERVAL_SEC` (1..86400) and `BACKUP_STALL_EXIT_SEC` (0..86400, 0 disables); a missing or malformed one exits 78.
 
 ## Key configuration
 
@@ -83,6 +83,7 @@ All knobs are environment variables (most also accept a system property). The fu
 | `CLUSTER_ADDRESSES` | none, required | Comma-separated member hosts, no empty entry (exit 78 otherwise) |
 | `CLUSTER_TIME_UNIT` | none, required | The cluster time unit: exactly `us`, cluster time in microseconds of the epoch (`ms`, any other spelling or an unset value refuse the boot with exit 78). It selects the consensus module's clock; the engine binds the unit the log reports (the snapshot, or the first term event) and a mismatch halts the member (exit 1, `[CLUSTER-TIME] log unit X != configured Y`). Same value on every member. `-Daeron.cluster.clock` must not be set |
 | `CLUSTER_PORT_BASE` | none, required | Base port (1..65529); per-member offsets come from cluster-kit `ClusterPorts` (exit 78 otherwise) |
+| `CLUSTER_PORT_STRIDE` | none, required | Ports between two members' blocks: `0` when each member has its own host (every host on the same ports), `100` when members share a host. Unset or malformed refuses the boot (exit 78) |
 | `BASE_DIR` | none, required | Cluster data directory, an absolute path (exit 78 otherwise) |
 | `METRICS_PORT` | computed: `CLUSTER_PORT_BASE + nodeId x CLUSTER_PORT_STRIDE + 6` | `/health`, `/ready`, Prometheus `/metrics`: the same on every host at stride 0. Optional; a value that disagrees with the computed port refuses the boot |
 | `TRANSPORT_CONSENSUS_TERM_LENGTH` | `1m` | The consensus channel's term. Without it the channel took the driver's term (16m): two publications and two images of 48 MB per member of three. A power of two in [64k, 1g]; anything else refuses the boot |
@@ -99,6 +100,18 @@ All knobs are environment variables (most also accept a system property). The fu
 
 Invalid values are refused at startup rather than silently defaulted.
 
+### Process lifecycle
+
+The node's lifecycle is cluster-kit's `EngineLifecycle.installMember`, the first thing the process does. Every setting it reads is required, with no default: unset, malformed or out of range refuses the boot with exit 78 and one line, `[LIFECYCLE] REFUSED <reason>`, before anything is registered or written. That covers the settings below, `CLUSTER_PORT_STRIDE`, the rejoin, leader-elect and catch-up settings and the retention floor's settings under "Log retention and catch-up". The deploy value is what `deploy/env/cluster.env.example` sets.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `ENGINE_SHUTDOWN_TIMEOUT_MS` | none, required (deploy `4000`) | bound on the close after SIGTERM |
+| `ENGINE_FATAL_EXIT_GRACE_MS` | none, required (deploy `5000`) | bound on the close after a fatal fault before the process halts |
+| `TRANSPORT_EXTERNAL_DRIVER_TIMEOUT_MS` | none, required (deploy `30000`) | how long an external-driver node waits for its media driver |
+| `ENGINE_QUORUM_WAIT_MS` | none, required (deploy `120000`) | a node that sees no leader this long after its consensus module started exits 1 |
+| `ENGINE_REJOIN_WAIT_MS` | none, required (deploy `60000`) | a node that knew a leader and has none this long while a quorum is reachable exits 1 for a supervised restart; must exceed `ENGINE_REJOIN_PEER_WINDOW_MS` |
+
 ### Archive boot: record checksums, tail repair, host restart
 
 Every archive a member launches, the cluster archive and the settlement journal archive, passes cluster-kit's `ArchiveBoot` before any launch: CRC-32C record checksums, the profile's file sync level, an exclusive lock on the directory, the repair of a torn tail after a hard stop, and after a host restart (another kernel boot id) a check of the newest segments. A shape it cannot explain refuses the boot with exit 78 and one line, `[ARCHIVE-TAIL] REFUSED reason=<NAME> ... step=<manual step>`; no refused boot changes a file. Archive directories written by an earlier build have no format marker and are refused (`ARCHIVE_NO_CHECKSUM_MARKER`): such a member starts from an empty directory. The JVM needs `--add-opens java.base/java.util.zip=ALL-UNNAMED` (the launcher passes it).
@@ -114,24 +127,24 @@ At level 0 a member whose host restarted cuts its log at the first lost write, r
 
 ### Log retention and catch-up
 
-The pruner and the cluster watchdogs come from cluster-kit; the engine arms them on every node in both driver modes, with no setting of its own. A value outside its range refuses the boot. The retention floor applies when `SNAPSHOT_PRUNE_ENABLED` is on (the default). Details in cluster-kit's README ("Log retention and a member that was away", "Rejoin and peer reachability").
+The pruner and the cluster watchdogs come from cluster-kit; the engine arms them on every node in both driver modes, with no setting of its own. Every setting below is required (no default): unset, malformed or out of range refuses the boot with exit 78 (see "Process lifecycle"). The retention floor applies when `SNAPSHOT_PRUNE_ENABLED` is on (the default). Details in cluster-kit's README ("Log retention and a member that was away", "Rejoin and peer reachability").
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `RETENTION_FLOOR` | `apply` | `apply`: a member never purges log that another member may still need (the leader holds its purge at the lowest member position, a follower at the leader's log start). `report` only logs the floor |
-| `RETENTION_MEMBER_WAIT_MS` | `1800000` | how long the floor waits for a member that does not move before the purge goes on without it (1000..604800000) |
-| `RETENTION_MEMBER_WAIT_BYTES` | `2147483648` | how far behind the newest snapshot a member may fall before the floor stops waiting for it (1048576..1099511627776) |
-| `RETENTION_PROBE_TIMEOUT_MS` | `5000` | bound on one read of the leader's log start from the leader's archive (100..60000) |
-| `RETENTION_RECHECK_MAX_MS` | `60000` | longest wait between re-checks of a retention floor that stopped the last purge pass; a floor that rose is purged behind at once, without a new snapshot (1000..3600000) |
-| `RETENTION_OFFBOX` | `off` | `required`: the purge never passes this member's off-box watermark (the position up to which the log is durably stored off the cluster's hosts), and a watermark that is missing, invalid, from another cluster or above the commit position holds the whole log until a correct one is set or an operator releases it. `report`: evaluated, logged and exported, not applied. `off` with a watermark file present refuses the start |
-| `RETENTION_OFFBOX_ALARM_BYTES` | `2147483648` | log bytes held for the off-box copy above which every purge pass prints a CRITICAL line; an alarm, not a limit (1048576..1099511627776) |
-| `RETENTION_OFFBOX_STALE_MS` | `3600000` | age of the watermark file above which every purge pass prints a CRITICAL line; it does not change the floor (1000..604800000) |
-| `ENGINE_CATCHUP_REFUSALS` | `3` | failed catch-up attempts in a row after which a member reads the leader's log start; a member below it exits 1 (1..1000) |
-| `ENGINE_CATCHUP_REFUSAL_WAIT_MS` | `30000` | the time bound next to the count: catch-up failing this long triggers the same check (1000..3600000) |
-| `ENGINE_REJOIN_PEER_WINDOW_MS` | `10000` | how long a gap in the evidence of a reachable quorum is bridged before the rejoin watchdog's clock is cleared (1000..600000); keep it at or above the driver's publication connection timeout. `ENGINE_REJOIN_WAIT_MS` must exceed it or the boot refuses |
-| `ENGINE_LEADER_ELECT_WAIT_MS` | `300000` | how long a leader elect may stay in LEADER_LOG_REPLICATION or LEADER_READY (Aeron gives these no timeout) while a quorum of members is reachable before it exits 1 for a supervised restart (10000..3600000); must exceed `ENGINE_REJOIN_PEER_WINDOW_MS` |
-| `ENGINE_REJOIN_PROBE_TERM_LENGTH` | `65536` | term length in bytes of the rejoin watchdog's idle peer probe publications, opened sparse on their own term instead of the consensus channel's (a power of two, 65536..1073741824) |
-| `ENGINE_REJOIN_PROBE_STREAM_ID` | `4306` | stream id of the rejoin watchdog's participation subscription on each member's own consensus endpoint, opened once the consensus module runs; the peer probes publish to it, so a member still loading its snapshot reads unreachable to its peers (1..2147483647, must differ from the consensus stream id; use the same value on every member) |
+| `RETENTION_FLOOR` | none, required (deploy `apply`) | `apply`: a member never purges log that another member may still need (the leader holds its purge at the lowest member position, a follower at the leader's log start). `report` only logs the floor |
+| `RETENTION_MEMBER_WAIT_MS` | none, required (deploy `1800000`) | how long the floor waits for a member that does not move before the purge goes on without it (1000..604800000) |
+| `RETENTION_MEMBER_WAIT_BYTES` | none, required (deploy `2147483648`) | how far behind the newest snapshot a member may fall before the floor stops waiting for it (1048576..1099511627776) |
+| `RETENTION_PROBE_TIMEOUT_MS` | none, required (deploy `5000`) | bound on one read of the leader's log start from the leader's archive (100..60000) |
+| `RETENTION_RECHECK_MAX_MS` | none, required (deploy `60000`) | longest wait between re-checks of a retention floor that stopped the last purge pass; a floor that rose is purged behind at once, without a new snapshot (1000..3600000) |
+| `RETENTION_OFFBOX` | none, required (deploy `off`) | `required`: the purge never passes this member's off-box watermark (the position up to which the log is durably stored off the cluster's hosts), and a watermark that is missing, invalid, from another cluster or above the commit position holds the whole log until a correct one is set or an operator releases it. `report`: evaluated, logged and exported, not applied. `off` with a watermark file present refuses the start |
+| `RETENTION_OFFBOX_ALARM_BYTES` | none, required (deploy `2147483648`) | log bytes held for the off-box copy above which every purge pass prints a CRITICAL line; an alarm, not a limit (1048576..1099511627776) |
+| `RETENTION_OFFBOX_STALE_MS` | none, required (deploy `3600000`) | age of the watermark file above which every purge pass prints a CRITICAL line; it does not change the floor (1000..604800000) |
+| `ENGINE_CATCHUP_REFUSALS` | none, required (deploy `3`) | failed catch-up attempts in a row after which a member reads the leader's log start; a member below it exits 1 (1..1000) |
+| `ENGINE_CATCHUP_REFUSAL_WAIT_MS` | none, required (deploy `30000`) | the time bound next to the count: catch-up failing this long triggers the same check (1000..3600000) |
+| `ENGINE_REJOIN_PEER_WINDOW_MS` | none, required (deploy `10000`) | how long a gap in the evidence of a reachable quorum is bridged before the rejoin watchdog's clock is cleared (1000..600000); keep it at or above the driver's publication connection timeout. `ENGINE_REJOIN_WAIT_MS` must exceed it or the boot refuses |
+| `ENGINE_LEADER_ELECT_WAIT_MS` | none, required (deploy `300000`) | how long a leader elect may stay in LEADER_LOG_REPLICATION or LEADER_READY (Aeron gives these no timeout) while a quorum of members is reachable before it exits 1 for a supervised restart (10000..3600000); must exceed `ENGINE_REJOIN_PEER_WINDOW_MS` |
+| `ENGINE_REJOIN_PROBE_TERM_LENGTH` | none, required (deploy `65536`) | term length in bytes of the rejoin watchdog's idle peer probe publications, opened sparse on their own term instead of the consensus channel's (a power of two, 65536..1073741824) |
+| `ENGINE_REJOIN_PROBE_STREAM_ID` | none, required (deploy `4306`) | stream id of the rejoin watchdog's participation subscription on each member's own consensus endpoint, opened once the consensus module runs; the peer probes publish to it, so a member still loading its snapshot reads unreachable to its peers (1..2147483647, must differ from the consensus stream id; use the same value on every member) |
 
 #### A copy off the cluster's hosts (`RETENTION_OFFBOX`)
 
@@ -149,17 +162,19 @@ Turn it on only when every member runs a build that knows the setting: write the
 
 Each member purges its own ME journal recordings, below what every registered reader has applied. The code is cluster-kit's journal retention (`journal.JournalRetention`, the same class the core runs for its journals); it runs inside the member on its own thread (`journal-retention`) with its own session on the journal archive. Outside processes only deliver the readers' cursors. The journal's name in settings, reader files and metrics is `settlement`.
 
+The journal has two readers: `ct-bridge`, the settlement bridge that feeds every record to the core (its cursor is the lowest applied journal seq over the core members, `core_feed_cursor`, since the bridges keep no cursor of their own), and `oe-marketdata`, the public market data writer (`md_journal_seq`). Each cursor reaches every member through the reader tool below. `ct-bridge` is the one the money path depends on: any mode but `off` must list it among the required readers.
+
 | Variable | Default | Description |
 |---|---|---|
-| `JOURNAL_RETENTION_SETTLEMENT` | `off` | `off`: nothing of the journal is ever purged. `report`: evaluated, logged and exported, nothing purged. `readers`: the member purges behind its registered readers. Anything but `off` on a member with `SETTLEMENT_JOURNAL_ENABLED` unset refuses the start |
-| `JOURNAL_RETENTION_REQUIRED_READERS_SETTLEMENT` | empty | reader names, separated by commas, that must have a valid file; one that has none holds the journal |
-| `JOURNAL_RETENTION_POLL_MS` | `60000` | interval between two passes (1000..3600000) |
-| `JOURNAL_RETENTION_PASS_TIMEOUT_MS` | `10000` | budget of one pass (1000..600000) |
-| `JOURNAL_RETENTION_ALARM_BYTES` | `2147483648` | journal bytes a member holds above which every pass prints a CRITICAL line; an alarm, not a limit (1048576..1099511627776) |
-| `JOURNAL_RETENTION_STALE_MS` | `3600000` | age of the oldest reader file above which every pass prints a CRITICAL line; it does not change the bound (1000..604800000) |
+| `JOURNAL_RETENTION_SETTLEMENT` | none, required (deploy `off`) | `off`: nothing of the journal is ever purged. `report`: evaluated, logged and exported, nothing purged. `readers`: the member purges behind its registered readers. Anything but `off` on a member with `SETTLEMENT_JOURNAL_ENABLED` unset refuses the start |
+| `JOURNAL_RETENTION_REQUIRED_READERS_SETTLEMENT` | none, required (deploy `ct-bridge,oe-marketdata`) | reader names, separated by commas, that must have a valid file; one that has none holds the journal. `none` names no reader and is accepted only with `off`: the journal carries the fills the core settles, so any other mode needs a set that includes `ct-bridge` (the settlement bridge's reader), or the start is refused with exit 78 (`[JOURNAL-RETENTION] REFUSED ...`). An empty value is refused |
+| `JOURNAL_RETENTION_POLL_MS` | none, required (deploy `60000`) | interval between two passes (1000..3600000) |
+| `JOURNAL_RETENTION_PASS_TIMEOUT_MS` | none, required (deploy `10000`) | budget of one pass (1000..600000) |
+| `JOURNAL_RETENTION_ALARM_BYTES` | none, required (deploy `2147483648`) | journal bytes a member holds above which every pass prints a CRITICAL line; an alarm, not a limit (1048576..1099511627776) |
+| `JOURNAL_RETENTION_STALE_MS` | none, required (deploy `3600000`) | age of the oldest reader file above which every pass prints a CRITICAL line; it does not change the bound (1000..604800000) |
 | `TRANSPORT_JOURNAL_SEGMENT_LENGTH` | `64m` | segment file length of the journal archive: the unit of what a purge deletes. A power of two in 64k..1g, not below `TRANSPORT_JOURNAL_TERM_LENGTH` |
 
-A bad value refuses the start. A reader is registered, and its cursor delivered, by a command run on the member's host against that member's cluster directory; this jar carries it:
+A missing or bad value refuses the start with exit 78, before anything is launched. A reader is registered, and its cursor delivered, by a command run on the member's host against that member's cluster directory; this jar carries it:
 
 ```
 java -cp match-cluster.jar com.openexchange.cluster.journal.JournalReaderTool set --cluster-dir <clusterDir> --engine match --cluster-id <n> --genesis-id <g> --journal settlement --reader <name> --applied-journal-seq <s> --source <name>

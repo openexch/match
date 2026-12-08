@@ -44,7 +44,7 @@ public class MeOffBoxRetentionClusterTest {
 
     @After
     public void restore() {
-        System.clearProperty("retention.recheck.max.ms");
+        com.match.KitTestSettings.restore("retention.recheck.max.ms");
         System.setProperty("snapshot.log.bytes", "0");
         System.setProperty("snapshot.prune.enabled", "false");
     }

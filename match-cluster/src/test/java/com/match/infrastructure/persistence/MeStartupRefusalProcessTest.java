@@ -310,7 +310,10 @@ public class MeStartupRefusalProcessTest {
         env.keySet().removeIf(k -> k.startsWith("SETTLEMENT_JOURNAL_") || k.startsWith("SNAPSHOT_")
                 || k.startsWith("TRANSPORT_") || k.startsWith("CLUSTER_") || k.startsWith("MATCH_")
                 || k.startsWith("ENGINE_") || k.equals("BASE_DIR") || k.equals("METRICS_PORT")
-                || k.equals("AERON_DIR") || k.equals("ME_AUTH_CREDENTIAL"));
+                || k.equals("AERON_DIR") || k.equals("ME_AUTH_CREDENTIAL") || k.startsWith("RETENTION_")
+                || k.startsWith("JOURNAL_RETENTION_"));
+        // the kit settings a member requires, at the deploy values; the rig's and the row's own over them
+        env.putAll(com.match.KitTestSettings.childEnv());
         env.put("ME_AUTH_KEYS", TestAuth.KEYS);
         env.put("CLUSTER_NODE", Integer.toString(node));
         env.put("CLUSTER_TIME_UNIT", "us");

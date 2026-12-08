@@ -858,14 +858,14 @@ public class AppClusteredService implements ClusteredService {
                         clusterId,
                         readiness::ready)
                         // The retention floor: the purge never passes a position another
-                        // member may still need (RETENTION_FLOOR, default apply; report
+                        // member may still need (RETENTION_FLOOR, required: apply; report
                         // only logs it).
                         .reportWatermark(
                                 com.openexchange.cluster.ClusterMemberPositions.from(
                                         cluster.aeron(), cluster.context()),
                                 () -> isLeader)
                         // The off-box bound: one more minimum on top of the retention floor (RETENTION_OFFBOX,
-                        // default off: no bound). Under required it needs a recorded genesis id (a config).
+                        // required; off: no bound). Under required it needs a recorded genesis id (a config).
                         .offBoxWatermark(offBoxWatermark(cluster.context().clusterDir(), clusterId));
                 logPruner.start();
             } else {
@@ -906,8 +906,9 @@ public class AppClusteredService implements ClusteredService {
                             journalArchive.get(),
                             com.openexchange.cluster.journal.JournalReaders.ENGINE_MATCH, clusterId,
                             () -> publishedGenesisId,
-                            com.openexchange.cluster.journal.JournalRetention.Settings.fromEnv(
-                                    com.match.infrastructure.journal.MatchJournalProfiles.SETTLEMENT_NAME),
+                            // the same check as the boot's (the money reader rule included): a refusal here
+                            // starts no agent, so nothing is purged
+                            com.match.infrastructure.journal.MatchJournalProfiles.checkBoot(true),
                             com.match.infrastructure.journal.MatchJournalProfiles.ALL)
                             .offBox(offBoxMode, () -> {
                                 final int counterId = io.aeron.cluster.service.ClusterCounters.find(counters,
@@ -1006,8 +1007,21 @@ public class AppClusteredService implements ClusteredService {
                         com.openexchange.cluster.OffBoxWatermark.ENGINE_MATCH, clusterId, genesis)
                 : new com.openexchange.cluster.OffBoxWatermark(clusterDir,
                         com.openexchange.cluster.OffBoxWatermark.ENGINE_MATCH, clusterId, genesis, offBoxModeOverride,
-                        com.openexchange.cluster.OffBoxWatermark.DEFAULT_ALARM_BYTES,
-                        com.openexchange.cluster.OffBoxWatermark.DEFAULT_STALE_MS);
+                        offBoxSetting(com.openexchange.cluster.OffBoxWatermark.ALARM_BYTES_ENV,
+                                com.openexchange.cluster.OffBoxWatermark.ALARM_BYTES_PROP, "the off-box alarm bytes",
+                                com.openexchange.cluster.OffBoxWatermark.MIN_ALARM_BYTES,
+                                com.openexchange.cluster.OffBoxWatermark.MAX_ALARM_BYTES),
+                        offBoxSetting(com.openexchange.cluster.OffBoxWatermark.STALE_MS_ENV,
+                                com.openexchange.cluster.OffBoxWatermark.STALE_MS_PROP, "the off-box stale bound in ms",
+                                com.openexchange.cluster.OffBoxWatermark.MIN_STALE_MS,
+                                com.openexchange.cluster.OffBoxWatermark.MAX_STALE_MS));
+    }
+
+    /** A required off-box bound for the mode seam above: the names and range the kit reads; no default. */
+    private static long offBoxSetting(final String env, final String prop, final String what, final long min,
+                                      final long max) {
+        return com.match.infrastructure.ClusterMembership.integer(System::getenv, System::getProperty, env, prop,
+                what, min, max);
     }
 
     // ==================== config status file ====================
@@ -1103,7 +1117,7 @@ public class AppClusteredService implements ClusteredService {
 
     /**
      * match#33: node /health, /ready and /metrics on the port {@code ClusterConfig.create} computed from the port
-     * base, the member id and the stride (the same port on every host at the default stride).
+     * base, the member id and the stride (the same port on every host at stride 0).
      */
     private void startMetricsServer() {
         // cluster.memberId() is -1 during onStart (not yet joined): the id is the one the launcher read

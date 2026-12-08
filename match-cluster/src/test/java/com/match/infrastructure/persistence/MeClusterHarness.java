@@ -859,7 +859,7 @@ final class MeClusterHarness implements AutoCloseable {
         for (String p : new String[]{"cluster.port.stride", "match.engine.from.config", "transport.idle.mode",
                 "transport.driver.threading", "transport.snapshot.term.length", "snapshot.log.bytes",
                 "snapshot.interval.minutes", "snapshot.prune.enabled"}) {
-            System.clearProperty(p);
+            com.match.KitTestSettings.restore(p);
         }
         com.openexchange.cluster.ClusterPorts.resetStrideForTest();
     }

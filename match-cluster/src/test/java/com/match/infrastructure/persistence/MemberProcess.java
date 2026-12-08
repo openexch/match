@@ -79,7 +79,9 @@ final class MemberProcess implements AutoCloseable {
         Files.createDirectories(work);
         final Path aeronBase = shmDir(work);
         Process driver = null;
-        final Map<String, String> env = new HashMap<>();
+        // the kit settings a member requires, at the deploy values; the rig's and the caller's own over them (a null
+        // value in extraEnv removes one: a test of a missing setting)
+        final Map<String, String> env = new HashMap<>(com.match.KitTestSettings.childEnv());
         env.put("TRANSPORT_IDLE_MODE", "backoff");
         env.put("TRANSPORT_SNAPSHOT_TERM_LENGTH", "4m");
         env.put("TRANSPORT_JOURNAL_TERM_LENGTH", "4m");

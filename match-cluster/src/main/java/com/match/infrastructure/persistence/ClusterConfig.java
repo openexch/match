@@ -819,7 +819,7 @@ public final class ClusterConfig
 
     /**
      * The member's probe and metrics port: {@code portBase + nodeId x CLUSTER_PORT_STRIDE + 6} (kit
-     * {@code ClusterPorts.NODE_ENDPOINT_OFFSET}), the same on every host at the default stride. {@code METRICS_PORT}
+     * {@code ClusterPorts.NODE_ENDPOINT_OFFSET}), the same on every host at stride 0. {@code METRICS_PORT}
      * may repeat it and nothing else.
      *
      * @throws IllegalArgumentException when {@code METRICS_PORT} is not a number or names another port

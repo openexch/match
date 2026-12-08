@@ -97,6 +97,14 @@ public class ClusterBackupApp {
             System.exit(refused.exitCode());
             return;
         }
+        try {
+            // the members' ports come from CLUSTER_PORT_STRIDE (required, no default): read it before anything starts
+            com.openexchange.cluster.ClusterPorts.stride();
+        } catch (final IllegalArgumentException refused) {
+            System.err.println("[CLUSTER-MEMBERSHIP] REFUSED " + refused.getMessage());
+            System.exit(ClusterMembership.EXIT_CONFIG);
+            return;
+        }
 
         // Wait for DNS resolution of all cluster hosts
         hostAddresses.forEach(ClusterBackupApp::awaitDnsResolution);

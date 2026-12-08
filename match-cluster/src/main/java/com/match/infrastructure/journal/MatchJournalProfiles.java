@@ -63,24 +63,76 @@ public final class MatchJournalProfiles {
     }
 
     /**
+     * The reader that settles the journal's fills into the core: {@code ct-bridge}, whose cursor is the lowest
+     * {@code core_feed_cursor} (the core's replicated applied journal seq) over the core members, delivered to every
+     * member by the reader pusher. The journal carries the fills the core settles, so a member that prunes it without
+     * this reader in its required set could purge a fill before the core applied it.
+     */
+    public static final String SETTLEMENT_READER = "ct-bridge";
+
+    /**
+     * A refused journal retention setting: exit {@value #EXIT_CONFIG} ({@code EngineLifecycle.EXIT_CONFIG}), which the
+     * units never restart. An {@link IllegalArgumentException}, so a caller that catches that still sees it.
+     */
+    public static final class Refused extends IllegalArgumentException {
+        private static final long serialVersionUID = 1L;
+
+        Refused(final String reason, final Throwable cause) {
+            super("[JOURNAL-RETENTION] REFUSED " + reason, cause);
+        }
+
+        public int exitCode() {
+            return EXIT_CONFIG;
+        }
+    }
+
+    /** The exit status of a refused setting (cluster-kit's {@code EngineLifecycle.EXIT_CONFIG}). */
+    public static final int EXIT_CONFIG = 78;
+
+    /**
      * The journal retention settings of this process ({@code JOURNAL_RETENTION_SETTLEMENT}, its required readers,
      * the poll, the pass budget and the two alarm bounds), checked before anything is launched.
      *
      * @param journalEnabled whether this member writes the settlement journal ({@code SETTLEMENT_JOURNAL_ENABLED})
-     * @throws IllegalArgumentException naming a malformed or out-of-range setting, or a mode other than {@code off}
-     *                                  on a member that writes no journal: a mode that could never act is refused
+     * @throws Refused naming a missing, malformed or out-of-range setting; a mode other than {@code off} on a member
+     *                 that writes no journal (a mode that could never act); or a mode other than {@code off} whose
+     *                 required readers are {@code none} or do not include {@link #SETTLEMENT_READER}
      */
     public static JournalRetention.Settings checkBoot(final boolean journalEnabled) {
-        return check(JournalRetention.Settings.fromEnv(SETTLEMENT_NAME), journalEnabled);
+        try {
+            return check(JournalRetention.Settings.fromEnv(SETTLEMENT_NAME), journalEnabled);
+        } catch (final Refused refused) {
+            throw refused;
+        } catch (final IllegalArgumentException refused) {
+            throw new Refused(refused.getMessage(), refused);
+        }
     }
 
     /** As {@link #checkBoot} for settings already read (tests). */
     static JournalRetention.Settings check(final JournalRetention.Settings settings, final boolean journalEnabled) {
         final JournalRetention.Mode mode = settings.mode(SETTLEMENT_NAME);
-        if (!journalEnabled && mode != JournalRetention.Mode.OFF) {
-            throw new IllegalArgumentException("JOURNAL_RETENTION_SETTLEMENT=" + mode.text() + " on a member that"
+        if (mode == JournalRetention.Mode.OFF) {
+            return settings;
+        }
+        if (!journalEnabled) {
+            throw new Refused("JOURNAL_RETENTION_SETTLEMENT=" + mode.text() + " on a member that"
                     + " writes no settlement journal (SETTLEMENT_JOURNAL_ENABLED is not true): there is no journal"
-                    + " to retain. Enable the journal or leave the mode off");
+                    + " to retain. Enable the journal or leave the mode off", null);
+        }
+        // The settlement journal carries the fills the core settles: a member that prunes it (any mode but off) holds
+        // it for the reader that settles them, never for no reader at all.
+        final java.util.Set<String> readers = settings.requiredReaders(SETTLEMENT_NAME);
+        if (readers.isEmpty()) {
+            throw new Refused("JOURNAL_RETENTION_SETTLEMENT=" + mode.text() + " with"
+                    + " JOURNAL_RETENTION_REQUIRED_READERS_SETTLEMENT=" + JournalRetention.Settings.NO_READERS
+                    + ": the settlement journal carries the fills the core settles; name its readers, "
+                    + SETTLEMENT_READER + " among them, or leave the mode off", null);
+        }
+        if (!readers.contains(SETTLEMENT_READER)) {
+            throw new Refused("JOURNAL_RETENTION_SETTLEMENT=" + mode.text() + " with"
+                    + " JOURNAL_RETENTION_REQUIRED_READERS_SETTLEMENT=" + String.join(",", readers)
+                    + ": the required readers must include " + SETTLEMENT_READER + ", the reader that settles the"
+                    + " journal's fills into the core", null);
         }
         return settings;
     }

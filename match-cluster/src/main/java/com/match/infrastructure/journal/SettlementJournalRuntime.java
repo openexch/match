@@ -70,8 +70,8 @@ public final class SettlementJournalRuntime implements AutoCloseable {
 
     private SettlementJournalRuntime(final int nodeId, final int portBase, final Path journalDir, final int ringBytes) {
         this.nodeId = nodeId;
-        // Same arithmetic every other component uses, and by default the stride is
-        // zero: one member per address, so this port is the same on every node.
+        // Same arithmetic every other component uses (CLUSTER_PORT_STRIDE, required): at
+        // stride 0, one member per address, this port is the same on every node.
         this.controlPort = com.openexchange.cluster.ClusterPorts.port(
                 nodeId, portBase, InfrastructureConstants.JOURNAL_ARCHIVE_CONTROL_PORT_OFFSET);
         this.journalDir = journalDir;

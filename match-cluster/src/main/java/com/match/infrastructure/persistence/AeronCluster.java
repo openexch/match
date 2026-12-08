@@ -51,9 +51,19 @@ public class AeronCluster {
         // Every line of this process starts with its time (ISO-8601, UTC, milliseconds), whoever writes it: the
         // logger, the [TAG] lines on System.out and System.err, a library.
         com.openexchange.cluster.LogTimestamps.install();
-        // A fault goes to the log at ERROR; that a watchdog was armed is information.
-        final EngineLifecycle lifecycle = EngineLifecycle.install("Match Engine node", msg -> log.error(msg),
-                msg -> log.status(msg));
+        // A fault goes to the log at ERROR; that a watchdog was armed is information. Every lifecycle bound, the
+        // rejoin probe, CLUSTER_PORT_STRIDE and the retention floor's settings are required (no default): one that is
+        // unset, malformed or out of range refuses the start here with exit 78, before anything is registered.
+        final EngineLifecycle lifecycle;
+        try {
+            lifecycle = EngineLifecycle.installMember("Match Engine node", msg -> log.error(msg),
+                    msg -> log.status(msg));
+        } catch (final EngineLifecycle.Refused refused) {
+            System.err.println(refused.getMessage());
+            System.err.flush();
+            Runtime.getRuntime().halt(refused.exitCode());
+            return;
+        }
         try {
             run(lifecycle);
         } catch (final Throwable t) {
@@ -66,6 +76,12 @@ public class AeronCluster {
                 // CLUSTER_NODE / CLUSTER_ADDRESSES / CLUSTER_PORT_BASE / BASE_DIR missing, ambiguous or malformed:
                 // exit 78, never restarted
                 lifecycle.fatal(refused.exitCode(), refused.line());
+            }
+            if (t instanceof com.match.infrastructure.journal.MatchJournalProfiles.Refused refused) {
+                // JOURNAL_RETENTION_* missing, malformed or out of range, or a pruning mode whose required readers do
+                // not hold the journal for the reader that settles its fills: exit 78, never restarted. Nothing was
+                // launched and nothing on disk was changed.
+                lifecycle.fatal(refused.exitCode(), refused.getMessage());
             }
             if (t instanceof com.openexchange.cluster.time.ClusterTimeUnitSetting.Refused refused) {
                 // CLUSTER_TIME_UNIT absent, misspelled or unsupported, or -Daeron.cluster.clock set: exit 78, which

@@ -162,7 +162,7 @@ final class MeRetentionStory implements AutoCloseable {
         } finally {
             System.setOut(originalOut);
             System.setErr(originalErr);
-            properties.forEach(System::clearProperty);
+            properties.forEach(com.match.KitTestSettings::restore);
             JournalRetention.Seams.reset();
         }
     }
