@@ -31,6 +31,8 @@ import java.nio.file.Path;
  *                                 this journal is the money-settlement record and the
  *                                 core rebuild input; /dev/shm dies with power.
  *   SETTLEMENT_JOURNAL_RING_BYTES - ring capacity, power of two (default 64MB)
+ *   SETTLEMENT_JOURNAL_ARCHIVE_BIND - the archive's listen address (default localhost); a wildcard (0.0.0.0, ::,
+ *                                 *, empty) refuses the boot with exit 78
  */
 public final class SettlementJournalRuntime implements AutoCloseable {
 
@@ -72,6 +74,7 @@ public final class SettlementJournalRuntime implements AutoCloseable {
 
     private SettlementJournalRuntime(final int nodeId, final int portBase, final Path journalDir, final int ringBytes) {
         this.nodeId = nodeId;
+        archiveBindHost(); // a wildcard SETTLEMENT_JOURNAL_ARCHIVE_BIND refuses here (exit 78), before anything exists
         // Same arithmetic every other component uses (CLUSTER_PORT_STRIDE, required): at
         // stride 0, one member per address, this port is the same on every node.
         this.controlPort = com.openexchange.cluster.ClusterPorts.port(
@@ -143,9 +146,17 @@ public final class SettlementJournalRuntime implements AutoCloseable {
      * market data reader) reach it there, and the port must be reachable only from their hosts.
      */
     static String archiveBindHost() {
-        final String bind = System.getenv("SETTLEMENT_JOURNAL_ARCHIVE_BIND");
-        return bind == null || bind.isBlank() ? "localhost" : bind.trim();
+        return archiveBindHost(System.getenv(ARCHIVE_BIND_ENV));
     }
+
+    /** The listen host for {@code value}: unset is localhost; a wildcard or blank value refuses (exit 78). */
+    static String archiveBindHost(final String value) {
+        com.match.infrastructure.persistence.ClusterConfig.refuseWildcardBind(ARCHIVE_BIND_ENV, value, true);
+        return value == null ? "localhost" : value.trim();
+    }
+
+    /** The journal archive's listen address setting. */
+    public static final String ARCHIVE_BIND_ENV = "SETTLEMENT_JOURNAL_ARCHIVE_BIND";
 
     /** The directory of the journal archive. */
     public File archiveDir() {
@@ -222,11 +233,8 @@ public final class SettlementJournalRuntime implements AutoCloseable {
             throw new IllegalStateException("the settlement journal archive of node " + nodeId
                     + " was not prepared: prepareArchive runs before start");
         }
-        // In-process clients (writer agent, journal retention) still connect via localhost when the
-        // bind is 0.0.0.0 (a wildcard is a valid listen address but not a valid destination).
-        final String bindHost = archiveBindHost();
-        final String connectHost = "0.0.0.0".equals(bindHost) ? "localhost" : bindHost;
-        final String controlChannel = "aeron:udp?endpoint=" + connectHost + ":" + controlPort;
+        // In-process clients (writer agent, journal retention) connect to the listen address (never a wildcard).
+        final String controlChannel = "aeron:udp?endpoint=" + archiveBindHost() + ":" + controlPort;
         archiveContext.aeronDirectoryName(aeronDirectoryName).errorHandler(errorHandler);
 
         journalArchive = Archive.launch(archiveContext);

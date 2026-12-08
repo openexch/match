@@ -164,6 +164,13 @@ public final class ClusterConfig
         }
         // S4 R-C3: the removed launch-mode settings refuse the boot (exit 78) before any Aeron component.
         refuseRemovedSettings();
+        // Both archive control channels listen on a named address, never a wildcard: the member archive on this
+        // member's CLUSTER_ADDRESSES entry, the journal archive on SETTLEMENT_JOURNAL_ARCHIVE_BIND. Exit 78, before
+        // anything is read from disk or launched.
+        refuseWildcardBind("CLUSTER_ADDRESSES entry of member " + memberId,
+                clusterHostnames.get(memberId - startingMemberId));
+        refuseWildcardBind(com.match.infrastructure.journal.SettlementJournalRuntime.ARCHIVE_BIND_ENV,
+                System.getenv(com.match.infrastructure.journal.SettlementJournalRuntime.ARCHIVE_BIND_ENV), true);
         // The cluster time unit (CLUSTER_TIME_UNIT, no default): the one source of the consensus module's clock. A
         // missing or misspelled value, or -Daeron.cluster.clock, refuses here (exit 78) before any Aeron component.
         final com.openexchange.cluster.time.ClusterTimeUnitSetting timeUnit =
@@ -448,6 +455,56 @@ public final class ClusterConfig
             }
         }
         return null;
+    }
+
+    /**
+     * The refusal of an archive control listen address that is a wildcard, null when {@code value} names one host.
+     * Wildcards: empty or blank, {@code *}, and any IP literal of the any-local address ({@code 0.0.0.0}, {@code 0},
+     * {@code ::}, {@code [::]}, {@code 0:0:0:0:0:0:0:0}). A host name is never resolved here.
+     *
+     * @param unsetAllowed true when an unset value (null) has a named default (the journal archive's localhost)
+     */
+    public static String wildcardBindRefusal(final String setting, final String value, final boolean unsetAllowed)
+    {
+        if (value == null)
+        {
+            return unsetAllowed ? null : setting + " is not set: an archive control channel needs a named address";
+        }
+        final String v = value.trim();
+        boolean wildcard = v.isEmpty() || "*".equals(v);
+        if (!wildcard)
+        {
+            final String literal = v.startsWith("[") && v.endsWith("]") ? v.substring(1, v.length() - 1) : v;
+            if (literal.matches("[0-9.]+") || literal.indexOf(':') >= 0)
+            {
+                try
+                {
+                    // an IP literal: parsed, never looked up
+                    wildcard = java.net.InetAddress.getByName(literal).isAnyLocalAddress();
+                }
+                catch (final java.net.UnknownHostException e)
+                {
+                    return setting + "='" + v + "' is not an address an archive control channel can listen on";
+                }
+            }
+        }
+        return wildcard ? setting + "='" + v + "' is a wildcard: an archive control channel listens on this"
+                + " member's own address (its CLUSTER_ADDRESSES entry), never on every interface" : null;
+    }
+
+    /** {@link #wildcardBindRefusal} thrown as a {@link SettingRefusedException} (exit 78). */
+    public static void refuseWildcardBind(final String setting, final String value, final boolean unsetAllowed)
+    {
+        final String refusal = wildcardBindRefusal(setting, value, unsetAllowed);
+        if (refusal != null)
+        {
+            throw new SettingRefusedException(refusal);
+        }
+    }
+
+    static void refuseWildcardBind(final String setting, final String value)
+    {
+        refuseWildcardBind(setting, value, false);
     }
 
     /** {@link #removedSettingsRefusal} over this process's environment (the upper-case names) and properties. */

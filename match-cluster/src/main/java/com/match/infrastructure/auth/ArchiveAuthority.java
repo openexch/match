@@ -52,7 +52,11 @@ import java.util.concurrent.atomic.AtomicLong;
  *       Readers may only replay and read the catalog: {@link #READ_ACTIONS}. Every mutating request (start,
  *       stop or extend a recording, truncate, purge, detach, delete, attach, migrate, replicate, stop every replay)
  *       is refused with Aeron's {@code UNAUTHORISED_ACTION}.</li>
- *   <li><b>Catalog probe</b> (member archive only, scaffolding): a session presenting no credential may read
+ *   <li><b>Catalog probe</b> (member archive only). SCAFFOLDING, deleted by the cluster-kit slice in which
+ *       {@code LogExtent.remoteContext} takes a credential (and the catch-up watchdog and the log pruner pass the
+ *       member's REPLICA credential to it); this repo then drops {@link #CATALOG_ACTIONS}, the catalog marker and the
+ *       {@code catalogProbe} flag, and the member archive rejects uncredentialed sessions. Until then a session
+ *       presenting no credential may read
  *       recording descriptors and positions, {@link #CATALOG_ACTIONS}, and nothing else (no replay). The kit's
  *       leader log-start probes (the catch-up watchdog and the follower retention floor, {@code LogExtent
  *       .remoteContext}) connect to a peer's archive with no credential; until the kit passes one, refusing them would
@@ -87,7 +91,10 @@ public final class ArchiveAuthority {
         MaxRecordedPositionRequestDecoder.TEMPLATE_ID,
     };
 
-    /** What the kit's uncredentialed log-start probe sends ({@code LogExtent.byId / byStream}); no replay. */
+    /**
+     * SCAFFOLDING (deleted when the kit's {@code LogExtent.remoteContext} takes a credential): what the kit's
+     * uncredentialed log-start probe sends ({@code LogExtent.byId / byStream}); no replay.
+     */
     public static final int[] CATALOG_ACTIONS = {
         ArchiveIdRequestDecoder.TEMPLATE_ID,
         KeepAliveRequestDecoder.TEMPLATE_ID,
@@ -114,6 +121,7 @@ public final class ArchiveAuthority {
     private final ClusterAuthenticator readers;
     private final ClassAuthorisationService readRows;
     private final ClusterSessionClass readerClass;
+    /** SCAFFOLDING: see {@link #CATALOG_ACTIONS}. */
     private final boolean catalogProbe;
     private final Gate gate = new Gate();
     private final Rows rows = new Rows();

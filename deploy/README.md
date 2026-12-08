@@ -50,7 +50,7 @@ Both archive control ports authenticate every session (root README, "Archive acc
 who reaches them:
 
 - offset 10, the ME journal archive, listens on `SETTLEMENT_JOURNAL_ARCHIVE_BIND`, the member's own cluster address
-  (never a wildcard). Open it only to the settlement bridge and market data hosts; they present a `GATEWAY` key.
+  (a wildcard refuses the boot with exit 78). Open it only to the settlement bridge and market data hosts; they present a `GATEWAY` key.
 - offset 1, the member's cluster archive, listens on the member's cluster address. Open it only to the other members
   and the backup host; they present a `REPLICA` key.
 

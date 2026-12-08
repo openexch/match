@@ -111,6 +111,32 @@ public class MembershipRefusalProcessTest {
         assertFalse("nothing written under BASE_DIR", Files.exists(state));
     }
 
+    /** The jar manifest's Add-Opens, for a child that gets as far as building the service. */
+    private static final List<String> OPENS = List.of("--add-opens", "java.base/jdk.internal.misc=ALL-UNNAMED",
+            "--add-opens", "java.base/java.nio=ALL-UNNAMED", "--add-opens", "java.base/sun.nio.ch=ALL-UNNAMED",
+            "--add-opens", "java.base/java.util.zip=ALL-UNNAMED");
+
+    /** An archive control channel never listens on a wildcard: the journal archive's bind, then the member address. */
+    @Test
+    public void aWildcardArchiveBindExits78BeforeAnything() throws Exception {
+        for (final String bind : new String[] {"0.0.0.0", "::", "[::]", "*", ""}) {
+            final Path state = Files.createTempDirectory("match-refusal-state-").resolve("state");
+            final Path journal = Files.createTempDirectory("match-refusal-journal-").resolve("journal");
+            assertRefused(run(Map.of("CLUSTER_NODE", "0", "CLUSTER_ADDRESSES", "localhost", "CLUSTER_PORT_BASE", "9300",
+                            "BASE_DIR", state.toString(), "SETTLEMENT_JOURNAL_ENABLED", "true",
+                            "SETTLEMENT_JOURNAL_DIR", journal.toString(), "SETTLEMENT_JOURNAL_ARCHIVE_BIND", bind),
+                            OPENS),
+                    "SETTLEMENT_JOURNAL_ARCHIVE_BIND='" + bind.trim() + "' is a wildcard");
+            assertFalse(bind + ": nothing written under BASE_DIR", Files.exists(state));
+            assertFalse(bind + ": nothing written under SETTLEMENT_JOURNAL_DIR", Files.exists(journal));
+        }
+        final Path state = Files.createTempDirectory("match-refusal-state-").resolve("state");
+        assertRefused(run(Map.of("CLUSTER_NODE", "0", "CLUSTER_ADDRESSES", "0.0.0.0", "CLUSTER_PORT_BASE", "9300",
+                        "BASE_DIR", state.toString()), OPENS),
+                "CLUSTER_ADDRESSES entry of member 0='0.0.0.0' is a wildcard");
+        assertFalse("nothing written under BASE_DIR", Files.exists(state));
+    }
+
     @Test
     public void anEnvAndPropertyThatDisagreeExit78() throws Exception {
         assertRefused(run(Map.of("CLUSTER_NODE", "0", "CLUSTER_ADDRESSES", "localhost,localhost"),

@@ -93,7 +93,7 @@ All knobs are environment variables (most also accept a system property). The fu
 | `MATCH_ENGINE_FROM_CONFIG` | unset | Removed: engines are created only from the replicated `EngineConfig` message. `true` is accepted and ignored; any other value refuses the boot (exit 78). Unset it |
 | `MATCH_ENGINE_IMPL`, `MATCH_ENGINE_BOOK_CAPACITY` | unset | Removed: the order book implementation and capacity come from the replicated `EngineConfig`. Set, either refuses the boot (exit 78) |
 | `SETTLEMENT_JOURNAL_ENABLED` / `SETTLEMENT_JOURNAL_DIR` | `false` / none | Enables the ME journal; the directory must be on disk, not tmpfs |
-| `SETTLEMENT_JOURNAL_ARCHIVE_BIND` | `localhost` | Listen address of the ME journal archive (port base + id x stride + 10). Off-host readers need the member's own cluster address; never a wildcard. The port must be reachable only from the settlement bridge and market data hosts |
+| `SETTLEMENT_JOURNAL_ARCHIVE_BIND` | `localhost` | Listen address of the ME journal archive (port base + id x stride + 10). Off-host readers need the member's own cluster address. A wildcard (`0.0.0.0`, `::`, `*`, set but empty) refuses the boot (exit 78), as does a wildcard member address in `CLUSTER_ADDRESSES`. The port must be reachable only from the settlement bridge and market data hosts |
 | `SNAPSHOT_LOG_BYTES`, `SNAPSHOT_INTERVAL_MINUTES`, `SNAPSHOT_PRUNE_ENABLED` | see cluster-kit | Snapshot cadence and log pruning (shared with the core) |
 | `TRANSPORT_DRIVER_MODE` | `embedded` | `external` connects to a standalone media driver (`deploy/media-driver/launch-driver.sh`, or the cluster-tools `aeronmd@.service` under systemd) |
 | `TRANSPORT_IDLE_MODE`, `TRANSPORT_MTU`, `TRANSPORT_TERM_LENGTH`, `TRANSPORT_INTERFACE` | see `TransportConfig` | Aeron transport tuning |
@@ -134,7 +134,7 @@ would let any host that reaches a control port purge, truncate, detach, delete o
 
 | Archive | Port (offset) | Owner (any request) | Remote readers | Other sessions |
 |---|---|---|---|---|
-| member cluster archive | +1 | the member's own clients (consensus module, service container, snapshot check, log pruner, catch-up watchdog) | `REPLICA` key of `ME_AUTH_KEYS`: a peer member's archive replicating log or snapshots, the backup agent | no credential: recording descriptors and positions only (no replay, nothing mutating), for the cluster-kit log-start probe until that probe presents a credential |
+| member cluster archive | +1 | the member's own clients (consensus module, service container, snapshot check, log pruner, catch-up watchdog) | `REPLICA` key of `ME_AUTH_KEYS`: a peer member's archive replicating log or snapshots, the backup agent | no credential: recording descriptors and positions only (no replay, nothing mutating). Scaffolding for the cluster-kit log-start probe, which connects without a credential; deleted by the cluster-kit change in which `LogExtent.remoteContext` takes a credential, after which this archive rejects uncredentialed sessions |
 | settlement journal archive | +10 | the member's journal writer and journal retention | `GATEWAY` key of `ME_AUTH_KEYS`: the settlement bridge, the market data reader | rejected |
 
 The owner credential is 32 random bytes the member draws at boot for each archive; it never leaves the process. A
