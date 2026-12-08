@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 package com.match.domain;
 
-import com.match.domain.enums.OrderEventType;
 import com.match.domain.enums.OrderSide;
 import com.match.domain.enums.OrderType;
 import org.junit.Test;
@@ -9,8 +8,7 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 /**
- * Tests for domain enums: OrderSide, OrderType, OrderEventType.
- * ConnectionState is tested in the gateway module (different package).
+ * Tests for domain enums: OrderSide, OrderType.
  */
 public class EnumTest {
 
@@ -70,33 +68,5 @@ public class EnumTest {
     @Test(expected = IllegalArgumentException.class)
     public void testOrderType_InvalidValue_Throws() {
         OrderType.valueOf("STOP_LOSS");
-    }
-
-    // ==================== OrderEventType ====================
-
-    @Test
-    public void testOrderEventType_CreateExists() {
-        assertEquals(OrderEventType.CREATE, OrderEventType.valueOf("CREATE"));
-    }
-
-    @Test
-    public void testOrderEventType_CancelExists() {
-        assertEquals(OrderEventType.CANCEL, OrderEventType.valueOf("CANCEL"));
-    }
-
-    @Test
-    public void testOrderEventType_UpdateExists() {
-        assertEquals(OrderEventType.UPDATE, OrderEventType.valueOf("UPDATE"));
-    }
-
-    @Test
-    public void testOrderEventType_ValuesCount() {
-        OrderEventType[] values = OrderEventType.values();
-        assertEquals(3, values.length);
-    }
-
-    @Test(expected = IllegalArgumentException.class)
-    public void testOrderEventType_InvalidValue_Throws() {
-        OrderEventType.valueOf("DELETE");
     }
 }

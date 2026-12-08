@@ -46,8 +46,8 @@ import java.util.concurrent.TimeUnit;
  * (query sends don't count: a wedged agent still sends) and halts the JVM when
  * no progress happens for BACKUP_STALL_EXIT_SEC, so the process manager
  * restarts the whole stack fresh (bounded by its crash-loop cap). It also
- * writes a heartbeat JSON next to the backup data for the admin gateway's
- * backup-info freshness reporting.
+ * writes a heartbeat JSON next to the backup data, which the console reads for
+ * backup freshness.
  *
  * Environment variables, all required, read by {@link com.match.infrastructure.ClusterMembership}; a missing or
  * malformed one exits 78 with one line naming it:
@@ -201,7 +201,7 @@ public class ClusterBackupApp {
     }
 
     /**
-     * Watchdog: heartbeat file for the admin gateway + stall fail-fast.
+     * Watchdog: heartbeat file for the console + stall fail-fast.
      *
      * Progress = response-side events only (backup response, recording-log
      * update, live-log advance). On a healthy cluster the live log advances
@@ -248,7 +248,7 @@ public class ClusterBackupApp {
         watchdog.start();
     }
 
-    /** Atomically (write+rename) publish the heartbeat JSON the admin gateway reads. */
+    /** Atomically (write+rename) publish the heartbeat JSON the console reads. */
     private static void writeProgressFile(
         final File baseDir, final BackupEventsListener listener,
         final long startMs, final long nowMs, final boolean stalled) {

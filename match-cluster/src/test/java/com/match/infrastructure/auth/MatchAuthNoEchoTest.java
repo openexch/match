@@ -101,7 +101,7 @@ public class MatchAuthNoEchoTest {
         for (final String secret : SECRETS) {
             for (final String spec : misordered("1", "GATEWAY", secret)) {
                 System.setProperty(MatchAuth.POLICY.credentialProperty(), spec);
-                // AeronGateway's call
+                // a GATEWAY-class client's call
                 assertRefusedWithoutSecret(spec, secret, () -> ClusterCredentials.requireFromEnvironment(
                         "match.auth.credential", "ME_AUTH_CREDENTIAL", "match", ClusterSessionClass.GATEWAY));
             }

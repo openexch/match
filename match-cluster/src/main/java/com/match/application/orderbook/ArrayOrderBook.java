@@ -10,8 +10,7 @@ import org.agrona.collections.Long2LongHashMap;
  * (and its 64-orders-per-level cap and memory-∝-price-range footprint) with:
  * <ul>
  *   <li><b>Price levels</b> = an AA balanced BST stored in parallel primitive arrays,
- *       node ids drawn from a free-list (algorithm ported from the object-based
- *       {@code AATree}). Keyed by the actual price; {@code ascending} only flips which
+ *       node ids drawn from a free-list. Keyed by the actual price;{@code ascending} only flips which
  *       end is "best" and which direction the taker sweep walks.</li>
  *   <li><b>Orders</b> = a single shared slot pool; each price level owns an intrusive
  *       <b>doubly-linked FIFO</b> through that pool, so per-level depth is bounded only by

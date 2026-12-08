@@ -10,7 +10,7 @@ User documentation (architecture, configuration, operations, API): **https://ope
 
 | Repo | Role |
 |---|---|
-| **match** (this repo) | Matching engine cluster, market-data gateway, load generator |
+| **match** (this repo) | Matching engine cluster |
 | [core](https://github.com/openexch/core) | Order and ledger core: order lifecycle, risk, holds and the ledger in one Java Aeron cluster |
 | [cluster-kit](https://github.com/openexch/cluster-kit) | Shared cluster machinery used by both engines (lifecycle, ports, auth, snapshot cadence) |
 | [cluster-tools](https://github.com/openexch/cluster-tools) | C++ cluster client, ME forwarder, settlement bridge, projectors |
@@ -24,10 +24,8 @@ The engine consumes order commands from its replicated log, matches them with pr
 |---|---|---|
 | `match-common` | Domain types, `FixedPoint` (10^8 scale), SBE schemas and generated codecs, `TransportConfig` | `match-common` jar (published to GitHub Packages for consumers) |
 | `match-cluster` | Clustered service, engine, order books, publisher, ME journal, backup agent, bundle capture | `match-cluster/target/match-cluster.jar` (main class `com.match.Main`) |
-| `match-gateway` | Market-data WebSocket gateway (`MarketGatewayMain`, port 8081) and edge publisher. Used by the v0.5 demo stack | `match-gateway/target/match-gateway.jar` (no main class in the manifest) |
-| `match-loadtest` | Load generator (`com.match.loadtest.LoadGenerator`) | `match-loadtest/target/match-loadtest.jar` |
 
-Other directories: `deploy/` (systemd units, launcher and image for cluster members, see `deploy/README.md`; media driver launcher, OS tuning, OOM protection units), `edge/market-relay/` (Cloudflare Worker that fans out market data), `grafana/` (Prometheus and Grafana starter config), `tools/` (multi-node durability harnesses).
+Other directories: `deploy/` (systemd units, launcher and image for cluster members, see `deploy/README.md`; media driver launcher, OS tuning, OOM protection units) and `grafana/` (Prometheus and Grafana starter config for the cluster nodes).
 
 Wire schemas live in `match-common/src/main/resources/sbe/`:
 
@@ -59,8 +57,6 @@ make determinism       # determinism corpus + snapshot replay suite
 make update-goldens    # regenerate determinism goldens after an intentional output change
 ```
 
-`TimescaleIntegrationTest` (market-data persistence) runs only when `MARKET_PG_TEST_URL` points at a TimescaleDB instance; otherwise it skips.
-
 ## Running a node
 
 ```bash
@@ -91,7 +87,7 @@ All knobs are environment variables (most also accept a system property). The fu
 | `METRICS_PORT` | computed: `CLUSTER_PORT_BASE + nodeId x CLUSTER_PORT_STRIDE + 6` | `/health`, `/ready`, Prometheus `/metrics`: the same on every host at stride 0. Optional; a value that disagrees with the computed port refuses the boot |
 | `TRANSPORT_CONSENSUS_TERM_LENGTH` | `1m` | The consensus channel's term. Without it the channel took the driver's term (16m): two publications and two images of 48 MB per member of three. A power of two in [64k, 1g]; anything else refuses the boot |
 | `ME_AUTH_KEYS` | unset (every session rejected) | Node key table: `keyId:CLASS:secretHex::users=*` entries joined by `;`. Classes: `GATEWAY`, `FORWARDER`, `ADMIN`, `REPLICA`. A malformed table stops the node at boot |
-| `ME_AUTH_CREDENTIAL` | unset (client refuses to start) | Client credential `keyId:CLASS:secretHex`, required by the backup agent (`REPLICA`), market gateway (`GATEWAY`) and load generator |
+| `ME_AUTH_CREDENTIAL` | unset (client refuses to start) | Client credential `keyId:CLASS:secretHex`, required by the backup agent (`REPLICA`) |
 | `MATCH_ENGINE_FROM_CONFIG` | unset | Removed: engines are created only from the replicated `EngineConfig` message. `true` is accepted and ignored; any other value refuses the boot (exit 78). Unset it |
 | `MATCH_ENGINE_IMPL`, `MATCH_ENGINE_BOOK_CAPACITY` | unset | Removed: the order book implementation and capacity come from the replicated `EngineConfig`. Set, either refuses the boot (exit 78) |
 | `SETTLEMENT_JOURNAL_ENABLED` / `SETTLEMENT_JOURNAL_DIR` | `false` / none | Enables the ME journal; the directory must be on disk, not tmpfs |
@@ -204,7 +200,6 @@ Orders reach the engine only as the core's durable commands, so load is driven t
 
 - `docs/settlement-journal-semantics.md`: when the journal emits a terminal for an amend
 - `docs/ingress-apply-failures.md`: decode failures versus application faults
-- `docs/gateway-port-spec.md`: the market gateway's book dedup and staleness rules
 
 ## Contributing and security
 
