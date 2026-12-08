@@ -40,11 +40,13 @@ import static org.junit.Assert.fail;
  * The archives a member launches judge every control session ({@link ArchiveAuthority}), on a real archive and a real
  * client over UDP:
  * <ul>
- *   <li>the settlement journal archive: the engine's owner credential records and purges; a GATEWAY reader lists and
- *       replays, and every mutating request it sends is refused with {@code UNAUTHORISED_ACTION}; a session with no
- *       credential, a wrong secret or another class is rejected at connect;</li>
- *   <li>the member archive: a REPLICA reader replays and may not purge; a session with no credential may read the
- *       catalog (the kit's log-start probe) and nothing else, no replay; a GATEWAY key is rejected.</li>
+ *   <li>the settlement journal archive: the engine's owner credential records and purges; an admitted GATEWAY
+ *       reader lists and replays, and every mutating request it sends (a stop of a replay included) is refused with
+ *       {@code UNAUTHORISED_ACTION}; a session with no credential, a wrong secret, another class or a GATEWAY key
+ *       not named as a journal reader is rejected at connect;</li>
+ *   <li>the member archive: a REPLICA reader replays and may not purge or stop a replay; a session with no
+ *       credential may read the catalog (the kit's log-start probe) and nothing else, no replay; a GATEWAY key is
+ *       rejected; a peer's replication still works when the source refuses the stop of its replay.</li>
  * </ul>
  */
 public class ArchiveAuthorityTest {
@@ -55,7 +57,7 @@ public class ArchiveAuthorityTest {
     private static final int MESSAGES = 50;
     private static final long TIMEOUT_NS = TimeUnit.SECONDS.toNanos(3);
 
-    private static final AuthKeyTable KEYS = AuthKeyTable.fromSpec(TestAuth.KEYS, MatchAuth.POLICY);
+    private static final AuthKeyTable KEYS = TestAuth.keyTable();
 
     private Path tmp;
     private MediaDriver driver;
@@ -73,7 +75,7 @@ public class ArchiveAuthorityTest {
                 .threadingMode(ThreadingMode.SHARED)
                 .dirDeleteOnStart(true)
                 .dirDeleteOnShutdown(true));
-        journal = ArchiveAuthority.journal(KEYS);
+        journal = ArchiveAuthority.journal(KEYS, TestAuth.JOURNAL_READERS);
         member = ArchiveAuthority.member(KEYS);
         journalPort = TestPorts.port();
         memberPort = TestPorts.port();
@@ -231,7 +233,13 @@ public class ArchiveAuthorityTest {
             assertUnauthorised("extendRecording",
                     a -> a.extendRecording(recordingId, RECORDED_CHANNEL, STREAM_ID, SourceLocation.LOCAL), reader);
             assertUnauthorised("stopRecording", a -> a.stopRecording(RECORDED_CHANNEL, STREAM_ID), reader);
-            assertEquals("each refusal counted", denied + 8, journal.deniedCount());
+            assertUnauthorised("stopAllReplays", a -> a.stopAllReplays(recordingId), reader);
+            // a reader may not stop a replay: the id may be another reader's (here the owner's live replay)
+            final long ownersReplay = owner.startReplay(recordingId, 0, AeronArchive.NULL_LENGTH, "aeron:ipc",
+                    REPLAY_STREAM_ID + 1);
+            assertUnauthorised("stopReplay", a -> a.stopReplay(ownersReplay), reader);
+            assertEquals("each refusal counted", denied + 10, journal.deniedCount());
+            owner.stopReplay(ownersReplay);
             assertEquals(1, countRecordings(owner));
             assertEquals(MESSAGES, replay(reader, recordingId));
 
@@ -252,7 +260,9 @@ public class ArchiveAuthorityTest {
         assertRejectedAtConnect("a REPLICA key", journalPort, 4010, creds(ClusterSessionClass.REPLICA));
         assertRejectedAtConnect("a FORWARDER key", journalPort, 4010, creds(ClusterSessionClass.FORWARDER));
         assertRejectedAtConnect("another archive's owner credential", journalPort, 4010, member.ownerCredentials());
-        assertTrue("the rejections are counted", journal.rejectedSessionCount() >= rejected + 3);
+        assertRejectedAtConnect("a GATEWAY key not named in SETTLEMENT_JOURNAL_READER_KEY_IDS", journalPort, 4010,
+                TestAuth.otherGateway().supplier());
+        assertTrue("the rejections are counted", journal.rejectedSessionCount() >= rejected + 4);
         assertEquals(0, journal.readerSessionCount());
         assertEquals(0, journal.catalogSessionCount());
     }
@@ -268,6 +278,7 @@ public class ArchiveAuthorityTest {
             assertEquals(MESSAGES, replay(replica, recordingId));
             assertUnauthorised("purgeRecording", a -> a.purgeRecording(recordingId), replica);
             assertUnauthorised("truncateRecording", a -> a.truncateRecording(recordingId, 0), replica);
+            assertUnauthorised("stopReplay", a -> a.stopReplay(1L), replica);
 
             // the kit's uncredentialed log-start probe: descriptors and positions, nothing else
             assertEquals(1, countRecordings(probe));
@@ -307,6 +318,86 @@ public class ArchiveAuthorityTest {
                 "peer-replica", TestPorts.port()));
         assertTrue("an uncredentialed peer replicated the recording",
                 replicateFrom(recordingId, stop, new NullCredentialsSupplier(), "peer-none", TestPorts.port()) < stop);
+    }
+
+    /**
+     * The stop of a peer's replay is refused on the member archive (a REPLICA reader may not stop a replay), and the
+     * peer's replication still works: Aeron's replication sends {@code StopReplay} to the source fire-and-forget when
+     * a live replication stops (the cluster backup does the same on close); the refusal is counted and the source
+     * replay ends when its subscriber goes away. The same peer archive then replicates the recording whole.
+     */
+    @Test
+    public void memberArchive_aRefusedStopReplayLeavesPeerReplicationWorking() {
+        final int peerPort = TestPorts.port();
+        try (AeronArchive owner = memberClient(member.ownerCredentials());
+             Archive peer = Archive.launch(archiveContext("peer-live", peerPort, 4030, 4031)
+                     .archiveClientContext(new AeronArchive.Context()
+                             .credentialsSupplier(creds(ArchiveAuthority.MEMBER_ARCHIVE_READER))));
+             AeronArchive local = connect(peerPort, 4030, new NullCredentialsSupplier())) {
+            final Aeron aeron = owner.context().aeron();
+            final long subscriptionId = owner.startRecording(RECORDED_CHANNEL, STREAM_ID, SourceLocation.LOCAL);
+            final long recordingId;
+            long position = 0;
+            try (Publication pub = aeron.addExclusivePublication(RECORDED_CHANNEL, STREAM_ID)) {
+                final UnsafeBuffer buffer = new UnsafeBuffer(new byte[64]);
+                for (int i = 0; i < MESSAGES; i++) {
+                    final long deadline = System.nanoTime() + TIMEOUT_NS;
+                    while ((position = pub.offer(buffer, 0, 64)) < 0) {
+                        assertTrue("offer did not succeed: " + position, System.nanoTime() < deadline);
+                        Thread.onSpinWait();
+                    }
+                }
+                recordingId = recordingOf(owner);
+
+                // a live replication (the recording is still open): it follows the source's replay
+                final long replicationId = local.replicate(recordingId, 4020,
+                        "aeron:udp?endpoint=localhost:" + memberPort, new io.aeron.archive.client.ReplicationParams());
+                long replicated = -1;
+                long deadline = System.nanoTime() + TIMEOUT_NS;
+                while (replicated < position && System.nanoTime() < deadline) {
+                    final long id = lastRecording(local);
+                    replicated = id < 0 ? -1 : local.getRecordingPosition(id);
+                    Thread.yield();
+                }
+                assertEquals("the live replication caught up", position, replicated);
+
+                // stopping it makes the peer send StopReplay to the member archive: refused, counted, harmless
+                final long denied = member.deniedCount();
+                local.stopReplication(replicationId);
+                deadline = System.nanoTime() + TIMEOUT_NS;
+                while (member.deniedCount() == denied && System.nanoTime() < deadline) {
+                    Thread.yield();
+                }
+                assertEquals("the peer's StopReplay was refused once", denied + 1, member.deniedCount());
+            } finally {
+                owner.stopRecording(subscriptionId);
+            }
+
+            // the same peer archive replicates the (now stopped) recording whole, into a new recording
+            final long stop = owner.getStopPosition(recordingId);
+            final long first = lastRecording(local);
+            local.replicate(recordingId, 4020, "aeron:udp?endpoint=localhost:" + memberPort,
+                    new io.aeron.archive.client.ReplicationParams());
+            final long deadline = System.nanoTime() + TIMEOUT_NS;
+            long second = first;
+            long stopped = AeronArchive.NULL_POSITION;
+            while (stopped != stop && System.nanoTime() < deadline) {
+                second = lastRecording(local);
+                stopped = second == first ? AeronArchive.NULL_POSITION : local.getStopPosition(second);
+                Thread.yield();
+            }
+            assertTrue("a second recording on the peer", second > first);
+            assertEquals("a second replication from the same peer completed", stop, stopped);
+        }
+    }
+
+    /** The highest recording id in {@code archive}'s catalog, -1 when it has none. */
+    private static long lastRecording(final AeronArchive archive) {
+        final long[] last = {-1};
+        archive.listRecordings(0, 10, (cs, corr, id, startTs, stopTs, start, stopPos, initialTermId, segLen,
+                                       termLen, mtu, sessionId, streamId, stripped, original, source) ->
+                last[0] = Math.max(last[0], id));
+        return last[0];
     }
 
     /**

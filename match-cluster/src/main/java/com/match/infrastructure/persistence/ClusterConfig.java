@@ -334,6 +334,7 @@ public final class ClusterConfig
             engineService.nodeEndpointPort(nodeEndpointPort(memberId, portBase));
             engineService.readinessConsensus(consensusModuleContext);
             engineService.authMetrics(new com.match.infrastructure.auth.AuthMetrics(authenticator, authorisation)::render);
+            engineService.memberArchiveAuthority(archiveAuthority);
             engineService.clusterTimeUnit(timeUnit);
             engineService.memberId(memberId);
         }

@@ -389,6 +389,25 @@ public class AppClusteredService implements ClusteredService {
         this.authMetrics = java.util.Objects.requireNonNull(text, "text");
     }
 
+    // The archives' authorities (the member archive's from ClusterConfig, the journal archive's from the journal
+    // runtime), read for /metrics only; null when absent.
+    private volatile com.match.infrastructure.auth.ArchiveAuthority memberArchiveAuthority;
+    private volatile com.match.infrastructure.auth.ArchiveAuthority journalArchiveAuthority;
+
+    /** Wired before launch by ClusterConfig with the member archive's authority. */
+    public void memberArchiveAuthority(final com.match.infrastructure.auth.ArchiveAuthority authority) {
+        this.memberArchiveAuthority = authority;
+    }
+
+    com.match.infrastructure.auth.ArchiveAuthority memberArchiveAuthority() {
+        return memberArchiveAuthority;
+    }
+
+    /** Wired at bootstrap with the journal archive's authority when the journal is on. */
+    public void journalArchiveAuthority(final com.match.infrastructure.auth.ArchiveAuthority authority) {
+        this.journalArchiveAuthority = authority;
+    }
+
     /**
      * A session without a valid principal reached the log, a restored
      * container session or a message. Authentication is always on, so only a log or snapshot from before authentication (or a
@@ -933,7 +952,9 @@ public class AppClusteredService implements ClusteredService {
         final MatchArchiveBoot boot = archiveBoot;
         final java.util.function.Supplier<String> auth = authMetrics;
         final String registry = metricsServer.render() + renderStallMetrics() + (auth == null ? "" : auth.get())
-                + (boot == null ? "" : boot.metrics());
+                + (boot == null ? "" : boot.metrics())
+                + com.match.infrastructure.auth.ArchiveAuthority.renderMetrics(memberArchiveAuthority,
+                        journalArchiveAuthority);
         final com.openexchange.cluster.journal.JournalRetentionAgent retention = journalRetention;
         if (retention != null) {
             return registry + retention.renderMetrics("match");

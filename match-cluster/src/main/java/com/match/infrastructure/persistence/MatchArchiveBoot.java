@@ -75,7 +75,7 @@ public final class MatchArchiveBoot implements AutoCloseable {
         // the journal archive first: it never raises a loss flag, so a refusal of the member archive after it leaves
         // nothing but the journal's own completed repairs behind, and a refusal of the journal changes no file at all
         final ArchiveBoot.TailReport journal = journalRuntime == null ? null
-                : journalRuntime.prepareArchive(durability, build, log, CONTINUITY_PROVEN, cfg.keys());
+                : journalRuntime.prepareArchive(durability, build, log, CONTINUITY_PROVEN);
         final ArchiveBoot.TailReport member;
         try {
             member = ArchiveBoot.prepare(cfg.archiveContext(), ArchiveRole.MATCH, durability, METRIC_PREFIX, build,

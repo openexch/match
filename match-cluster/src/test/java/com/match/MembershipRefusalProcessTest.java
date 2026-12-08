@@ -137,6 +137,37 @@ public class MembershipRefusalProcessTest {
         assertFalse("nothing written under BASE_DIR", Files.exists(state));
     }
 
+    /**
+     * The journal archive's readers are named, never defaulted: SETTLEMENT_JOURNAL_READER_KEY_IDS unset, blank,
+     * malformed, naming a key that is not in ME_AUTH_KEYS or a key of another class exits 78 before anything exists.
+     */
+    @Test
+    public void aMissingOrForeignJournalReaderKeyIdExits78BeforeAnything() throws Exception {
+        final String[][] rows = {
+            {null, "SETTLEMENT_JOURNAL_READER_KEY_IDS is required"},
+            {" ", "SETTLEMENT_JOURNAL_READER_KEY_IDS is required"},
+            {"1,x", "SETTLEMENT_JOURNAL_READER_KEY_IDS entry 2 ('x') is not a key id"},
+            {"9", "SETTLEMENT_JOURNAL_READER_KEY_IDS names key id 9, which is not in ME_AUTH_KEYS"},
+            {"1,7", "SETTLEMENT_JOURNAL_READER_KEY_IDS names key id 7 of class REPLICA"},
+        };
+        for (final String[] row : rows) {
+            final Path state = Files.createTempDirectory("match-refusal-state-").resolve("state");
+            final Path journal = Files.createTempDirectory("match-refusal-journal-").resolve("journal");
+            final Map<String, String> env = new java.util.HashMap<>(Map.of("CLUSTER_NODE", "0",
+                    "CLUSTER_ADDRESSES", "localhost", "CLUSTER_PORT_BASE", "9300", "BASE_DIR", state.toString(),
+                    "SETTLEMENT_JOURNAL_ENABLED", "true", "SETTLEMENT_JOURNAL_DIR", journal.toString(),
+                    "ME_AUTH_KEYS", com.match.infrastructure.persistence.TestAuth.KEYS,
+                    "ME_AUTH_CREDENTIAL", com.match.infrastructure.persistence.TestAuth.MEMBER_CREDENTIAL,
+                    "CLUSTER_TIME_UNIT", "us"));
+            if (row[0] != null) {
+                env.put("SETTLEMENT_JOURNAL_READER_KEY_IDS", row[0]);
+            }
+            assertRefused(run(env, OPENS), row[1]);
+            assertFalse(row[0] + ": nothing written under BASE_DIR", Files.exists(state));
+            assertFalse(row[0] + ": nothing written under SETTLEMENT_JOURNAL_DIR", Files.exists(journal));
+        }
+    }
+
     @Test
     public void anEnvAndPropertyThatDisagreeExit78() throws Exception {
         assertRefused(run(Map.of("CLUSTER_NODE", "0", "CLUSTER_ADDRESSES", "localhost,localhost"),

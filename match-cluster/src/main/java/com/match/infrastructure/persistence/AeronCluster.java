@@ -114,10 +114,12 @@ public class AeronCluster {
         // event publisher NOW so the service thread journals from the first command; the journal
         // archive + writer thread start inside the launch path once the media driver is up.
         final com.match.infrastructure.journal.SettlementJournalRuntime journalRuntime =
-                com.match.infrastructure.journal.SettlementJournalRuntime.createIfEnabled(nodeId, portBase);
+                com.match.infrastructure.journal.SettlementJournalRuntime.createIfEnabled(nodeId, portBase,
+                        clusterConfig.keys());
         if (journalRuntime != null) {
             appService.setSettlementJournal(journalRuntime.journal());
             appService.settlementJournalArchive(journalRuntime::archiveClientContext);
+            appService.journalArchiveAuthority(journalRuntime.authority());
         }
         // The journal retention settings (JOURNAL_RETENTION_SETTLEMENT, its required readers, the poll, the pass
         // budget and the two alarm bounds): a bad value, or a mode other than off on a node that writes no journal,

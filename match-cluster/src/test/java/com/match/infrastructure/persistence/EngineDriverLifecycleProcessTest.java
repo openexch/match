@@ -149,7 +149,8 @@ public class EngineDriverLifecycleProcessTest {
         final Map<String, String> extraEnv = settlementJournal
                 ? Map.of("SETTLEMENT_JOURNAL_ENABLED", "true",
                         "SETTLEMENT_JOURNAL_DIR", base.resolve("journal").toString(),
-                        "SETTLEMENT_JOURNAL_RING_BYTES", String.valueOf(1 << 20))
+                        "SETTLEMENT_JOURNAL_RING_BYTES", String.valueOf(1 << 20),
+                        "SETTLEMENT_JOURNAL_READER_KEY_IDS", TestAuth.JOURNAL_READER_KEY_IDS)
                 : Map.of();
         return startNodeOnDriver(base, extraEnv);
     }

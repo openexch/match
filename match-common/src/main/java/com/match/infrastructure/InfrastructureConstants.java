@@ -44,4 +44,10 @@ public final class InfrastructureConstants {
      */
     public static final int JOURNAL_ARCHIVE_CONTROL_STREAM_ID = 4010;
     public static final int JOURNAL_ARCHIVE_LOCAL_CONTROL_STREAM_ID = 4011;
+    /**
+     * Response stream id of the journal archive's in-process (owner) clients, which talk to it over IPC on the
+     * local control channel: distinct from Aeron's default response stream (20), which the member archive's own
+     * in-process clients use on the same driver.
+     */
+    public static final int JOURNAL_ARCHIVE_OWNER_RESPONSE_STREAM_ID = 4012;
 }

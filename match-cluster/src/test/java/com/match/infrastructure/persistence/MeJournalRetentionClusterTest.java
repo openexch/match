@@ -139,6 +139,18 @@ public class MeJournalRetentionClusterTest {
                 assertEquals("member " + m.id + ": the cluster archive and the journal archive", 2,
                         body.lines().filter(l -> l.startsWith("match_archive_max_cycle_time_seconds{archive_id=")
                                 && l.contains(",agent=\"conductor\"} ")).count());
+                // both archives' session counters, and the engine's own clients admitted as owner on each
+                for (final String archive : new String[] {"member", "journal"}) {
+                    for (final String c : new String[] {"owner_sessions", "reader_sessions", "catalog_sessions",
+                        "rejected_sessions", "denied_requests"}) {
+                        assertTrue("member " + m.id + " has no " + c + " series of the " + archive + " archive:\n"
+                                + body, body.contains("\nmatch_archive_auth_" + c + "_total{archive=\"" + archive
+                                + "\"} "));
+                    }
+                    assertFalse("member " + m.id + ": the " + archive + " archive admitted no owner session",
+                            body.contains("\nmatch_archive_auth_owner_sessions_total{archive=\"" + archive
+                                    + "\"} 0\n"));
+                }
             }
             System.out.println("GREEN settlement journal retention (" + (externalDriver ? "external" : "embedded")
                     + " driver): head " + head + ", " + s.describe());

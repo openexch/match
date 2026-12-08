@@ -366,6 +366,8 @@ public class MeJournalHoleAfterSnapshotDrillTest {
         env.put("METRICS_PORT", Integer.toString(metricsPort(node)));
         env.put("SETTLEMENT_JOURNAL_ENABLED", "true");
         env.put("SETTLEMENT_JOURNAL_DIR", root.resolve("journal" + node).toString());
+        env.put("SETTLEMENT_JOURNAL_READER_KEY_IDS",
+                com.match.infrastructure.persistence.TestAuth.JOURNAL_READER_KEY_IDS);
         // MATCH_ENGINE_FROM_CONFIG=1: the parser accepts only the literal true/false.
         env.put("MATCH_ENGINE_FROM_CONFIG", "true");
         env.put("TRANSPORT_IDLE_MODE", "backoff");
