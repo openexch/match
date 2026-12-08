@@ -147,27 +147,18 @@ public class ClusterMembershipTest {
     }
 
     @Test
-    public void aRequiredHostOrPortOfAProcessThatIsNotAMemberIsRefusedNotDefaulted() {
-        assertEquals("EGRESS_HOST is required (the egress address)", refusalOf(() -> ClusterMembership.required(
-                map()::get, map()::get, "EGRESS_HOST", "egress.host", "the egress address")));
-        assertEquals("10.0.0.9", ClusterMembership.required(map("EGRESS_HOST", "10.0.0.9")::get, map()::get,
-                "EGRESS_HOST", "egress.host", "the egress address"));
-        assertEquals("EGRESS_PORT is required (the egress port)", refusalOf(() -> ClusterMembership.port(
-                map()::get, map()::get, "EGRESS_PORT", "egress.port", "the egress port")));
-        for (final String bad : new String[]{"x", "0", "65536"}) {
-            assertEquals("EGRESS_PORT '" + bad + "' is not a port (an integer in 1..65535)",
-                    refusalOf(() -> ClusterMembership.port(map("EGRESS_PORT", bad)::get, map()::get, "EGRESS_PORT",
-                            "egress.port", "the egress port")));
-        }
-        assertEquals(9091, ClusterMembership.port(map("EGRESS_PORT", "9091")::get, map()::get, "EGRESS_PORT",
-                "egress.port", "the egress port"));
-        assertEquals("[CLUSTER-MEMBERSHIP] REFUSED EGRESS_PORT is required (the egress port)",
-                lineOf(() -> ClusterMembership.port(map()::get, map()::get, "EGRESS_PORT", "egress.port",
-                        "the egress port")));
+    public void aRequiredHostOfAProcessThatIsNotAMemberIsRefusedNotDefaulted() {
+        assertEquals("BACKUP_HOST is required (this backup node's address)", refusalOf(() -> ClusterMembership.required(
+                map()::get, map()::get, "BACKUP_HOST", "backup.host", "this backup node's address")));
+        assertEquals("10.0.0.9", ClusterMembership.required(map("BACKUP_HOST", "10.0.0.9")::get, map()::get,
+                "BACKUP_HOST", "backup.host", "this backup node's address"));
+        assertEquals("[CLUSTER-MEMBERSHIP] REFUSED BACKUP_HOST is required (this backup node's address)",
+                lineOf(() -> ClusterMembership.required(map()::get, map()::get, "BACKUP_HOST", "backup.host",
+                        "this backup node's address")));
     }
 
     @Test
-    public void aRequiredNumberNameOrIdListIsRefusedNotDefaulted() {
+    public void aRequiredNumberIsRefusedNotDefaulted() {
         assertEquals("BACKUP_INTERVAL_SEC is required (seconds between backup queries)",
                 refusalOf(() -> ClusterMembership.integer(map()::get, map()::get, "BACKUP_INTERVAL_SEC",
                         "backup.interval.sec", "seconds between backup queries", 1, 86_400)));
@@ -180,24 +171,6 @@ public class ClusterMembershipTest {
                 "BACKUP_INTERVAL_SEC", "backup.interval.sec", "seconds", 1, 86_400));
         assertEquals(0, ClusterMembership.integer(map("BACKUP_STALL_EXIT_SEC", "0")::get, map()::get,
                 "BACKUP_STALL_EXIT_SEC", "backup.stall.exit.sec", "seconds", 0, 86_400));
-
-        assertEquals("GATEWAY_TYPE is required (the gateway's name)", refusalOf(() -> ClusterMembership.name(
-                map()::get, map()::get, "GATEWAY_TYPE", null, "the gateway's name")));
-        assertEquals("GATEWAY_TYPE '../x' is not a name (lower-case letters, digits and '-')",
-                refusalOf(() -> ClusterMembership.name(map("GATEWAY_TYPE", "../x")::get, map()::get, "GATEWAY_TYPE",
-                        null, "the gateway's name")));
-        assertEquals("market-2", ClusterMembership.name(map("GATEWAY_TYPE", "market-2")::get, map()::get,
-                "GATEWAY_TYPE", null, "the gateway's name"));
-
-        assertEquals("MARKET_EDGE_MARKETS is required (the markets)", refusalOf(() -> ClusterMembership.ids(
-                map()::get, map()::get, "MARKET_EDGE_MARKETS", null, "the markets")));
-        for (final String bad : new String[]{"1,,2", "0", "1,x", ","}) {
-            assertEquals("MARKET_EDGE_MARKETS '" + bad + "' is not a list of ids (comma-separated integers >= 1)",
-                    refusalOf(() -> ClusterMembership.ids(map("MARKET_EDGE_MARKETS", bad)::get, map()::get,
-                            "MARKET_EDGE_MARKETS", null, "the markets")));
-        }
-        org.junit.Assert.assertArrayEquals(new int[]{1, 2, 5}, ClusterMembership.ids(
-                map("MARKET_EDGE_MARKETS", "1, 2,5")::get, map()::get, "MARKET_EDGE_MARKETS", null, "the markets"));
     }
 
     private static String refusalOf(final Runnable r) {

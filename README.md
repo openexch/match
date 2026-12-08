@@ -25,7 +25,7 @@ The engine consumes order commands from its replicated log, matches them with pr
 | `match-common` | Domain types, `FixedPoint` (10^8 scale), SBE schemas and generated codecs, `TransportConfig` | `match-common` jar (published to GitHub Packages for consumers) |
 | `match-cluster` | Clustered service, engine, order books, publisher, ME journal, backup agent, bundle capture | `match-cluster/target/match-cluster.jar` (main class `com.match.Main`) |
 
-Other directories: `deploy/` (systemd units, launcher and image for cluster members, see `deploy/README.md`; media driver launcher, OS tuning, OOM protection units) and `grafana/` (Prometheus and Grafana starter config for the cluster nodes).
+Other directories: `deploy/` (systemd units, launcher and image for cluster members, see `deploy/README.md`; media driver launcher, OS tuning) and `grafana/` (Prometheus and Grafana starter config for the cluster nodes).
 
 Wire schemas live in `match-common/src/main/resources/sbe/`:
 
@@ -71,7 +71,7 @@ java -jar match-cluster/target/match-cluster.jar
 
 The jar manifest carries the required `Add-Opens`, so a plain `java -jar` works. Aeron needs a writable `/dev/shm` and raised socket buffers (`sudo make tune-persist`, see `deploy/tuning/system-tuning.sh`).
 
-The backup agent runs from the same jar: `java -cp match-cluster/target/match-cluster.jar com.match.infrastructure.persistence.ClusterBackupApp`. It requires `CLUSTER_ADDRESSES`, `CLUSTER_PORT_BASE`, `BASE_DIR`, `BACKUP_HOST`, `BACKUP_INTERVAL_SEC` (1..86400) and `BACKUP_STALL_EXIT_SEC` (0..86400, 0 disables); a missing or malformed one exits 78. The market gateway requires `CLUSTER_ADDRESSES`, `CLUSTER_PORT_BASE`, `EGRESS_HOST`, `EGRESS_PORT` and `GATEWAY_TYPE`, plus `MARKET_EDGE_MARKETS` and `MARKET_EDGE_BUNDLE_MS` when `MARKET_EDGE_URL` is set.
+The backup agent runs from the same jar: `java -cp match-cluster/target/match-cluster.jar com.match.infrastructure.persistence.ClusterBackupApp`. It requires `CLUSTER_ADDRESSES`, `CLUSTER_PORT_BASE`, `BASE_DIR`, `BACKUP_HOST`, `BACKUP_INTERVAL_SEC` (1..86400) and `BACKUP_STALL_EXIT_SEC` (0..86400, 0 disables); a missing or malformed one exits 78.
 
 ## Key configuration
 
