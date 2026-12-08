@@ -15,6 +15,7 @@ import org.agrona.BitUtil;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * The matching engine's one journal, the settlement journal, as the kit's journal retention reads it: where it is
@@ -71,6 +72,15 @@ public final class MatchJournalProfiles {
     public static final String SETTLEMENT_READER = "ct-bridge";
 
     /**
+     * The settlement journal's release-forbidden readers ({@code JournalRetention.Settings.releaseForbidden}):
+     * {@link #SETTLEMENT_READER}, whose unapplied records are fills the core has not settled. Its bound is what it
+     * applied; a file of it that carries any release ({@code JournalReaderTool release}, or edited by hand) holds the
+     * journal ({@code RELEASE_FORBIDDEN}), a missing file of it holds the journal ({@code MISSING}) whatever
+     * {@code JOURNAL_RETENTION_REQUIRED_READERS_SETTLEMENT} says, and the tool refuses to release or remove it.
+     */
+    public static final Set<String> RELEASE_FORBIDDEN = Set.of(SETTLEMENT_READER);
+
+    /**
      * A refused journal retention setting: exit {@value #EXIT_CONFIG} ({@code EngineLifecycle.EXIT_CONFIG}), which the
      * units never restart. An {@link IllegalArgumentException}, so a caller that catches that still sees it.
      */
@@ -91,7 +101,8 @@ public final class MatchJournalProfiles {
 
     /**
      * The journal retention settings of this process ({@code JOURNAL_RETENTION_SETTLEMENT}, its required readers,
-     * the poll, the pass budget and the two alarm bounds), checked before anything is launched.
+     * the poll, the pass budget and the two alarm bounds), checked before anything is launched, with the settlement
+     * journal's release-forbidden readers ({@link #RELEASE_FORBIDDEN}) declared.
      *
      * @param journalEnabled whether this member writes the settlement journal ({@code SETTLEMENT_JOURNAL_ENABLED})
      * @throws Refused naming a missing, malformed or out-of-range setting; a mode other than {@code off} on a member
@@ -108,8 +119,17 @@ public final class MatchJournalProfiles {
         }
     }
 
+    /**
+     * The settings with this engine's release-forbidden declaration ({@link #RELEASE_FORBIDDEN} for the settlement
+     * journal), which the kit requires of every journal before the retention agent is built. Every mode carries it.
+     */
+    static JournalRetention.Settings declared(final JournalRetention.Settings settings) {
+        return settings.releaseForbidden(SETTLEMENT_NAME, RELEASE_FORBIDDEN);
+    }
+
     /** As {@link #checkBoot} for settings already read (tests). */
-    static JournalRetention.Settings check(final JournalRetention.Settings settings, final boolean journalEnabled) {
+    static JournalRetention.Settings check(final JournalRetention.Settings read, final boolean journalEnabled) {
+        final JournalRetention.Settings settings = declared(read);
         final JournalRetention.Mode mode = settings.mode(SETTLEMENT_NAME);
         if (mode == JournalRetention.Mode.OFF) {
             return settings;
@@ -121,7 +141,7 @@ public final class MatchJournalProfiles {
         }
         // The settlement journal carries the fills the core settles: a member that prunes it (any mode but off) holds
         // it for the reader that settles them, never for no reader at all.
-        final java.util.Set<String> readers = settings.requiredReaders(SETTLEMENT_NAME);
+        final Set<String> readers = settings.requiredReaders(SETTLEMENT_NAME);
         if (readers.isEmpty()) {
             throw new Refused("JOURNAL_RETENTION_SETTLEMENT=" + mode.text() + " with"
                     + " JOURNAL_RETENTION_REQUIRED_READERS_SETTLEMENT=" + JournalRetention.Settings.NO_READERS

@@ -107,9 +107,12 @@ public class MeJournalRetentionHoldsClusterTest {
             // a set for this genesis over the foreign file is refused: remove first
             assertEquals(65, s.tool(s.f, "set", "--engine", "match", "--cluster-id", "0", "--genesis-id", G,
                     "--journal", JOURNAL, "--reader", "ct-bridge", "--applied-journal-seq", "0", "--source", "c"));
+            // ct-bridge is release-forbidden: once the member declared it the tool refuses to remove it (exit 65), so
+            // the foreign file is deleted by hand; until the set below the journal holds (MISSING)
             for (final Member m : s.h.members) {
-                assertEquals(0, s.tool(m, "remove", "--genesis-id", String.valueOf(GENESIS + 1), "--journal", JOURNAL,
+                assertEquals(65, s.tool(m, "remove", "--genesis-id", String.valueOf(GENESIS + 1), "--journal", JOURNAL,
                         "--reader", "ct-bridge", "--reason", "file of the previous genesis"));
+                Files.delete(JournalReaders.file(s.clusterDir(m), JOURNAL, "ct-bridge"));
             }
             s.setAll("ct-bridge", 0);
 
