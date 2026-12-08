@@ -27,7 +27,7 @@ The external media driver unit, `aeronmd@.service`, ships with cluster-tools (`d
 
    | File | Scope | Holds |
    |---|---|---|
-   | `cluster.env` | the same on every host | `CLUSTER_ADDRESSES`, `CLUSTER_PORT_BASE`, `CLUSTER_PORT_STRIDE`, the ME journal and transport settings |
+   | `cluster.env` | the same on every host | `CLUSTER_ADDRESSES`, `CLUSTER_PORT_BASE`, `CLUSTER_PORT_STRIDE`, the lifecycle and retention bounds (required, no default), the ME journal and transport settings |
    | `member.env` | this host | `CLUSTER_NODE` (and `METRICS_PORT` only as an optional override) |
    | `host.env` | this host | `JAVA_HEAP`, `CPU_SET`, `JAVA_OPTS` |
    | `secrets.env` | root:root 0600 | `ME_AUTH_KEYS` (systemd reads it before dropping privileges) |

@@ -37,7 +37,10 @@ public class MembershipRefusalProcessTest {
         pb.environment().keySet().removeIf(k -> k.startsWith("SETTLEMENT_JOURNAL_") || k.startsWith("SNAPSHOT_")
                 || k.startsWith("TRANSPORT_") || k.startsWith("CLUSTER_") || k.startsWith("MATCH_")
                 || k.startsWith("ENGINE_") || k.startsWith("ME_AUTH_") || k.startsWith("AERON_")
-                || k.equals("BASE_DIR") || k.equals("METRICS_PORT"));
+                || k.equals("BASE_DIR") || k.equals("METRICS_PORT") || k.startsWith("RETENTION_")
+                || k.startsWith("JOURNAL_RETENTION_"));
+        // the kit settings a member requires, at the deploy values; a row sets one to "" to leave it unset
+        pb.environment().putAll(KitTestSettings.childEnv());
         pb.environment().putAll(env);
         final File out = dir.resolve("out.txt").toFile();
         final File err = dir.resolve("err.txt").toFile();
@@ -78,6 +81,34 @@ public class MembershipRefusalProcessTest {
         assertRefused(run(Map.of("CLUSTER_NODE", "0", "CLUSTER_ADDRESSES", "localhost", "CLUSTER_PORT_BASE", "9300"),
                         List.of()),
                 "[CLUSTER-MEMBERSHIP] REFUSED BASE_DIR is required (the state directory, on disk)");
+    }
+
+    /** A member's lifecycle setting has no default: unset, the member refuses before anything is registered. */
+    @Test
+    public void aMemberWithoutTheRejoinWaitExits78() throws Exception {
+        final Path state = Files.createTempDirectory("match-refusal-state-").resolve("state");
+        assertRefused(run(Map.of("CLUSTER_NODE", "0", "CLUSTER_ADDRESSES", "localhost", "CLUSTER_PORT_BASE", "9300",
+                        "BASE_DIR", state.toString(), "ENGINE_REJOIN_WAIT_MS", ""), List.of()),
+                "[LIFECYCLE] REFUSED ENGINE_REJOIN_WAIT_MS (or -Dengine.rejoin.wait.ms) is required");
+        assertFalse("nothing written under BASE_DIR", Files.exists(state));
+    }
+
+    @Test
+    public void aMemberWithoutAPortStrideExits78() throws Exception {
+        final Path state = Files.createTempDirectory("match-refusal-state-").resolve("state");
+        assertRefused(run(Map.of("CLUSTER_NODE", "0", "CLUSTER_ADDRESSES", "localhost", "CLUSTER_PORT_BASE", "9300",
+                        "BASE_DIR", state.toString(), "CLUSTER_PORT_STRIDE", ""), List.of()),
+                "[LIFECYCLE] REFUSED CLUSTER_PORT_STRIDE (or -Dcluster.port.stride) is required");
+        assertFalse("nothing written under BASE_DIR", Files.exists(state));
+    }
+
+    @Test
+    public void aMemberWithoutTheRetentionFloorExits78() throws Exception {
+        final Path state = Files.createTempDirectory("match-refusal-state-").resolve("state");
+        assertRefused(run(Map.of("CLUSTER_NODE", "0", "CLUSTER_ADDRESSES", "localhost", "CLUSTER_PORT_BASE", "9300",
+                        "BASE_DIR", state.toString(), "RETENTION_FLOOR", ""), List.of()),
+                "[LIFECYCLE] REFUSED RETENTION_FLOOR");
+        assertFalse("nothing written under BASE_DIR", Files.exists(state));
     }
 
     @Test

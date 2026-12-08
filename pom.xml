@@ -30,7 +30,7 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <maven.compiler.source>21</maven.compiler.source>
         <maven.compiler.target>21</maven.compiler.target>
-        <cluster-kit.version>0.1.47-runtime.20261206.authnoecho.g35de887</cluster-kit.version>
+        <cluster-kit.version>0.1.49-runtime.20261208.strictlifecycle.g87765a1</cluster-kit.version>
         <aeron.version>1.54.3</aeron.version>
         <agrona.version>2.7.2</agrona.version>
         <sbe.version>1.40.1</sbe.version>
@@ -181,6 +181,39 @@
                             <!-- The cluster time unit (no default): every member and child process reads it. -->
                             <CLUSTER_TIME_UNIT>us</CLUSTER_TIME_UNIT>
                         </environmentVariables>
+                        <!-- The cluster-kit settings a member requires (no default), at the deploy values, for the members
+                             the tests run in this JVM. They are properties, not environment variables, so a test can
+                             override one for a member it starts (the environment wins over a property). A member started
+                             as a process of its own gets them from KitTestSettings.childEnv(), which carries the same
+                             values (KitTestSettingsTest checks they agree). -->
+                        <systemPropertyVariables>
+                            <engine.shutdown.timeout.ms>4000</engine.shutdown.timeout.ms>
+                            <engine.fatal.exit.grace.ms>5000</engine.fatal.exit.grace.ms>
+                            <transport.external.driver.timeout.ms>30000</transport.external.driver.timeout.ms>
+                            <engine.quorum.wait.ms>120000</engine.quorum.wait.ms>
+                            <engine.rejoin.wait.ms>60000</engine.rejoin.wait.ms>
+                            <engine.rejoin.peer.window.ms>10000</engine.rejoin.peer.window.ms>
+                            <engine.leader.elect.wait.ms>300000</engine.leader.elect.wait.ms>
+                            <engine.rejoin.probe.term.length>65536</engine.rejoin.probe.term.length>
+                            <engine.rejoin.probe.stream.id>4306</engine.rejoin.probe.stream.id>
+                            <engine.catchup.refusals>3</engine.catchup.refusals>
+                            <engine.catchup.refusal.wait.ms>30000</engine.catchup.refusal.wait.ms>
+                            <cluster.port.stride>0</cluster.port.stride>
+                            <retention.floor>apply</retention.floor>
+                            <retention.member.wait.ms>1800000</retention.member.wait.ms>
+                            <retention.member.wait.bytes>2147483648</retention.member.wait.bytes>
+                            <retention.probe.timeout.ms>5000</retention.probe.timeout.ms>
+                            <retention.recheck.max.ms>60000</retention.recheck.max.ms>
+                            <retention.offbox>off</retention.offbox>
+                            <retention.offbox.alarm.bytes>2147483648</retention.offbox.alarm.bytes>
+                            <retention.offbox.stale.ms>3600000</retention.offbox.stale.ms>
+                            <journal.retention.settlement>off</journal.retention.settlement>
+                            <journal.retention.required.readers.settlement>ct-bridge</journal.retention.required.readers.settlement>
+                            <journal.retention.poll.ms>60000</journal.retention.poll.ms>
+                            <journal.retention.pass.timeout.ms>10000</journal.retention.pass.timeout.ms>
+                            <journal.retention.alarm.bytes>2147483648</journal.retention.alarm.bytes>
+                            <journal.retention.stale.ms>3600000</journal.retention.stale.ms>
+                        </systemPropertyVariables>
                     </configuration>
                 </plugin>
                 <plugin>

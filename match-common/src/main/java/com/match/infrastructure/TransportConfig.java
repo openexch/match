@@ -32,9 +32,9 @@ import java.util.function.Supplier;
  * | TRANSPORT_TERM_LENGTH  | transport.term.length  | 16m                              |
  * | TRANSPORT_LOG_TERM_LENGTH | transport.log.term.length | 64m                       |
  *
- * The external driver wait (TRANSPORT_EXTERNAL_DRIVER_TIMEOUT_MS, default 30000) and the process lifecycle bounds
- * (ENGINE_SHUTDOWN_TIMEOUT_MS, ENGINE_FATAL_EXIT_GRACE_MS) are read by cluster-kit's EngineLifecycle, the code both
- * engines share.
+ * The external driver wait (TRANSPORT_EXTERNAL_DRIVER_TIMEOUT_MS) and the process lifecycle bounds
+ * (ENGINE_SHUTDOWN_TIMEOUT_MS, ENGINE_FATAL_EXIT_GRACE_MS), all required with no default, are read by cluster-kit's
+ * EngineLifecycle, the code both engines share.
  */
 public final class TransportConfig {
 

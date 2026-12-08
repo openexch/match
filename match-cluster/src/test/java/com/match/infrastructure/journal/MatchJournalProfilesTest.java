@@ -127,34 +127,78 @@ public class MatchJournalProfilesTest {
         }
     }
 
+    /** The journal settings of the fixture with the mode and the required readers given (null: unset). */
+    private static JournalRetention.Settings settings(final String mode, final String readers) {
+        final java.util.Map<String, String> env = com.match.KitTestSettings.childEnv();
+        env.put("JOURNAL_RETENTION_SETTLEMENT", mode);
+        env.put("JOURNAL_RETENTION_REQUIRED_READERS_SETTLEMENT", readers);
+        return JournalRetention.Settings.parse((name, prop) -> env.get(name), MatchJournalProfiles.SETTLEMENT_NAME);
+    }
+
     private static JournalRetention.Settings settings(final String mode) {
-        return JournalRetention.Settings.parse((env, prop) -> "JOURNAL_RETENTION_SETTLEMENT".equals(env) ? mode : null,
-                MatchJournalProfiles.SETTLEMENT_NAME);
+        return settings(mode, MatchJournalProfiles.SETTLEMENT_READER);
+    }
+
+    private static void refused(final String what, final Runnable call, final String text) {
+        try {
+            call.run();
+            fail(what + " was accepted");
+        } catch (final IllegalArgumentException refused) {
+            assertTrue(refused.getMessage(), refused.getMessage().contains(text));
+        }
     }
 
     /** One rule for every mode: a mode other than off needs a journal; a value that is no mode refuses the start. */
     @Test
     public void theBootCheckRefusesAModeThatCouldNeverAct() {
-        assertEquals(JournalRetention.Mode.OFF, MatchJournalProfiles.check(settings(null), false).mode("settlement"));
         assertEquals(JournalRetention.Mode.OFF, MatchJournalProfiles.check(settings("off"), false).mode("settlement"));
+        assertEquals(JournalRetention.Mode.OFF, MatchJournalProfiles.check(settings("off"), true).mode("settlement"));
         for (final String mode : new String[] {"report", "readers"}) {
             assertFalse(MatchJournalProfiles.check(settings(mode), true).mode("settlement") == JournalRetention.Mode.OFF);
-            try {
-                MatchJournalProfiles.check(settings(mode), false);
-                fail(mode + " without a journal was accepted");
-            } catch (final IllegalArgumentException refused) {
-                assertTrue(refused.getMessage(), refused.getMessage().contains("JOURNAL_RETENTION_SETTLEMENT=" + mode
-                        + " on a member that writes no settlement journal"));
-            }
+            refused(mode + " without a journal", () -> MatchJournalProfiles.check(settings(mode), false),
+                    "JOURNAL_RETENTION_SETTLEMENT=" + mode + " on a member that writes no settlement journal");
         }
-        for (final boolean journal : new boolean[] {true, false}) {
-            try {
-                MatchJournalProfiles.check(settings("purge"), journal);
-                fail("'purge' was accepted");
-            } catch (final IllegalArgumentException refused) {
-                assertTrue(refused.getMessage(), refused.getMessage().contains(
-                        "JOURNAL_RETENTION_SETTLEMENT must be off, report or readers, got 'purge'"));
-            }
+        refused("an unset mode", () -> settings(null), "JOURNAL_RETENTION_SETTLEMENT is required: off, report or"
+                + " readers");
+        refused("'purge'", () -> settings("purge"), "JOURNAL_RETENTION_SETTLEMENT must be off, report or readers, got"
+                + " 'purge'");
+    }
+
+    /**
+     * The settlement journal carries the fills the core settles: any mode but off must hold it for ct-bridge, the
+     * reader that settles them. none, or a set without ct-bridge, is refused; off takes none; an unset or empty value
+     * is refused whatever the mode.
+     */
+    @Test
+    public void aPruningModeRequiresTheSettlementReader() {
+        assertEquals("ct-bridge", MatchJournalProfiles.SETTLEMENT_READER);
+        for (final String mode : new String[] {"report", "readers"}) {
+            refused(mode + " with none", () -> MatchJournalProfiles.check(settings(mode, "none"), true),
+                    "JOURNAL_RETENTION_SETTLEMENT=" + mode + " with JOURNAL_RETENTION_REQUIRED_READERS_SETTLEMENT=none:"
+                            + " the settlement journal carries the fills the core settles");
+            refused(mode + " without ct-bridge", () -> MatchJournalProfiles.check(settings(mode, "oe-marketdata"),
+                            true), "JOURNAL_RETENTION_REQUIRED_READERS_SETTLEMENT=oe-marketdata: the required readers"
+                            + " must include ct-bridge");
+            assertEquals(java.util.Set.of("ct-bridge", "oe-marketdata"), MatchJournalProfiles.check(
+                    settings(mode, "ct-bridge,oe-marketdata"), true).requiredReaders("settlement"));
+            assertEquals(java.util.Set.of("ct-bridge"), MatchJournalProfiles.check(settings(mode, "ct-bridge"), true)
+                    .requiredReaders("settlement"));
         }
+        assertEquals(java.util.Set.of(), MatchJournalProfiles.check(settings("off", "none"), true)
+                .requiredReaders("settlement"));
+        for (final String mode : new String[] {"off", "readers"}) {
+            refused("unset readers", () -> settings(mode, null),
+                    "JOURNAL_RETENTION_REQUIRED_READERS_SETTLEMENT is required");
+            refused("empty readers", () -> settings(mode, " "),
+                    "JOURNAL_RETENTION_REQUIRED_READERS_SETTLEMENT is required");
+        }
+    }
+
+    /** checkBoot's refusal is a Refused with exit 78, whichever rule refused. */
+    @Test
+    public void theRefusalExits78() {
+        final MatchJournalProfiles.Refused r = new MatchJournalProfiles.Refused("x", null);
+        assertEquals(78, r.exitCode());
+        assertEquals("[JOURNAL-RETENTION] REFUSED x", r.getMessage());
     }
 }

@@ -13,7 +13,7 @@ import static org.junit.Assert.fail;
 
 /**
  * Where a member's node endpoint listens and what term its consensus channel takes, as {@code ClusterConfig.create}
- * wires them: the endpoint on the member ports' rule (the same port on every host at the default stride), an override
+ * wires them: the endpoint on the member ports' rule (the same port on every host at stride 0), an override
  * that disagrees refused before any Aeron component exists, and the consensus channel on
  * {@code TRANSPORT_CONSENSUS_TERM_LENGTH} instead of the driver's 16m.
  */
@@ -23,7 +23,7 @@ public class NodePortAndConsensusTermTest {
 
     @After
     public void tearDown() {
-        System.clearProperty("cluster.port.stride");
+        com.match.KitTestSettings.restore("cluster.port.stride");
         System.clearProperty("metrics.port");
         System.clearProperty("transport.consensus.term.length");
         ClusterPorts.resetStrideForTest();
@@ -31,13 +31,29 @@ public class NodePortAndConsensusTermTest {
 
     /** One member per host (stride 0): members 0 and 2 serve the endpoint on the same port. The old rule gave 9500/9502. */
     @Test
-    public void membersZeroAndTwoShareTheEndpointPortAtTheDefaultStride() {
+    public void membersZeroAndTwoShareTheEndpointPortAtStrideZero() {
+        System.setProperty("cluster.port.stride", "0");
+        ClusterPorts.resetStrideForTest();
         assertEquals(0, ClusterPorts.stride());
         assertEquals(9006, ClusterConfig.nodeEndpointPort(0, 9000));
         assertEquals(ClusterConfig.nodeEndpointPort(0, 9000), ClusterConfig.nodeEndpointPort(2, 9000));
         final AppClusteredService two = new AppClusteredService();
         ClusterConfig.create(2, HOSTS, HOSTS, 9000, two);
         assertEquals("the port create hands the service", 9006, two.nodeEndpointPort());
+    }
+
+    /** CLUSTER_PORT_STRIDE has no default: unset, deriving a member's ports refuses, naming the setting. */
+    @Test
+    public void anUnsetStrideRefuses() {
+        System.clearProperty("cluster.port.stride");
+        ClusterPorts.resetStrideForTest();
+        try {
+            ClusterConfig.create(0, HOSTS, HOSTS, 9000, new AppClusteredService());
+            fail("an unset CLUSTER_PORT_STRIDE must refuse");
+        } catch (final IllegalArgumentException expected) {
+            assertTrue(expected.getMessage(), expected.getMessage().startsWith("CLUSTER_PORT_STRIDE (or"
+                    + " -Dcluster.port.stride) is required"));
+        }
     }
 
     /** Co-located members (stride 100) get distinct endpoint ports, one stride apart, from create. */

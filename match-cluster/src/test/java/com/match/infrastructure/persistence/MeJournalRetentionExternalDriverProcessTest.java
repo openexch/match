@@ -251,7 +251,7 @@ public class MeJournalRetentionExternalDriverProcessTest {
                 + " after the restart");
     }
 
-    private void refused(final Map<String, String> env, final String text) throws Exception {
+    private void refused(final Map<String, String> env, final int expectedExit, final String text) throws Exception {
         final Path base = rig.newDir("match-mjr-refuse-");
         final Path aeronDir = Files.createDirectories(base.resolve("aeron"));
         final Path log = base.resolve("engine.log");
@@ -260,23 +260,51 @@ public class MeJournalRetentionExternalDriverProcessTest {
         final Process engine = rig.engine(base, aeronDir, 20_000 + (int) (System.nanoTime() % 10_000), log, env);
         final Exit exit = EngineDriverLifecycleProcessTest.awaitExit(engine, 30_000, t0);
         final String out = Files.readString(log);
-        assertEquals(out, 1, exit.code());
+        assertEquals(out, expectedExit, exit.code());
         assertTrue(out, out.contains(text));
         assertTrue("refused before the driver was waited for: " + out,
                 !out.contains("No external media driver found"));
+        // before any side effect: the member's state directory was never made
+        assertTrue("nothing written under BASE_DIR: " + out, !Files.exists(base.resolve("state")));
     }
 
     @Test(timeout = 120_000)
     public void aBadRetentionSettingRefusesTheStart() throws Exception {
         final Path journal = rig.newDir("match-mjr-j-");
-        refused(env(journal, "purge"), "JOURNAL_RETENTION_SETTLEMENT must be off, report or readers, got 'purge'");
-        refused(env(null, "readers"), "JOURNAL_RETENTION_SETTLEMENT=readers on a member that writes no settlement"
+        refused(env(journal, "purge"), 78,
+                "[JOURNAL-RETENTION] REFUSED JOURNAL_RETENTION_SETTLEMENT must be off, report or readers, got 'purge'");
+        refused(env(null, "readers"), 78, "JOURNAL_RETENTION_SETTLEMENT=readers on a member that writes no settlement"
                 + " journal");
         final Map<String, String> badPoll = env(journal, "report");
         badPoll.put("JOURNAL_RETENTION_POLL_MS", "5");
-        refused(badPoll, "JOURNAL_RETENTION_POLL_MS must be 1000..3600000, got '5'");
+        refused(badPoll, 78, "JOURNAL_RETENTION_POLL_MS must be 1000..3600000, got '5'");
         final Map<String, String> badSegment = env(journal, "off");
         badSegment.put("TRANSPORT_JOURNAL_SEGMENT_LENGTH", "32k");
-        refused(badSegment, "must be a power of two in 64k..1g, got '32k'");
+        refused(badSegment, 1, "must be a power of two in 64k..1g, got '32k'");
+    }
+
+    /**
+     * The settlement journal carries the fills the core settles: a member that prunes it (any mode but off) must hold
+     * it for ct-bridge, the reader that settles them. Required readers that are none, or that leave ct-bridge out,
+     * refuse the start with 78 before anything is launched.
+     */
+    @Test(timeout = 120_000)
+    public void aPruningModeWithoutTheSettlementReaderRefusesTheStart() throws Exception {
+        final Path journal = rig.newDir("match-mjr-j-");
+        for (final String mode : new String[] {"readers", "report"}) {
+            final Map<String, String> none = env(journal, mode);
+            none.put("JOURNAL_RETENTION_REQUIRED_READERS_SETTLEMENT", "none");
+            refused(none, 78, "[JOURNAL-RETENTION] REFUSED JOURNAL_RETENTION_SETTLEMENT=" + mode
+                    + " with JOURNAL_RETENTION_REQUIRED_READERS_SETTLEMENT=none: the settlement journal carries the"
+                    + " fills the core settles");
+            final Map<String, String> other = env(journal, mode);
+            other.put("JOURNAL_RETENTION_REQUIRED_READERS_SETTLEMENT", "oe-marketdata");
+            refused(other, 78, "[JOURNAL-RETENTION] REFUSED JOURNAL_RETENTION_SETTLEMENT=" + mode
+                    + " with JOURNAL_RETENTION_REQUIRED_READERS_SETTLEMENT=oe-marketdata: the required readers must"
+                    + " include ct-bridge");
+        }
+        final Map<String, String> empty = env(journal, "readers");
+        empty.put("JOURNAL_RETENTION_REQUIRED_READERS_SETTLEMENT", "");
+        refused(empty, 78, "[JOURNAL-RETENTION] REFUSED JOURNAL_RETENTION_REQUIRED_READERS_SETTLEMENT is required");
     }
 }

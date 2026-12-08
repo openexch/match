@@ -111,7 +111,7 @@ public class EngineDriverLifecycleProcessTest {
         final String out = node.log();
         assertTrue("SIGTERM must exit 0 or 143, got " + exit.code + " after " + exit.ms + " ms: " + out,
                 exit.code == 0 || exit.code == 143);
-        assertTrue("within ENGINE_SHUTDOWN_TIMEOUT_MS (default 4000) plus slack: " + exit.ms, exit.ms < 6_000);
+        assertTrue("within ENGINE_SHUTDOWN_TIMEOUT_MS (4000 in the fixture) plus slack: " + exit.ms, exit.ms < 6_000);
         assertTrue("the close finished, not the bound: " + out, out.contains("stopped cleanly on JVM shutdown"));
     }
 
@@ -228,6 +228,8 @@ public class EngineDriverLifecycleProcessTest {
         cmd.addAll(List.of("-XX:ErrorFile=" + base.resolve("hs_err_pid%p.log"), "-cp", childClasspath(), ENGINE_MAIN));
         final ProcessBuilder pb = new ProcessBuilder(cmd);
         final Map<String, String> env = pb.environment();
+        // the kit settings a member requires, at the deploy values; the rig's and the row's own over them
+        env.putAll(com.match.KitTestSettings.childEnv());
         env.put("BASE_DIR", base.resolve("state").toString());
         env.put("AERON_DIR", aeronDir.toString());
         env.put("TRANSPORT_DRIVER_MODE", "external");

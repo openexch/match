@@ -28,7 +28,7 @@ public class ClusterConfigTest {
 
     @After
     public void restoreDefaultLayout() {
-        System.clearProperty("cluster.port.stride");
+        com.match.KitTestSettings.restore("cluster.port.stride");
         ClusterPorts.resetStrideForTest();
     }
 
