@@ -379,17 +379,14 @@ public class AppClusteredService implements ClusteredService {
         consensusReadiness = new com.openexchange.cluster.ConsensusReadiness(context, readiness);
     }
 
-    // The consensus module's authenticator and authorisation service, the same
-    // instances ClusterConfig hands Aeron, read here for the gauges only. Null when the service runs
-    // without ClusterConfig (in-process tests); the gauges then read 0.
-    private volatile com.openexchange.cluster.auth.ClusterAuthenticator sessionAuthenticator;
-    private volatile com.openexchange.cluster.auth.ClassAuthorisationService sessionAuthorisation;
+    // The session authority's /metrics series (authenticated and rejected connects, BackupQuery denials) as text,
+    // rendered by ClusterConfig's AuthMetrics next to the authenticator: the service holds no authenticator. Null when
+    // the service runs without ClusterConfig (in-process tests); the series are then absent.
+    private volatile java.util.function.Supplier<String> authMetrics;
 
-    /** Wired before launch by ClusterConfig with the instances its suppliers return. */
-    public void sessionAuthority(final com.openexchange.cluster.auth.ClusterAuthenticator authenticator,
-                                 final com.openexchange.cluster.auth.ClassAuthorisationService authorisation) {
-        this.sessionAuthenticator = authenticator;
-        this.sessionAuthorisation = authorisation;
+    /** Wired before launch by ClusterConfig. */
+    public void authMetrics(final java.util.function.Supplier<String> text) {
+        this.authMetrics = java.util.Objects.requireNonNull(text, "text");
     }
 
     /**
@@ -934,7 +931,9 @@ public class AppClusteredService implements ClusteredService {
      */
     String renderMetrics() {
         final MatchArchiveBoot boot = archiveBoot;
-        final String registry = metricsServer.render() + renderStallMetrics() + (boot == null ? "" : boot.metrics());
+        final java.util.function.Supplier<String> auth = authMetrics;
+        final String registry = metricsServer.render() + renderStallMetrics() + (auth == null ? "" : auth.get())
+                + (boot == null ? "" : boot.metrics());
         final com.openexchange.cluster.journal.JournalRetentionAgent retention = journalRetention;
         if (retention != null) {
             return registry + retention.renderMetrics("match");
@@ -1350,16 +1349,6 @@ public class AppClusteredService implements ClusteredService {
                     .counter("match_ingress_unauthorized_total",
                             "Ingress frames refused by the session-class rows: no mutation, journal, journalSeq or egress",
                             sbeDemuxer::unauthorizedRejectCount)
-                    .counter("match_auth_sessions_accepted_total",
-                            "Sessions the consensus module authenticated against ME_AUTH_KEYS on this node",
-                            () -> { final var a = sessionAuthenticator; return a == null ? 0L : a.acceptedCount(); })
-                    .counter("match_auth_sessions_rejected_total",
-                            "Sessions rejected at connect on this node: no, wrong or mismatched credentials, or an empty table",
-                            () -> { final var a = sessionAuthenticator; return a == null ? 0L : a.rejectedCount(); })
-                    .counter("match_backup_queries_denied_total",
-                            "BackupQuery requests denied by the class table on this node: only REPLICA may query",
-                            () -> { final var z = sessionAuthorisation; return z == null ? 0L
-                                    : z.deniedCount(com.openexchange.cluster.auth.ClassAuthorisationService.BACKUP_QUERY); })
                     .counter("match_aeron_errors_total", "Aeron error handler invocations", AeronCluster.AERON_ERROR_COUNT::get)
                     // Durability, scrapeable. These four are the whole answer to "is this cluster still writing restore
                     // points and still reclaiming disk" — the question that went
