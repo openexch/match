@@ -323,7 +323,9 @@ final class MeClusterHarness implements AutoCloseable {
 
         /** The authenticator ClusterConfig installed on this member's consensus module. */
         com.openexchange.cluster.auth.ClusterAuthenticator authenticator() {
-            return (com.openexchange.cluster.auth.ClusterAuthenticator) field("sessionAuthenticator");
+            final ClusterConfig c = cfg;
+            return c == null ? null
+                    : (com.openexchange.cluster.auth.ClusterAuthenticator) c.consensusModuleContext().authenticatorSupplier().get();
         }
 
         /** Authenticator and class-table counters of this member; 0 where none is installed (a build without authentication). */
@@ -348,7 +350,9 @@ final class MeClusterHarness implements AutoCloseable {
         }
 
         com.openexchange.cluster.auth.ClassAuthorisationService authorisation() {
-            return (com.openexchange.cluster.auth.ClassAuthorisationService) field("sessionAuthorisation");
+            final ClusterConfig c = cfg;
+            return c == null ? null
+                    : (com.openexchange.cluster.auth.ClassAuthorisationService) c.consensusModuleContext().authorisationServiceSupplier().get();
         }
 
         private Object field(final String name) {

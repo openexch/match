@@ -81,10 +81,9 @@ public class AuthDeterminismScanTest {
         CLUSTER_ALLOWLIST.put("com/match/infrastructure/persistence/ClusterBackupApp.java",
                 new Allowed(EnumSet.allOf(AuthRule.class),
                         "cluster backup process main: presents its REPLICA credential as a client"));
-        CLUSTER_ALLOWLIST.put("com/match/infrastructure/persistence/AppClusteredService.java",
+        CLUSTER_ALLOWLIST.put("com/match/infrastructure/auth/AuthMetrics.java",
                 new Allowed(EnumSet.of(AuthRule.AUTHENTICATOR),
-                        "holds the authenticator ClusterConfig wires to read its accepted and rejected counts for"
-                                + " the metrics gauges only"));
+                        "renders the authenticator's counters for /metrics, built by ClusterConfig; the service gets text"));
     }
 
     @Rule

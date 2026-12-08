@@ -285,8 +285,8 @@ public final class ClusterConfig
         // Always on, on every behaviour: an empty table rejects everyone, loudly; a malformed table
         // throws here, so the node never starts with a partial table. BackupQuery, HeartbeatRequest,
         // StandbySnapshot and AdminRequest pass the class table: REPLICA may BackupQuery, nothing else.
-        // One instance of each; Aeron calls each supplier once per consensus module, and the
-        // service reads the same instances for its gauges.
+        // One instance of each; Aeron calls each supplier once per consensus module. Their /metrics series are
+        // rendered here (AuthMetrics) and handed to the service as text: the service holds no authenticator.
         final com.openexchange.cluster.auth.ClusterAuthenticator authenticator =
                 com.match.infrastructure.auth.MatchAuth.authenticatorFromEnvironment(consensusModuleContext::sessionTimeoutNs);
         final com.openexchange.cluster.auth.ClassAuthorisationService authorisation =
@@ -300,7 +300,7 @@ public final class ClusterConfig
             // boot here, before any Aeron component exists.
             engineService.nodeEndpointPort(nodeEndpointPort(memberId, portBase));
             engineService.readinessConsensus(consensusModuleContext);
-            engineService.sessionAuthority(authenticator, authorisation);
+            engineService.authMetrics(new com.match.infrastructure.auth.AuthMetrics(authenticator, authorisation)::render);
             engineService.clusterTimeUnit(timeUnit);
             engineService.memberId(memberId);
         }

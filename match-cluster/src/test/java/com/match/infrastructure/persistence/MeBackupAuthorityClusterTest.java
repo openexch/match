@@ -129,6 +129,16 @@ public class MeBackupAuthorityClusterTest {
         }
     }
 
+    /** The value of one unlabelled series in the member's /metrics body; fails when the series is absent. */
+    private static long scraped(final MeClusterHarness.Member m, final String name) {
+        for (final String line : m.service.renderMetrics().split("\n")) {
+            if (line.startsWith(name + " ")) {
+                return Long.parseLong(line.substring(name.length() + 1).trim());
+            }
+        }
+        throw new AssertionError("member " + m.id + " /metrics has no " + name);
+    }
+
     private static long sum(final MeClusterHarness h, final java.util.function.ToLongFunction<MeClusterHarness.Member> f) {
         long n = 0;
         for (MeClusterHarness.Member m : h.members) {
@@ -171,6 +181,10 @@ public class MeBackupAuthorityClusterTest {
                 assertTrue("(b) authenticated", sum(h, m -> m.authAccepted()) > accepted0);
                 assertTrue("(b) BackupQuery denied",
                         sum(h, m -> m.backupQueriesDenied()) > denied0);
+                // the service's /metrics carries the authority's counters, rendered outside the service
+                assertTrue("(b) /metrics shows the denial and the accepted connect",
+                        sum(h, m -> scraped(m, "match_backup_queries_denied_total")) > denied0
+                                && sum(h, m -> scraped(m, "match_auth_sessions_accepted_total")) > accepted0);
 
                 MeClusterHarness.await(idle, () -> false, WINDOW_GAP_MS); // (b)'s requests age out
                 // (c) REPLICA: the working backup, with authentication on. Its query interval exceeds the window, as
