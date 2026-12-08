@@ -54,6 +54,7 @@ final class MemberProcess implements AutoCloseable {
         env.put("CLUSTER_PORT_BASE", Integer.toString(h.portBase));
         env.put("CLUSTER_PORT_STRIDE", Integer.toString(com.openexchange.cluster.ClusterPorts.SHARED_HOST_STRIDE));
         env.put("ME_AUTH_KEYS", TestAuth.KEYS);
+        env.put("ME_AUTH_CREDENTIAL", TestAuth.MEMBER_CREDENTIAL);
         env.put("TRANSPORT_LOG_TERM_LENGTH", h.logTermLength);
         env.put("SNAPSHOT_LOG_BYTES", "0");
         env.put("SNAPSHOT_INTERVAL_MINUTES", "0");
@@ -69,6 +70,7 @@ final class MemberProcess implements AutoCloseable {
         env.put("CLUSTER_ADDRESSES", "localhost");
         env.put("CLUSTER_PORT_BASE", Integer.toString(portBase));
         env.put("ME_AUTH_KEYS", TestAuth.KEYS);
+        env.put("ME_AUTH_CREDENTIAL", TestAuth.MEMBER_CREDENTIAL);
         env.put("TRANSPORT_LOG_TERM_LENGTH", "4m");
         return env;
     }

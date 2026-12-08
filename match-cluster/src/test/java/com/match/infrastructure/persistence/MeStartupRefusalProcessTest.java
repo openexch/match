@@ -315,6 +315,7 @@ public class MeStartupRefusalProcessTest {
         // the kit settings a member requires, at the deploy values; the rig's and the row's own over them
         env.putAll(com.match.KitTestSettings.childEnv());
         env.put("ME_AUTH_KEYS", TestAuth.KEYS);
+        env.put("ME_AUTH_CREDENTIAL", TestAuth.MEMBER_CREDENTIAL);
         env.put("CLUSTER_NODE", Integer.toString(node));
         env.put("CLUSTER_TIME_UNIT", "us");
         env.put("CLUSTER_ADDRESSES", addresses);

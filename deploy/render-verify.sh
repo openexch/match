@@ -13,7 +13,9 @@
 # Each host is a root tree: etc/systemd/system (the units), etc/openexchange (the env files), opt/openexchange (the
 # launcher and a stand-in jar). Checks:
 #   identity  every host carries byte-identical units and an identical cluster.env; member.env files differ only in
-#             the id-derived lines (CLUSTER_NODE, METRICS_PORT)
+#             the id-derived lines (CLUSTER_NODE, METRICS_PORT, SETTLEMENT_JOURNAL_ARCHIVE_BIND)
+#   bind      the ME journal archive of each member listens on that member's own CLUSTER_ADDRESSES entry, never a
+#             wildcard, and cluster.env names no bind
 #   ports     the node endpoint port is base + id * stride + 6, computed by the engine; an explicit METRICS_PORT
 #             override must equal it. Rendered at stride 0 (one member per host, no override) and at stride 100
 #             (several members per host, with the override written)
@@ -70,16 +72,17 @@ render_host() { # root id stride
     : > "$root/opt/openexchange/match/match-cluster.jar"
     local hosts="" i
     for i in $(seq 0 $((MEMBERS - 1))); do hosts="${hosts:+$hosts,}match-$i.example.internal"; done
-    printf 'CLUSTER_ADDRESSES=%s\nCLUSTER_PORT_BASE=%s\nCLUSTER_PORT_STRIDE=%s\nSETTLEMENT_JOURNAL_ENABLED=true\nSETTLEMENT_JOURNAL_ARCHIVE_BIND=0.0.0.0\nMATCH_ENGINE_FROM_CONFIG=true\n' \
+    printf 'CLUSTER_ADDRESSES=%s\nCLUSTER_PORT_BASE=%s\nCLUSTER_PORT_STRIDE=%s\nSETTLEMENT_JOURNAL_ENABLED=true\nMATCH_ENGINE_FROM_CONFIG=true\n' \
         "$hosts" "$BASE" "$stride" > "$root/etc/openexchange/match/cluster.env"
-    printf 'CLUSTER_NODE=%s\n' "$id" > "$root/etc/openexchange/match/member.env"
+    printf 'CLUSTER_NODE=%s\nSETTLEMENT_JOURNAL_ARCHIVE_BIND=match-%s.example.internal\n' "$id" "$id" \
+        > "$root/etc/openexchange/match/member.env"
     # The engine computes the endpoint port; the stride-100 render also writes the optional override, which the
     # engine accepts only when it equals the rule's number.
     if [ "$stride" != 0 ]; then
         printf 'METRICS_PORT=%s\n' "$((BASE + id * stride + 6))" >> "$root/etc/openexchange/match/member.env"
     fi
     printf 'JAVA_HEAP=4g\nCPU_SET=\nJAVA_OPTS=-XX:+AlwaysPreTouch\n' > "$root/etc/openexchange/match/host.env"
-    printf 'ME_AUTH_KEYS=\n' > "$root/etc/openexchange/match/secrets.env"
+    printf 'ME_AUTH_KEYS=\nME_AUTH_CREDENTIAL=\n' > "$root/etc/openexchange/match/secrets.env"
 }
 
 render() { # dir stride
@@ -107,8 +110,10 @@ check_identity() { # dir
     done
     for i in $(seq 1 $((MEMBERS - 1))); do
         local a b
-        a=$(grep -v -E '^(CLUSTER_NODE|METRICS_PORT)=' "$dir/match-0/etc/openexchange/match/member.env" || true)
-        b=$(grep -v -E '^(CLUSTER_NODE|METRICS_PORT)=' "$dir/match-$i/etc/openexchange/match/member.env" || true)
+        a=$(grep -v -E '^(CLUSTER_NODE|METRICS_PORT|SETTLEMENT_JOURNAL_ARCHIVE_BIND)=' \
+            "$dir/match-0/etc/openexchange/match/member.env" || true)
+        b=$(grep -v -E '^(CLUSTER_NODE|METRICS_PORT|SETTLEMENT_JOURNAL_ARCHIVE_BIND)=' \
+            "$dir/match-$i/etc/openexchange/match/member.env" || true)
         if [ "$a" != "$b" ]; then fail identity "member.env of match-$i differs from match-0 beyond the id lines"; ok=0; fi
         if [ "$(envval "$dir/match-$i/etc/openexchange/match/member.env" CLUSTER_NODE)" != "$i" ]; then
             fail identity "match-$i member.env does not carry CLUSTER_NODE=$i"; ok=0
@@ -133,6 +138,26 @@ check_ports() { # dir
         fi
     done
     [ $ok = 1 ] && pass ports "node endpoint = base + id x stride + 6 on every host ($(basename "$dir"))"
+    return 0
+}
+
+check_bind() { # dir
+    local dir=$1 ok=1 h node want got addresses
+    for h in "$dir"/match-*; do
+        if grep -q '^SETTLEMENT_JOURNAL_ARCHIVE_BIND=' "$h/etc/openexchange/match/cluster.env"; then
+            fail bind "$(basename "$h"): cluster.env names SETTLEMENT_JOURNAL_ARCHIVE_BIND (one address for every member)"
+            ok=0
+        fi
+        node=$(envval "$h/etc/openexchange/match/member.env" CLUSTER_NODE)
+        addresses=$(envval "$h/etc/openexchange/match/cluster.env" CLUSTER_ADDRESSES)
+        want=$(cut -d, -f$((node + 1)) <<<"$addresses")
+        got=$(envval "$h/etc/openexchange/match/member.env" SETTLEMENT_JOURNAL_ARCHIVE_BIND)
+        if [ "$got" != "$want" ]; then
+            fail bind "$(basename "$h"): SETTLEMENT_JOURNAL_ARCHIVE_BIND='$got', the member's own address is '$want'"
+            ok=0
+        fi
+    done
+    [ $ok = 1 ] && pass bind "every ME journal archive listens on its member's own cluster address ($(basename "$dir"))"
     return 0
 }
 
@@ -258,6 +283,8 @@ run_all() { # dir0 dir100
     check_identity "$1"
     check_ports "$1"
     check_ports "$2"
+    check_bind "$1"
+    check_bind "$2"
     check_units "$1"
     check_analyze "$1"
 }
@@ -288,6 +315,10 @@ if [ $SELF_TEST = 1 ]; then
     render "$neg" 0
     printf 'METRICS_PORT=9501\n' >> "$neg/match-1/etc/openexchange/match/member.env"
     expect_fail "a node port off the rule" "METRICS_PORT=9501, the rule gives 9006" check_ports "$neg"
+    render "$neg" 0
+    sed -i 's/^SETTLEMENT_JOURNAL_ARCHIVE_BIND=.*/SETTLEMENT_JOURNAL_ARCHIVE_BIND=0.0.0.0/' \
+        "$neg/match-2/etc/openexchange/match/member.env"
+    expect_fail "a journal archive on every interface" "SETTLEMENT_JOURNAL_ARCHIVE_BIND='0.0.0.0'" check_bind "$neg"
     render "$neg" 0
     sed -i '/^RestartPreventExitStatus=78$/d' "$neg/match-0/etc/systemd/system/match-member.service"
     expect_fail "a unit without RestartPreventExitStatus=78" "match-member.service lacks RestartPreventExitStatus=78" check_units "$neg"

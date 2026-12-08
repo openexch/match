@@ -66,6 +66,7 @@ CLUSTER_PORT_BASE=9000 \
 CLUSTER_TIME_UNIT=us \
 BASE_DIR=/var/lib/match/node0 \
 ME_AUTH_KEYS='<keyId>:<CLASS>:<secretHex>::users=*;...' \
+ME_AUTH_CREDENTIAL='<keyId>:REPLICA:<secretHex>' \
 java -jar match-cluster/target/match-cluster.jar
 ```
 
@@ -88,10 +89,11 @@ All knobs are environment variables (most also accept a system property). The fu
 | `METRICS_PORT` | computed: `CLUSTER_PORT_BASE + nodeId x CLUSTER_PORT_STRIDE + 6` | `/health`, `/ready`, Prometheus `/metrics`: the same on every host at stride 0. Optional; a value that disagrees with the computed port refuses the boot |
 | `TRANSPORT_CONSENSUS_TERM_LENGTH` | `1m` | The consensus channel's term. Without it the channel took the driver's term (16m): two publications and two images of 48 MB per member of three. A power of two in [64k, 1g]; anything else refuses the boot |
 | `ME_AUTH_KEYS` | unset (every session rejected) | Node key table: `keyId:CLASS:secretHex::users=*` entries joined by `;`. Classes: `GATEWAY`, `FORWARDER`, `ADMIN`, `REPLICA`. A malformed table stops the node at boot |
-| `ME_AUTH_CREDENTIAL` | unset (client refuses to start) | Client credential `keyId:CLASS:secretHex`, required by the backup agent (`REPLICA`) |
+| `ME_AUTH_CREDENTIAL` | none, required on a member and the backup agent | Client credential `keyId:CLASS:secretHex`, class `REPLICA`, a key of `ME_AUTH_KEYS`. A member presents it to its peers' archives (log and snapshot replication, the boot's log-start read); the backup agent to the members. Unset, another class or not in the member's table refuses the boot (exit 78) |
 | `MATCH_ENGINE_FROM_CONFIG` | unset | Removed: engines are created only from the replicated `EngineConfig` message. `true` is accepted and ignored; any other value refuses the boot (exit 78). Unset it |
 | `MATCH_ENGINE_IMPL`, `MATCH_ENGINE_BOOK_CAPACITY` | unset | Removed: the order book implementation and capacity come from the replicated `EngineConfig`. Set, either refuses the boot (exit 78) |
 | `SETTLEMENT_JOURNAL_ENABLED` / `SETTLEMENT_JOURNAL_DIR` | `false` / none | Enables the ME journal; the directory must be on disk, not tmpfs |
+| `SETTLEMENT_JOURNAL_ARCHIVE_BIND` | `localhost` | Listen address of the ME journal archive (port base + id x stride + 10). Off-host readers need the member's own cluster address; never a wildcard. The port must be reachable only from the settlement bridge and market data hosts |
 | `SNAPSHOT_LOG_BYTES`, `SNAPSHOT_INTERVAL_MINUTES`, `SNAPSHOT_PRUNE_ENABLED` | see cluster-kit | Snapshot cadence and log pruning (shared with the core) |
 | `TRANSPORT_DRIVER_MODE` | `embedded` | `external` connects to a standalone media driver (`deploy/media-driver/launch-driver.sh`, or the cluster-tools `aeronmd@.service` under systemd) |
 | `TRANSPORT_IDLE_MODE`, `TRANSPORT_MTU`, `TRANSPORT_TERM_LENGTH`, `TRANSPORT_INTERFACE` | see `TransportConfig` | Aeron transport tuning |
@@ -124,6 +126,25 @@ Every archive a member launches, the cluster archive and the settlement journal 
 | `ARCHIVE_EVIDENCE_MAX_BYTES` | none, required | `0..2^40`: the bound on removed bytes kept as evidence in `oe-tail-evidence/` beside the archive |
 
 At level 0 a member whose host restarted cuts its log at the first lost write, rejoins and catches up, and stays flagged until an operator acknowledges the possible loss with `java -cp <jar> com.openexchange.cluster.ArchiveLossAck <archiveDir> --operator <name> --note <text>`: while `oe-host-restart-loss.pending` exists, `/metrics` carries `match_archive_host_restart_loss_unacked{archive="match"} 1` and `/health` an `archive_host_restart_loss:` text; readiness is unchanged. A cut of the settlement journal after a host restart is refused (`HOST_RESTART_CUT_UNSUPPORTED_KIND`, reseed the member). `/metrics` also carries this boot's counts, labelled `archive` (`match`, `match-journal`) and `kind`: `match_archive_tail_repairs_total`, `_tail_stop_set_total`, `_host_restart_verifications_total`, `_host_restart_cuts_total`, `_host_restart_cut_bytes_total`, and the gauge `match_archive_host_restart_cut_position{archive,recording}`. Every repair is recorded in `oe-tail-repairs.log` in the archive directory.
+
+### Archive access
+
+Both archives a member launches authenticate every control session and authorise every request; Aeron's default
+would let any host that reaches a control port purge, truncate, detach, delete or migrate recordings.
+
+| Archive | Port (offset) | Owner (any request) | Remote readers | Other sessions |
+|---|---|---|---|---|
+| member cluster archive | +1 | the member's own clients (consensus module, service container, snapshot check, log pruner, catch-up watchdog) | `REPLICA` key of `ME_AUTH_KEYS`: a peer member's archive replicating log or snapshots, the backup agent | no credential: recording descriptors and positions only (no replay, nothing mutating), for the cluster-kit log-start probe until that probe presents a credential |
+| settlement journal archive | +10 | the member's journal writer and journal retention | `GATEWAY` key of `ME_AUTH_KEYS`: the settlement bridge, the market data reader | rejected |
+
+The owner credential is 32 random bytes the member draws at boot for each archive; it never leaves the process. A
+reader may list, query and replay recordings (`ArchiveId`, `KeepAlive`, `Replay`, `BoundedReplay`, `ReplayToken`,
+`StopReplay`, `ListRecordings`, `ListRecordingsForUri`, `ListRecording`, `ListRecordingSubscriptions`,
+`FindLastMatchingRecording`, `RecordingPosition`, `StartPosition`, `StopPosition`, `MaxRecordedPosition`); every
+other request answers `UNAUTHORISED_ACTION`. Any other credential, class or secret is rejected at connect. A reader
+presents its credential in the archive client's connect request (`keyId:CLASS:secretHex`, the 38-byte cluster-kit v1
+frame, the same bytes it presents to the cluster). Operator tools that purge or migrate through the archive control
+protocol from outside the member are refused; the member's own pruner and journal retention do that work.
 
 ### Log retention and catch-up
 

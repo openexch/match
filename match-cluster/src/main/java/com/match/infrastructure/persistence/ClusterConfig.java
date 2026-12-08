@@ -107,6 +107,9 @@ public final class ClusterConfig
             com.openexchange.cluster.MemberCompat.NOT_INSTALLED;
     /** The service, when it is the engine's, so its /ready {@code compat=} is the validator's own value. */
     private AppClusteredService engineService;
+    private com.openexchange.cluster.auth.AuthKeyTable keys;
+    private com.openexchange.cluster.auth.ClusterCredentials peerCredentials;
+    private com.match.infrastructure.auth.ArchiveAuthority archiveAuthority;
 
     ClusterConfig(
             final int memberId,
@@ -207,8 +210,27 @@ public final class ClusterConfig
                 .nakMulticastMaxBackoffNs(1_000_000)  // 1ms max NAK backoff
                 .retransmitUnicastDelayNs(100_000);   // 100us retransmit delay
 
+        // The node-local key table (ME_AUTH_KEYS / -Dmatch.auth.keys), loaded once: the consensus module judges every
+        // cluster session by it, and both archives judge their remote readers by it. A malformed table throws here.
+        final com.openexchange.cluster.auth.AuthKeyTable keys =
+                com.openexchange.cluster.auth.AuthKeyTable.fromEnvironment(com.match.infrastructure.auth.MatchAuth.POLICY);
+        // This member's REPLICA credential (ME_AUTH_CREDENTIAL, required): what its archive presents to a peer's
+        // archive when it replicates log or snapshots from it. Unset, another class or not in the table: exit 78.
+        final com.openexchange.cluster.auth.ClusterCredentials peerCredentials;
+        try {
+            peerCredentials = com.match.infrastructure.auth.MatchAuth.requirePeerCredential(keys);
+        } catch (final IllegalStateException e) {
+            throw new SettingRefusedException(e.getMessage());
+        }
+        // The member archive's authority: the engine's own clients present the in-process owner credential and may
+        // send any request; a remote REPLICA reader may replay and read the catalog; nothing else is admitted
+        // (ArchiveAuthority).
+        final com.match.infrastructure.auth.ArchiveAuthority archiveAuthority =
+                com.match.infrastructure.auth.ArchiveAuthority.member(keys);
+
         final AeronArchive.Context replicationArchiveContext = new AeronArchive.Context()
-                .controlResponseChannel("aeron:udp?endpoint=" + hostname + ":0");
+                .controlResponseChannel("aeron:udp?endpoint=" + hostname + ":0")
+                .credentialsSupplier(peerCredentials.supplier());
 
         // ==================== ULTRA-LOW LATENCY ARCHIVE CONFIG ====================
         final Archive.Context archiveContext = new Archive.Context()
@@ -235,12 +257,16 @@ public final class ClusterConfig
                 // Max concurrent recordings/replays
                 .maxConcurrentRecordings(10)
                 .maxConcurrentReplays(10);
+        archiveAuthority.install(archiveContext);
 
+        // The engine's own client of the member archive (the consensus module, every service container, and what
+        // clones their contexts: the snapshot check, the log pruner, the catch-up watchdog's own read): the owner.
         final AeronArchive.Context aeronArchiveContext = new AeronArchive.Context()
                 .lock(NoOpLock.INSTANCE)
                 .controlRequestChannel(archiveContext.localControlChannel())
                 .controlRequestStreamId(archiveContext.localControlStreamId())
                 .controlResponseChannel(archiveContext.localControlChannel())
+                .credentialsSupplier(archiveAuthority.ownerCredentials())
                 .aeronDirectoryName(aeronDirName);
 
         // Snapshot channel term-length is configurable (TRANSPORT_SNAPSHOT_TERM_LENGTH):
@@ -288,7 +314,7 @@ public final class ClusterConfig
         // One instance of each; Aeron calls each supplier once per consensus module. Their /metrics series are
         // rendered here (AuthMetrics) and handed to the service as text: the service holds no authenticator.
         final com.openexchange.cluster.auth.ClusterAuthenticator authenticator =
-                com.match.infrastructure.auth.MatchAuth.authenticatorFromEnvironment(consensusModuleContext::sessionTimeoutNs);
+                com.match.infrastructure.auth.MatchAuth.authenticator(keys, consensusModuleContext::sessionTimeoutNs);
         final com.openexchange.cluster.auth.ClassAuthorisationService authorisation =
                 com.match.infrastructure.auth.MatchAuth.authorisationService();
         consensusModuleContext
@@ -349,8 +375,29 @@ public final class ClusterConfig
         {
             config.engineService = engineService;
         }
+        config.keys = keys;
+        config.peerCredentials = peerCredentials;
+        config.archiveAuthority = archiveAuthority;
         config.applyMemberCompat();
         return config;
+    }
+
+    /** The node-local key table the consensus module and both archives judge sessions by. */
+    public com.openexchange.cluster.auth.AuthKeyTable keys()
+    {
+        return keys;
+    }
+
+    /** This member's REPLICA credential, presented to its peers' archives (replication, the boot's log-start read). */
+    public com.openexchange.cluster.auth.ClusterCredentials peerCredentials()
+    {
+        return peerCredentials;
+    }
+
+    /** The member archive's authenticator and authorisation service, and its owner credential. */
+    public com.match.infrastructure.auth.ArchiveAuthority archiveAuthority()
+    {
+        return archiveAuthority;
     }
 
     // ==================== S4: removed launch-mode settings ====================

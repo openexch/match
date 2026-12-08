@@ -96,6 +96,7 @@ public class MeBackupAuthorityClusterTest {
                     .controlChannel("aeron:udp?endpoint=localhost:0")
                     .localControlChannel("aeron:ipc?term-length=1m")
                     .replicationChannel("aeron:udp?endpoint=localhost:0")
+                    .archiveClientContext(ClusterBackupApp.replicationClientContext(credentials))
                     .recordingEventsEnabled(false)
                     .threadingMode(ArchiveThreadingMode.SHARED);
             archive = Archive.launch(archiveContext);

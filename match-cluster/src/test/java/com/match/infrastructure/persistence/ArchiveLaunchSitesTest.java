@@ -201,4 +201,43 @@ public class ArchiveLaunchSitesTest {
                     Archive.launch(other);
                 } }"""));
     }
+
+    private static final Pattern NEW_ARCHIVE_CONTEXT = Pattern.compile("\\bnew\\s+Archive\\.Context\\(\\)");
+    private static final Pattern AUTHORITY_INSTALL = Pattern.compile("\\.install\\(");
+
+    /**
+     * Every archive context built in production code (except the backup's own archive) gets an
+     * {@code ArchiveAuthority} installed in the same file: Aeron's archive default authenticates everyone and
+     * authorises every request (purge, truncate, detach, delete) to any host that reaches the control port.
+     */
+    @Test
+    public void everyArchiveContextInProductionCodeInstallsAnArchiveAuthority() throws IOException {
+        final Path root = repoRoot();
+        final List<String> missing = new ArrayList<>();
+        final List<String> sites = new ArrayList<>();
+        try (Stream<Path> modules = Files.list(root)) {
+            for (final Path module : modules.filter(p -> Files.isDirectory(p.resolve("src").resolve("main"))).toList()) {
+                try (Stream<Path> files = Files.walk(module.resolve("src").resolve("main"))) {
+                    for (final Path f : files.filter(p -> p.toString().endsWith(".java")).toList()) {
+                        final String code = code(Files.readString(f));
+                        final String name = f.getFileName().toString();
+                        final long contexts = NEW_ARCHIVE_CONTEXT.matcher(code).results().count();
+                        if (contexts == 0 || name.equals(EXCLUDED)) {
+                            continue;
+                        }
+                        sites.add(name);
+                        final long installs = AUTHORITY_INSTALL.matcher(code).results().count();
+                        if (!code.contains("ArchiveAuthority") || installs < contexts) {
+                            missing.add(name + " (" + contexts + " archive context(s), " + installs + " install(s))");
+                        }
+                    }
+                }
+            }
+        }
+        assertTrue("the scan found the engine's archive contexts: " + sites,
+                sites.contains("ClusterConfig.java") && sites.contains("SettlementJournalRuntime.java"));
+        if (!missing.isEmpty()) {
+            fail("archive contexts without an ArchiveAuthority installed: " + missing);
+        }
+    }
 }

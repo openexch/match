@@ -31,12 +31,16 @@ public final class TestAuth {
             "4:ADMIN:" + SECRET_ADMIN + "::users=*",
             "7:REPLICA:" + SECRET_REPLICA + "::users=*");
 
+    /** The member's own REPLICA credential (ME_AUTH_CREDENTIAL): what it presents to its peers' archives. */
+    public static final String MEMBER_CREDENTIAL = "7:REPLICA:" + SECRET_REPLICA;
+
     private TestAuth() {
     }
 
-    /** Publish the test key table where ClusterConfig reads it. Idempotent. */
+    /** Publish the test key table and the members' REPLICA credential where ClusterConfig reads them. Idempotent. */
     public static void install() {
         System.setProperty(MatchAuth.POLICY.keysProperty(), KEYS);
+        System.setProperty(MatchAuth.POLICY.credentialProperty(), MEMBER_CREDENTIAL);
     }
 
     public static void clear() {

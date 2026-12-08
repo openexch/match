@@ -5,6 +5,7 @@ import com.openexchange.cluster.auth.AuthKeyTable;
 import com.openexchange.cluster.auth.AuthPolicy;
 import com.openexchange.cluster.auth.ClassAuthorisationService;
 import com.openexchange.cluster.auth.ClusterAuthenticator;
+import com.openexchange.cluster.auth.ClusterCredentials;
 import com.openexchange.cluster.auth.ClusterSessionClass;
 
 /**
@@ -48,7 +49,34 @@ public final class MatchAuth {
      * session (kit docs/auth.md).
      */
     public static ClusterAuthenticator authenticatorFromEnvironment(final java.util.function.LongSupplier sessionTimeoutNs) {
-        return new ClusterAuthenticator(AuthKeyTable.fromEnvironment(POLICY), ClusterAuthenticator.DEFAULT_MAX_PENDING,
+        return authenticator(AuthKeyTable.fromEnvironment(POLICY), sessionTimeoutNs);
+    }
+
+    /** The consensus module's authenticator over {@code keys} (the table the member's archives also judge readers by). */
+    public static ClusterAuthenticator authenticator(final AuthKeyTable keys,
+                                                     final java.util.function.LongSupplier sessionTimeoutNs) {
+        return new ClusterAuthenticator(keys, ClusterAuthenticator.DEFAULT_MAX_PENDING,
                 () -> ClusterAuthenticator.backupWindowMsFor(sessionTimeoutNs.getAsLong()));
+    }
+
+    /**
+     * The member's own reader credential: {@code ME_AUTH_CREDENTIAL} / {@code -Dmatch.auth.credential}, class REPLICA,
+     * required (no default). A member presents it to its peers' archives when it replicates their log or snapshots
+     * (Aeron's archive replication) and when it reads their log start at boot; a peer's archive admits a REPLICA reader
+     * to replay and catalog reads only. It must authenticate against this member's own table ({@code keys}), the
+     * table every member carries.
+     *
+     * @throws IllegalStateException unset, malformed, another class, or not a key of {@code keys}; the message names
+     *                               the setting and the keyId, never the secret
+     */
+    public static ClusterCredentials requirePeerCredential(final AuthKeyTable keys) {
+        final ClusterCredentials c =
+                ClusterCredentials.requireFromEnvironment(POLICY, ArchiveAuthority.MEMBER_ARCHIVE_READER);
+        if (keys.authenticate(c) == null) {
+            throw new IllegalStateException(POLICY.credentialEnv() + " (-D" + POLICY.credentialProperty() + ", keyId "
+                    + c.keyId() + ") does not authenticate against this member's " + POLICY.keysEnv()
+                    + ": a member presents it to its peers' archives, which judge it by the same table");
+        }
+        return c;
     }
 }

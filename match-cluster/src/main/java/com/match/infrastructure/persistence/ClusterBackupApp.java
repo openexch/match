@@ -126,6 +126,7 @@ public class ClusterBackupApp {
             .controlChannel("aeron:udp?endpoint=" + backupHost + ":0")
             .localControlChannel("aeron:ipc?term-length=1m")
             .replicationChannel("aeron:udp?endpoint=" + backupHost + ":0")
+            .archiveClientContext(replicationClientContext(credentials))
             .recordingEventsEnabled(false)
             .threadingMode(ArchiveThreadingMode.SHARED);
 
@@ -176,9 +177,19 @@ public class ClusterBackupApp {
 
     /**
      * The backup's ClusterBackup context, the one place it is built (main and the backup-authority cluster
-     * test use it). {@code credentials} are presented with every BackupQuery: the ME's authenticator judges
+     * test use it). {@code credentials} are presented with every BackupQuery and to the member's archive: the ME's authenticator judges
      * them and its class table lets REPLICA query, nobody else.
      */
+    /**
+     * The client context the backup's own archive replicates snapshots with: a session on the member's archive,
+     * which admits the backup as a REPLICA reader (replay and catalog reads only).
+     */
+    static AeronArchive.Context replicationClientContext(
+        final com.openexchange.cluster.auth.ClusterCredentials credentials) {
+        return new AeronArchive.Context().credentialsSupplier(credentials == null
+            ? new io.aeron.security.NullCredentialsSupplier() : credentials.supplier());
+    }
+
     static ClusterBackup.Context backupContext(
         final String aeronDirName,
         final File baseDir,
@@ -195,7 +206,9 @@ public class ClusterBackupApp {
             .aeronDirectoryName(aeronDirName)
             .clusterDirectoryName(new File(baseDir, ClusterConfig.CLUSTER_SUB_DIR).getAbsolutePath())
             .archiveContext(localArchiveContext)
-            .clusterArchiveContext(clusterArchiveContext)
+            // the member's archive admits the backup as a REPLICA reader (replay and catalog reads only)
+            .clusterArchiveContext(clusterArchiveContext.credentialsSupplier(credentials == null
+                ? new io.aeron.security.NullCredentialsSupplier() : credentials.supplier()))
             .clusterBackupIntervalNs(backupIntervalNs)
             .clusterConsensusEndpoints(clusterConsensusEndpoints)
             .consensusChannel(consensusChannel)

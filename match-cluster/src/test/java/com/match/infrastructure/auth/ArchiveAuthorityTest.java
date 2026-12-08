@@ -1,0 +1,337 @@
+// SPDX-License-Identifier: Apache-2.0
+package com.match.infrastructure.auth;
+
+import com.match.TestPorts;
+import com.match.infrastructure.persistence.TestAuth;
+import com.openexchange.cluster.auth.AuthKeyTable;
+import com.openexchange.cluster.auth.ClusterCredentials;
+import com.openexchange.cluster.auth.ClusterSessionClass;
+import io.aeron.Aeron;
+import io.aeron.Publication;
+import io.aeron.Subscription;
+import io.aeron.archive.Archive;
+import io.aeron.archive.ArchiveThreadingMode;
+import io.aeron.archive.client.AeronArchive;
+import io.aeron.archive.client.ArchiveException;
+import io.aeron.archive.codecs.SourceLocation;
+import io.aeron.driver.MediaDriver;
+import io.aeron.driver.ThreadingMode;
+import io.aeron.security.CredentialsSupplier;
+import io.aeron.security.NullCredentialsSupplier;
+import org.agrona.CloseHelper;
+import org.agrona.IoUtil;
+import org.agrona.concurrent.UnsafeBuffer;
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+
+import java.io.File;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.HexFormat;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
+
+/**
+ * The archives a member launches judge every control session ({@link ArchiveAuthority}), on a real archive and a real
+ * client over UDP:
+ * <ul>
+ *   <li>the settlement journal archive: the engine's owner credential records and purges; a GATEWAY reader lists and
+ *       replays, and every mutating request it sends is refused with {@code UNAUTHORISED_ACTION}; a session with no
+ *       credential, a wrong secret or another class is rejected at connect;</li>
+ *   <li>the member archive: a REPLICA reader replays and may not purge; a session with no credential may read the
+ *       catalog (the kit's log-start probe) and nothing else, no replay; a GATEWAY key is rejected.</li>
+ * </ul>
+ */
+public class ArchiveAuthorityTest {
+
+    private static final int STREAM_ID = 4001;
+    private static final String RECORDED_CHANNEL = "aeron:ipc?term-length=64k";
+    private static final int REPLAY_STREAM_ID = 4_099;
+    private static final int MESSAGES = 50;
+    private static final long TIMEOUT_NS = TimeUnit.SECONDS.toNanos(3);
+
+    private static final AuthKeyTable KEYS = AuthKeyTable.fromSpec(TestAuth.KEYS, MatchAuth.POLICY);
+
+    private Path tmp;
+    private MediaDriver driver;
+    private Archive journalArchive;
+    private Archive memberArchive;
+    private ArchiveAuthority journal;
+    private ArchiveAuthority member;
+    private int journalPort;
+    private int memberPort;
+
+    @Before
+    public void setUp() throws Exception {
+        tmp = Files.createTempDirectory("archive-authority");
+        driver = MediaDriver.launchEmbedded(new MediaDriver.Context()
+                .threadingMode(ThreadingMode.SHARED)
+                .dirDeleteOnStart(true)
+                .dirDeleteOnShutdown(true));
+        journal = ArchiveAuthority.journal(KEYS);
+        member = ArchiveAuthority.member(KEYS);
+        journalPort = TestPorts.port();
+        memberPort = TestPorts.port();
+        journalArchive = Archive.launch(journal.install(archiveContext("journal", journalPort, 4010, 4011)));
+        memberArchive = Archive.launch(member.install(archiveContext("member", memberPort, 4020, 4021)));
+    }
+
+    @After
+    public void tearDown() {
+        CloseHelper.quietCloseAll(journalArchive, memberArchive, driver);
+        if (tmp != null) {
+            IoUtil.delete(tmp.toFile(), true);
+        }
+    }
+
+    private Archive.Context archiveContext(final String name, final int port, final int controlStream,
+                                           final int localControlStream) {
+        return new Archive.Context()
+                .aeronDirectoryName(driver.aeronDirectoryName())
+                .archiveDir(new File(tmp.toFile(), name))
+                .controlChannel("aeron:udp?endpoint=localhost:" + port)
+                .controlStreamId(controlStream)
+                .localControlChannel("aeron:ipc?term-length=64k")
+                .localControlStreamId(localControlStream)
+                .replicationChannel("aeron:udp?endpoint=localhost:0")
+                .recordingEventsEnabled(false)
+                .threadingMode(ArchiveThreadingMode.SHARED)
+                .fileSyncLevel(0)
+                .segmentFileLength(1 << 20)
+                .deleteArchiveOnStart(true);
+    }
+
+    private AeronArchive connect(final int port, final int controlStream, final CredentialsSupplier credentials) {
+        return AeronArchive.connect(new AeronArchive.Context()
+                .aeronDirectoryName(driver.aeronDirectoryName())
+                .controlRequestChannel("aeron:udp?endpoint=localhost:" + port)
+                .controlRequestStreamId(controlStream)
+                .controlResponseChannel("aeron:udp?endpoint=localhost:0")
+                .messageTimeoutNs(TIMEOUT_NS)
+                .credentialsSupplier(credentials));
+    }
+
+    private AeronArchive journalClient(final CredentialsSupplier credentials) {
+        return connect(journalPort, 4010, credentials);
+    }
+
+    private AeronArchive memberClient(final CredentialsSupplier credentials) {
+        return connect(memberPort, 4020, credentials);
+    }
+
+    /** Records {@value #MESSAGES} messages through {@code owner}; returns the stopped recording's id. */
+    private static long record(final AeronArchive owner) {
+        final Aeron aeron = owner.context().aeron();
+        final long subscriptionId = owner.startRecording(RECORDED_CHANNEL, STREAM_ID, SourceLocation.LOCAL);
+        try (Publication pub = aeron.addExclusivePublication(RECORDED_CHANNEL, STREAM_ID)) {
+            final UnsafeBuffer buffer = new UnsafeBuffer(new byte[64]);
+            long position = 0;
+            for (int i = 0; i < MESSAGES; i++) {
+                buffer.putInt(0, i);
+                final long deadline = System.nanoTime() + TIMEOUT_NS;
+                while ((position = pub.offer(buffer, 0, 64)) < 0) {
+                    assertTrue("offer did not succeed: " + position, System.nanoTime() < deadline);
+                    Thread.onSpinWait();
+                }
+            }
+            final long recordingId = recordingOf(owner);
+            final long deadline = System.nanoTime() + TIMEOUT_NS;
+            while (owner.getRecordingPosition(recordingId) < position) {
+                assertTrue("the recording did not reach " + position, System.nanoTime() < deadline);
+                Thread.yield();
+            }
+        } finally {
+            owner.stopRecording(subscriptionId);
+        }
+        return recordingOf(owner);
+    }
+
+    private static long recordingOf(final AeronArchive archive) {
+        final long[] id = {-1};
+        final long deadline = System.nanoTime() + TIMEOUT_NS;
+        while (id[0] < 0) {
+            archive.listRecordingsForUri(0, 10, "aeron:ipc", STREAM_ID,
+                    (cs, corr, recordingId, startTs, stopTs, start, stop, initialTermId, segLen, termLen, mtu,
+                     sessionId, streamId, stripped, original, source) -> id[0] = recordingId);
+            assertTrue("no recording listed", id[0] >= 0 || System.nanoTime() < deadline);
+        }
+        return id[0];
+    }
+
+    private static int countRecordings(final AeronArchive archive) {
+        return archive.listRecordingsForUri(0, 10, "aeron:ipc", STREAM_ID,
+                (cs, corr, recordingId, startTs, stopTs, start, stop, initialTermId, segLen, termLen, mtu,
+                 sessionId, streamId, stripped, original, source) -> { });
+    }
+
+    /** Replays the whole recording to {@code reader} over IPC; returns the messages read. */
+    private static int replay(final AeronArchive reader, final long recordingId) {
+        final long stop = reader.getStopPosition(recordingId);
+        final long sessionId = reader.startReplay(recordingId, 0, stop, "aeron:ipc", REPLAY_STREAM_ID);
+        final int[] read = {0};
+        try (Subscription sub = reader.context().aeron().addSubscription(
+                io.aeron.ChannelUri.addSessionId("aeron:ipc", (int) sessionId), REPLAY_STREAM_ID)) {
+            final long deadline = System.nanoTime() + TIMEOUT_NS;
+            while (read[0] < MESSAGES && System.nanoTime() < deadline) {
+                if (sub.poll((buffer, offset, length, header) -> read[0]++, 10) == 0) {
+                    Thread.yield();
+                }
+            }
+        }
+        return read[0];
+    }
+
+    private static void assertUnauthorised(final String what, final Consumer<AeronArchive> request,
+                                           final AeronArchive client) {
+        try {
+            request.accept(client);
+            fail(what + " was accepted");
+        } catch (final ArchiveException e) {
+            assertEquals(what + ": " + e.getMessage(), ArchiveException.UNAUTHORISED_ACTION, e.errorCode());
+        }
+    }
+
+    private void assertRejectedAtConnect(final String what, final int port, final int stream,
+                                         final CredentialsSupplier credentials) {
+        try (AeronArchive ignored = connect(port, stream, credentials)) {
+            fail(what + " was admitted");
+        } catch (final RuntimeException expected) {
+            // the archive rejects the session before any request: Aeron surfaces it as an authentication failure
+        }
+    }
+
+    private static CredentialsSupplier creds(final ClusterSessionClass c) {
+        return TestAuth.credentials(c);
+    }
+
+    @Test
+    public void journalArchive_ownerRecordsAndPurges_readerReplaysButCannotMutate() {
+        try (AeronArchive owner = journalClient(journal.ownerCredentials());
+             AeronArchive reader = journalClient(creds(ArchiveAuthority.JOURNAL_READER))) {
+            final long recordingId = record(owner);
+
+            // the reader lists and replays every message
+            assertEquals(1, countRecordings(reader));
+            assertEquals(MESSAGES, replay(reader, recordingId));
+
+            // every mutating request of the reader is refused, the recording untouched
+            final long denied = journal.deniedCount();
+            assertUnauthorised("purgeRecording", a -> a.purgeRecording(recordingId), reader);
+            assertUnauthorised("truncateRecording", a -> a.truncateRecording(recordingId, 0), reader);
+            assertUnauthorised("detachSegments", a -> a.detachSegments(recordingId, 0), reader);
+            assertUnauthorised("deleteDetachedSegments", a -> a.deleteDetachedSegments(recordingId), reader);
+            assertUnauthorised("purgeSegments", a -> a.purgeSegments(recordingId, 0), reader);
+            assertUnauthorised("startRecording",
+                    a -> a.startRecording(RECORDED_CHANNEL, STREAM_ID + 1, SourceLocation.LOCAL), reader);
+            assertUnauthorised("extendRecording",
+                    a -> a.extendRecording(recordingId, RECORDED_CHANNEL, STREAM_ID, SourceLocation.LOCAL), reader);
+            assertUnauthorised("stopRecording", a -> a.stopRecording(RECORDED_CHANNEL, STREAM_ID), reader);
+            assertEquals("each refusal counted", denied + 8, journal.deniedCount());
+            assertEquals(1, countRecordings(owner));
+            assertEquals(MESSAGES, replay(reader, recordingId));
+
+            // the engine's own client (the journal retention's session) purges
+            owner.purgeRecording(recordingId);
+            assertEquals(0, countRecordings(owner));
+            assertTrue(journal.ownerSessionCount() >= 1);
+            assertTrue(journal.readerSessionCount() >= 1);
+        }
+    }
+
+    @Test
+    public void journalArchive_rejectsNoCredentialWrongSecretAndAnotherClass() {
+        final long rejected = journal.rejectedSessionCount();
+        assertRejectedAtConnect("no credential", journalPort, 4010, new NullCredentialsSupplier());
+        assertRejectedAtConnect("a wrong secret", journalPort, 4010, new ClusterCredentials(
+                ClusterSessionClass.GATEWAY, 1, HexFormat.of().parseHex("ee".repeat(32))).supplier());
+        assertRejectedAtConnect("a REPLICA key", journalPort, 4010, creds(ClusterSessionClass.REPLICA));
+        assertRejectedAtConnect("a FORWARDER key", journalPort, 4010, creds(ClusterSessionClass.FORWARDER));
+        assertRejectedAtConnect("another archive's owner credential", journalPort, 4010, member.ownerCredentials());
+        assertTrue("the rejections are counted", journal.rejectedSessionCount() >= rejected + 3);
+        assertEquals(0, journal.readerSessionCount());
+        assertEquals(0, journal.catalogSessionCount());
+    }
+
+    @Test
+    public void memberArchive_replicaReplaysButCannotPurge_uncredentialedReadsTheCatalogOnly() {
+        try (AeronArchive owner = memberClient(member.ownerCredentials());
+             AeronArchive replica = memberClient(creds(ArchiveAuthority.MEMBER_ARCHIVE_READER));
+             AeronArchive probe = memberClient(new NullCredentialsSupplier())) {
+            final long recordingId = record(owner);
+
+            // a peer member or the backup (REPLICA) replays, and may not purge
+            assertEquals(MESSAGES, replay(replica, recordingId));
+            assertUnauthorised("purgeRecording", a -> a.purgeRecording(recordingId), replica);
+            assertUnauthorised("truncateRecording", a -> a.truncateRecording(recordingId, 0), replica);
+
+            // the kit's uncredentialed log-start probe: descriptors and positions, nothing else
+            assertEquals(1, countRecordings(probe));
+            final long[] listed = {0};
+            probe.listRecording(recordingId, (cs, corr, id, startTs, stopTs, start, stop, initialTermId, segLen,
+                                              termLen, mtu, sessionId, streamId, stripped, original, source) ->
+                    listed[0]++);
+            assertEquals(1, listed[0]);
+            assertUnauthorised("a probe's replay",
+                    a -> a.startReplay(recordingId, 0, Long.MAX_VALUE, "aeron:ipc", REPLAY_STREAM_ID), probe);
+            assertUnauthorised("a probe's purge", a -> a.purgeRecording(recordingId), probe);
+            assertUnauthorised("a probe's stop position", a -> a.getStopPosition(recordingId), probe);
+
+            assertEquals(1, countRecordings(owner));
+            assertTrue(member.catalogSessionCount() >= 1);
+            owner.purgeRecording(recordingId);
+            assertEquals(0, countRecordings(owner));
+        }
+        assertRejectedAtConnect("a GATEWAY key on the member archive", memberPort, 4020,
+                creds(ClusterSessionClass.GATEWAY));
+    }
+
+    /**
+     * A peer's catch-up path: Aeron's archive replication, where the destination archive's own client session on the
+     * source presents the destination's {@code archiveClientContext} credential. With the member's REPLICA credential
+     * the recording replicates whole; with none (a catalog probe: no replay) nothing is replicated.
+     */
+    @Test
+    public void memberArchive_aPeerWithTheReplicaCredentialReplicatesAndOneWithoutDoesNot() {
+        final long recordingId;
+        final long stop;
+        try (AeronArchive owner = memberClient(member.ownerCredentials())) {
+            recordingId = record(owner);
+            stop = owner.getStopPosition(recordingId);
+        }
+        assertEquals(stop, replicateFrom(recordingId, stop, creds(ArchiveAuthority.MEMBER_ARCHIVE_READER),
+                "peer-replica", TestPorts.port()));
+        assertTrue("an uncredentialed peer replicated the recording",
+                replicateFrom(recordingId, stop, new NullCredentialsSupplier(), "peer-none", TestPorts.port()) < stop);
+    }
+
+    /**
+     * Replicates {@code srcRecordingId} from the member archive into a fresh archive: the stop position of the replica
+     * once it reaches {@code expected}, else the highest stopped position seen by the deadline (-1: none).
+     */
+    private long replicateFrom(final long srcRecordingId, final long expected, final CredentialsSupplier peerCredentials,
+                               final String name, final int port) {
+        try (Archive peer = Archive.launch(archiveContext(name, port, 4030, 4031)
+                     .archiveClientContext(new AeronArchive.Context().credentialsSupplier(peerCredentials)));
+             AeronArchive local = connect(port, 4030, new NullCredentialsSupplier())) {
+            final io.aeron.archive.client.ReplicationParams params = new io.aeron.archive.client.ReplicationParams();
+            local.replicate(srcRecordingId, 4020, "aeron:udp?endpoint=localhost:" + memberPort, params);
+            final long[] stopped = {-1};
+            final long deadline = System.nanoTime() + TIMEOUT_NS;
+            while (stopped[0] != expected && System.nanoTime() < deadline) {
+                local.listRecordings(0, 10, (cs, corr, id, startTs, stopTs, start, stopPos, initialTermId, segLen,
+                                             termLen, mtu, sessionId, streamId, stripped, original, source) -> {
+                    if (stopPos != AeronArchive.NULL_POSITION) {
+                        stopped[0] = Math.max(stopped[0], stopPos);
+                    }
+                });
+                Thread.yield();
+            }
+            return stopped[0];
+        }
+    }
+}

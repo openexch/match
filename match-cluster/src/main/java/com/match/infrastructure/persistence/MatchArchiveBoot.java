@@ -75,7 +75,7 @@ public final class MatchArchiveBoot implements AutoCloseable {
         // the journal archive first: it never raises a loss flag, so a refusal of the member archive after it leaves
         // nothing but the journal's own completed repairs behind, and a refusal of the journal changes no file at all
         final ArchiveBoot.TailReport journal = journalRuntime == null ? null
-                : journalRuntime.prepareArchive(durability, build, log, CONTINUITY_PROVEN);
+                : journalRuntime.prepareArchive(durability, build, log, CONTINUITY_PROVEN, cfg.keys());
         final ArchiveBoot.TailReport member;
         try {
             member = ArchiveBoot.prepare(cfg.archiveContext(), ArchiveRole.MATCH, durability, METRIC_PREFIX, build,
@@ -203,9 +203,11 @@ public final class MatchArchiveBoot implements AutoCloseable {
                     if (peer == self) {
                         continue;
                     }
+                    // a peer's archive admits this member as a REPLICA reader (its catalog and replay, nothing else)
                     try (AeronArchive archive = AeronArchive.connect(LogExtent.remoteContext(aeron, null,
                             peer.archiveEndpoint(), LogExtent.hostOf(self.archiveEndpoint()), timeoutMs,
-                            t -> log.accept("[ARCHIVE-TAIL] peer " + peer.id() + " archive: " + t)))) {
+                            t -> log.accept("[ARCHIVE-TAIL] peer " + peer.id() + " archive: " + t))
+                            .credentialsSupplier(cfg.peerCredentials().supplier()))) {
                         final LogExtent extent = LogExtent.byStream(archive, cm.logStreamId());
                         if (extent == null) {
                             log.accept("[ARCHIVE-TAIL] peer log starts not read: member " + peer.id()

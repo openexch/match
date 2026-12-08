@@ -28,9 +28,9 @@ The external media driver unit, `aeronmd@.service`, ships with cluster-tools (`d
    | File | Scope | Holds |
    |---|---|---|
    | `cluster.env` | the same on every host | `CLUSTER_ADDRESSES`, `CLUSTER_PORT_BASE`, `CLUSTER_PORT_STRIDE`, the lifecycle and retention bounds (required, no default), the ME journal and transport settings |
-   | `member.env` | this host | `CLUSTER_NODE` (and `METRICS_PORT` only as an optional override) |
+   | `member.env` | this host | `CLUSTER_NODE`, `SETTLEMENT_JOURNAL_ARCHIVE_BIND` (this member's own address in `CLUSTER_ADDRESSES`), and `METRICS_PORT` only as an optional override |
    | `host.env` | this host | `JAVA_HEAP`, `CPU_SET`, `JAVA_OPTS` |
-   | `secrets.env` | root:root 0600 | `ME_AUTH_KEYS` (systemd reads it before dropping privileges) |
+   | `secrets.env` | root:root 0600 | `ME_AUTH_KEYS` and `ME_AUTH_CREDENTIAL` (this member's `REPLICA` key; systemd reads the file before dropping privileges) |
 
 5. `systemctl enable --now match-member.service` (or `match-member-embedded.service`; the two conflict).
    Enabling the external unit also links it into `aeronmd@match.service.wants/`.
@@ -45,6 +45,14 @@ member, log, transfer), offset 6 is the node HTTP endpoint (`/health`, `/ready`,
 ME journal archive control. With stride 0 (one member per host) every host uses the same ports: 9001 to 9006 and
 9010 at the default base. The engine computes the node endpoint port from the rule; `METRICS_PORT` is an optional
 explicit override, accepted only when it equals the rule's number (any other value refuses the boot).
+
+Both archive control ports authenticate every session (root README, "Archive access"), and the firewall still narrows
+who reaches them:
+
+- offset 10, the ME journal archive, listens on `SETTLEMENT_JOURNAL_ARCHIVE_BIND`, the member's own cluster address
+  (never a wildcard). Open it only to the settlement bridge and market data hosts; they present a `GATEWAY` key.
+- offset 1, the member's cluster archive, listens on the member's cluster address. Open it only to the other members
+  and the backup host; they present a `REPLICA` key.
 
 ## Driver modes and restarts
 
