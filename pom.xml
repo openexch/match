@@ -30,7 +30,7 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <maven.compiler.source>21</maven.compiler.source>
         <maven.compiler.target>21</maven.compiler.target>
-        <cluster-kit.version>0.1.49-runtime.20261208.strictlifecycle.g87765a1</cluster-kit.version>
+        <cluster-kit.version>0.1.50-runtime.20261208.releaseforbidden.g831d8b4</cluster-kit.version>
         <aeron.version>1.54.3</aeron.version>
         <agrona.version>2.7.2</agrona.version>
         <sbe.version>1.40.1</sbe.version>
