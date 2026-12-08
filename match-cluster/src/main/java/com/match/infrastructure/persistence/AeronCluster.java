@@ -282,7 +282,7 @@ public class AeronCluster {
                 Archive ignored = Archive.launch(clusterConfig.archiveContext());
                 ConsensusModule ignored1 = watchQuorum(lifecycle, verified(archiveBoot, clusterConfig,
                         ConsensusModule.launch(clusterConfig.consensusModuleContext()
-                                .terminationHook(lifecycle::onClusterTermination))), archiveBoot);
+                                .terminationHook(lifecycle::onClusterTermination))), archiveBoot, clusterConfig);
                 ClusteredServiceContainer ignored2 = ClusteredServiceContainer.launch(
                         clusterConfig.clusteredServiceContext().terminationHook(lifecycle::onClusterTermination)))
         {
@@ -325,7 +325,7 @@ public class AeronCluster {
                             .mtuLength(8192),  // 8KB MTU
                         clusterConfig.archiveContext(),
                         clusterConfig.consensusModuleContext().terminationHook(lifecycle::onClusterTermination))),
-                        archiveBoot);
+                        archiveBoot, clusterConfig);
                 // Journal archive is a driver client: start only after ClusteredMediaDriver is up.
                 com.match.infrastructure.journal.SettlementJournalRuntime ignoredJournal =
                         journalRuntime == null ? null
@@ -353,20 +353,24 @@ public class AeronCluster {
     /**
      * The kit's quorum watchdog, started the moment the consensus module has launched
      * (after the DNS wait and the external-driver wait, before the service container): exit 1 when no leader is
-     * ever known within ENGINE_QUORUM_WAIT_MS. Returns the module so it stays in the try-with-resources.
+     * ever known within ENGINE_QUORUM_WAIT_MS. Returns the module so it stays in the try-with-resources. The catch-up
+     * watchdog reads the leader's log start from the leader's member archive as a REPLICA reader: it presents this
+     * member's peer credential (ME_AUTH_CREDENTIAL), the one its archive presents for replication.
      */
     private static ConsensusModule watchQuorum(final EngineLifecycle lifecycle, final ConsensusModule module,
-                                               final MatchArchiveBoot archiveBoot) {
+                                               final MatchArchiveBoot archiveBoot, final ClusterConfig clusterConfig) {
         // with the member archive: a member that cut its log after a host restart and can no longer catch up exits
         // 78 naming the cut (a restart cannot bring the cut range back)
-        lifecycle.watchQuorum(module.context(), archiveBoot.archiveDir());
+        lifecycle.watchQuorum(module.context(), archiveBoot.archiveDir(), clusterConfig.peerCredentials().supplier());
         return module;
     }
 
     /** Embedded mode: the consensus module inside the clustered media driver. */
     private static ClusteredMediaDriver watchQuorum(final EngineLifecycle lifecycle, final ClusteredMediaDriver driver,
-                                                    final MatchArchiveBoot archiveBoot) {
-        lifecycle.watchQuorum(driver.consensusModule().context(), archiveBoot.archiveDir());
+                                                    final MatchArchiveBoot archiveBoot,
+                                                    final ClusterConfig clusterConfig) {
+        lifecycle.watchQuorum(driver.consensusModule().context(), archiveBoot.archiveDir(),
+                clusterConfig.peerCredentials().supplier());
         return driver;
     }
 

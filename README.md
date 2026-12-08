@@ -89,7 +89,7 @@ All knobs are environment variables (most also accept a system property). The fu
 | `METRICS_PORT` | computed: `CLUSTER_PORT_BASE + nodeId x CLUSTER_PORT_STRIDE + 6` | `/health`, `/ready`, Prometheus `/metrics`: the same on every host at stride 0. Optional; a value that disagrees with the computed port refuses the boot |
 | `TRANSPORT_CONSENSUS_TERM_LENGTH` | `1m` | The consensus channel's term. Without it the channel took the driver's term (16m): two publications and two images of 48 MB per member of three. A power of two in [64k, 1g]; anything else refuses the boot |
 | `ME_AUTH_KEYS` | unset (every session rejected) | Node key table: `keyId:CLASS:secretHex::users=*` entries joined by `;`. Classes: `GATEWAY`, `FORWARDER`, `ADMIN`, `REPLICA`. A malformed table stops the node at boot |
-| `ME_AUTH_CREDENTIAL` | none, required on a member and the backup agent | Client credential `keyId:CLASS:secretHex`, class `REPLICA`, a key of `ME_AUTH_KEYS`. A member presents it to its peers' archives (log and snapshot replication, the boot's log-start read); the backup agent to the members. Unset, another class or not in the member's table refuses the boot (exit 78) |
+| `ME_AUTH_CREDENTIAL` | none, required on a member, the backup agent and the bundle capture | Client credential `keyId:CLASS:secretHex`, class `REPLICA`, a key of `ME_AUTH_KEYS`. A member presents it to its peers' archives (log and snapshot replication, the boot's log-start read, the catch-up watchdog's and the follower retention floor's read of the leader's log start); the backup agent to the members; the bundle capture (`BundleCaptureMain`) to the node's archive it replicates from (unset or another class: exit 78 before anything is opened). Unset, another class or not in the member's table refuses the boot (exit 78) |
 | `MATCH_ENGINE_FROM_CONFIG` | unset | Removed: engines are created only from the replicated `EngineConfig` message. `true` is accepted and ignored; any other value refuses the boot (exit 78). Unset it |
 | `MATCH_ENGINE_IMPL`, `MATCH_ENGINE_BOOK_CAPACITY` | unset | Removed: the order book implementation and capacity come from the replicated `EngineConfig`. Set, either refuses the boot (exit 78) |
 | `SETTLEMENT_JOURNAL_ENABLED` / `SETTLEMENT_JOURNAL_DIR` | `false` / none | Enables the ME journal; the directory must be on disk, not tmpfs |
@@ -135,7 +135,7 @@ would let any host that reaches a control port purge, truncate, detach, delete o
 
 | Archive | Port (offset) | Owner (any request) | Remote readers | Other sessions |
 |---|---|---|---|---|
-| member cluster archive | +1 | the member's own clients (consensus module, service container, snapshot check, log pruner, catch-up watchdog) | `REPLICA` key of `ME_AUTH_KEYS`: a peer member's archive replicating log or snapshots, the backup agent | no credential: recording descriptors and positions only (no replay, nothing mutating). Scaffolding for the cluster-kit log-start probe, which connects without a credential; deleted by the cluster-kit change in which `LogExtent.remoteContext` takes a credential, after which this archive rejects uncredentialed sessions |
+| member cluster archive | +1 | the member's own clients (consensus module, service container, snapshot check, log pruner, catch-up watchdog) | `REPLICA` key of `ME_AUTH_KEYS`: a peer member's archive replicating log or snapshots, a peer's catch-up watchdog and follower retention floor reading the leader's log start, the bundle capture, the backup agent | rejected, a session with no credential included |
 | settlement journal archive | +10 | the member's journal writer and journal retention, over IPC (the archive's local control channel) | the `GATEWAY` keys named in `SETTLEMENT_JOURNAL_READER_KEY_IDS`: the settlement bridge, the market data reader | rejected, as is every other `GATEWAY` key |
 
 The owner credential is 32 random bytes the member draws at boot for each archive; it never leaves the process, and
@@ -156,8 +156,8 @@ through the archive control protocol from outside the member are refused; the me
 retention do that work.
 
 `/metrics` carries each archive's counters, labelled `archive` (`member`, `journal`):
-`match_archive_auth_owner_sessions_total`, `_reader_sessions_total`, `_catalog_sessions_total` (the scaffolding
-above), `_rejected_sessions_total` (rejected at connect) and `_denied_requests_total` (`UNAUTHORISED_ACTION`).
+`match_archive_auth_owner_sessions_total`, `_reader_sessions_total`, `_rejected_sessions_total` (rejected at
+connect) and `_denied_requests_total` (`UNAUTHORISED_ACTION`).
 
 ### Log retention and catch-up
 

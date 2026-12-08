@@ -141,7 +141,7 @@ public class MeJournalRetentionClusterTest {
                                 && l.contains(",agent=\"conductor\"} ")).count());
                 // both archives' session counters, and the engine's own clients admitted as owner on each
                 for (final String archive : new String[] {"member", "journal"}) {
-                    for (final String c : new String[] {"owner_sessions", "reader_sessions", "catalog_sessions",
+                    for (final String c : new String[] {"owner_sessions", "reader_sessions",
                         "rejected_sessions", "denied_requests"}) {
                         assertTrue("member " + m.id + " has no " + c + " series of the " + archive + " archive:\n"
                                 + body, body.contains("\nmatch_archive_auth_" + c + "_total{archive=\"" + archive

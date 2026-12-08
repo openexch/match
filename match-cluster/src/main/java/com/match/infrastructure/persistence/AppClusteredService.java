@@ -323,6 +323,18 @@ public class AppClusteredService implements ClusteredService {
     /** Test seam: false leaves the journal retention unstarted (the engine before it purged its own journal). */
     boolean journalRetentionEnabled = true;
 
+    /**
+     * This member's peer credential (ME_AUTH_CREDENTIAL, class REPLICA): what the log pruner's follower retention floor
+     * presents to the leader's member archive when it reads the leader's log start. Set by {@code ClusterConfig.create}
+     * before the container is launched; the pruner refuses to arm without it.
+     */
+    private volatile io.aeron.security.CredentialsSupplier peerArchiveCredentials;
+
+    /** Wired by {@code ClusterConfig.create} with the member's REPLICA credential. */
+    void peerArchiveCredentials(final io.aeron.security.CredentialsSupplier credentials) {
+        this.peerArchiveCredentials = java.util.Objects.requireNonNull(credentials, "credentials");
+    }
+
     /** Wired at bootstrap with {@code SettlementJournalRuntime::archiveClientContext} when the journal is on. */
     public void settlementJournalArchive(final java.util.function.Supplier<AeronArchive.Context> archiveContext) {
         this.settlementJournalArchive = archiveContext;
@@ -879,7 +891,8 @@ public class AppClusteredService implements ClusteredService {
                         .reportWatermark(
                                 com.openexchange.cluster.ClusterMemberPositions.from(
                                         cluster.aeron(), cluster.context()),
-                                () -> isLeader)
+                                () -> isLeader,
+                                peerArchiveCredentials)
                         // The off-box bound: one more minimum on top of the retention floor (RETENTION_OFFBOX,
                         // required; off: no bound). Under required it needs a recorded genesis id (a config).
                         .offBoxWatermark(offBoxWatermark(cluster.context().clusterDir(), clusterId));

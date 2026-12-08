@@ -382,6 +382,9 @@ public final class ClusterConfig
         if (clusteredService instanceof AppClusteredService engineService)
         {
             config.engineService = engineService;
+            // the follower retention floor reads the leader's log start from the leader's member archive as a REPLICA
+            // reader: the same credential this member's archive presents for replication
+            engineService.peerArchiveCredentials(peerCredentials.supplier());
         }
         config.keys = keys;
         config.peerCredentials = peerCredentials;

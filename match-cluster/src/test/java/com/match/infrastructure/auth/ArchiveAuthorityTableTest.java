@@ -25,7 +25,8 @@ import static org.junit.Assert.assertTrue;
  * The exact allowed set of every archive request, per principal and per archive: every {@code *Request*Decoder} of
  * {@code io.aeron.archive.codecs} (read from the Aeron jar, so a request added by an Aeron upgrade lands in a row
  * here and is refused to every reader until it is listed) is put to {@link ArchiveAuthority#authorisationService()}
- * for the owner, the catalog probe, the admitted GATEWAY journal reader, another GATEWAY key, and a REPLICA key.
+ * for the owner, the admitted GATEWAY journal reader, another GATEWAY key, and a REPLICA key. Neither archive admits a
+ * session that presents no credential.
  */
 public class ArchiveAuthorityTableTest {
 
@@ -37,11 +38,6 @@ public class ArchiveAuthorityTableTest {
             "ListRecordingSubscriptionsRequestDecoder", "FindLastMatchingRecordingRequestDecoder",
             "RecordingPositionRequestDecoder", "StartPositionRequestDecoder", "StopPositionRequestDecoder",
             "MaxRecordedPositionRequestDecoder"));
-
-    /** SCAFFOLDING with {@link ArchiveAuthority#CATALOG_ACTIONS}: what the kit's uncredentialed probe may send. */
-    private static final Set<String> CATALOG = new TreeSet<>(Set.of(
-            "ArchiveIdRequestDecoder", "KeepAliveRequestDecoder", "ListRecordingRequestDecoder",
-            "ListRecordingsForUriRequestDecoder", "RecordingPositionRequestDecoder"));
 
     private static final int PROTOCOL = ArchiveAuthority.ARCHIVE_PROTOCOL_ID;
 
@@ -119,9 +115,11 @@ public class ArchiveAuthorityTableTest {
         // the principals each archive mints for its sessions (none when the gate rejects the credential)
         final byte[] journalOwner = principalOf(journal, journal.ownerCredentials().encodedCredentials());
         final byte[] memberOwner = principalOf(member, member.ownerCredentials().encodedCredentials());
-        final byte[] catalog = principalOf(member, new byte[0]);
+        assertEquals("the member archive admits no uncredentialed session", null, principalOf(member, new byte[0]));
+        assertEquals("the member archive admits no uncredentialed session", null, principalOf(member, null));
         assertEquals("the journal archive admits no uncredentialed session", null,
                 principalOf(journal, new byte[0]));
+        assertEquals("the journal archive admits no uncredentialed session", null, principalOf(journal, null));
         assertEquals("the journal archive rejects a GATEWAY key it does not name", null,
                 principalOf(journal, TestAuth.otherGateway().encode()));
 
@@ -135,9 +133,6 @@ public class ArchiveAuthorityTableTest {
         // owner: every request, on its own archive
         assertEquals(all, allowed(journal, decoders, journalOwner));
         assertEquals(all, allowed(member, decoders, memberOwner));
-        // catalog probe (SCAFFOLDING): descriptors and positions on the member archive; nothing on the journal
-        assertEquals(CATALOG, allowed(member, decoders, catalog));
-        assertEquals(none, allowed(journal, decoders, catalog));
         // the admitted GATEWAY journal reader: reads on the journal archive, nothing on the member archive
         assertEquals(READ, allowed(journal, decoders, gatewayAllowed));
         assertEquals(none, allowed(member, decoders, gatewayAllowed));
@@ -176,6 +171,7 @@ public class ArchiveAuthorityTableTest {
         final ArchiveAuthority member = ArchiveAuthority.member(TestAuth.keyTable());
         principalOf(member, member.ownerCredentials().encodedCredentials());
         principalOf(member, new byte[0]);
+        principalOf(member, null);
         principalOf(journal, TestAuth.otherGateway().encode());
         member.authorisationService().isAuthorised(PROTOCOL, decoders("PurgeRecordingRequestDecoder"), null,
                 TestAuth.principal(ClusterSessionClass.REPLICA));
@@ -183,11 +179,12 @@ public class ArchiveAuthorityTableTest {
         final String body = ArchiveAuthority.renderMetrics(member, journal);
         assertTrue(body, body.contains("\nmatch_archive_auth_owner_sessions_total{archive=\"member\"} 1\n"));
         assertTrue(body, body.contains("\nmatch_archive_auth_owner_sessions_total{archive=\"journal\"} 0\n"));
-        assertTrue(body, body.contains("\nmatch_archive_auth_catalog_sessions_total{archive=\"member\"} 1\n"));
+        assertTrue(body, body.contains("\nmatch_archive_auth_rejected_sessions_total{archive=\"member\"} 2\n"));
+        assertFalse(body, body.contains("catalog"));
         assertTrue(body, body.contains("\nmatch_archive_auth_rejected_sessions_total{archive=\"journal\"} 1\n"));
         assertTrue(body, body.contains("\nmatch_archive_auth_denied_requests_total{archive=\"member\"} 1\n"));
         assertTrue(body, body.contains("\nmatch_archive_auth_reader_sessions_total{archive=\"journal\"} 0\n"));
-        assertEquals("one HELP and TYPE per name", 5, body.lines().filter(l -> l.startsWith("# TYPE ")).count());
+        assertEquals("one HELP and TYPE per name", 4, body.lines().filter(l -> l.startsWith("# TYPE ")).count());
         assertFalse(ArchiveAuthority.renderMetrics(member, null).contains("archive=\"journal\""));
         assertEquals("", ArchiveAuthority.renderMetrics(null, null));
     }

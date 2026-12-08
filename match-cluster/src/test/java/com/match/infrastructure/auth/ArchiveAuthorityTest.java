@@ -45,8 +45,8 @@ import static org.junit.Assert.fail;
  *       {@code UNAUTHORISED_ACTION}; a session with no credential, a wrong secret, another class or a GATEWAY key
  *       not named as a journal reader is rejected at connect;</li>
  *   <li>the member archive: a REPLICA reader replays and may not purge or stop a replay; a session with no
- *       credential may read the catalog (the kit's log-start probe) and nothing else, no replay; a GATEWAY key is
- *       rejected; a peer's replication still works when the source refuses the stop of its replay.</li>
+ *       credential and a GATEWAY key are rejected at connect; a peer's replication still works when the source
+ *       refuses the stop of its replay.</li>
  * </ul>
  */
 public class ArchiveAuthorityTest {
@@ -251,6 +251,87 @@ public class ArchiveAuthorityTest {
         }
     }
 
+    /**
+     * A journal reader may not stop its replay, so a reader that goes away mid-replay leaves an orphan replay until
+     * the archive sees its subscriber gone. While it reads a segment, the owner's segment purge (the journal
+     * retention's purge) is refused with "replay in progress", which the kit's journal retention counts and tries
+     * again on its next pass. Once the subscription is closed the replay ends and the same purge succeeds.
+     */
+    @Test
+    public void journalArchive_aReadersOrphanReplayHoldsThePurgeOnlyUntilItsSubscriptionGoes() {
+        final int segment = 64 * 1024;
+        final int port = TestPorts.port();
+        try (Archive small = Archive.launch(journal.install(archiveContext("journal-segments", port, 4040, 4041)
+                     .segmentFileLength(segment)));
+             AeronArchive owner = connect(port, 4040, journal.ownerCredentials());
+             AeronArchive reader = connect(port, 4040, creds(ArchiveAuthority.JOURNAL_READER))) {
+            final Aeron aeron = owner.context().aeron();
+            final long subscriptionId = owner.startRecording(RECORDED_CHANNEL, STREAM_ID, SourceLocation.LOCAL);
+            try (Publication pub = aeron.addExclusivePublication(RECORDED_CHANNEL, STREAM_ID)) {
+                // four segments of a live recording
+                final UnsafeBuffer buffer = new UnsafeBuffer(new byte[1024]);
+                long position = 0;
+                while (position < 4L * segment) {
+                    final long deadline = System.nanoTime() + TIMEOUT_NS;
+                    while ((position = pub.offer(buffer, 0, 1024)) < 0) {
+                        assertTrue("offer did not succeed: " + position, System.nanoTime() < deadline);
+                        Thread.onSpinWait();
+                    }
+                }
+                final long recordingId = recordingOf(owner);
+                final long recorded = position;
+                final long until = System.nanoTime() + TIMEOUT_NS;
+                while (owner.getRecordingPosition(recordingId) < recorded) {
+                    assertTrue("the recording did not reach " + recorded, System.nanoTime() < until);
+                    Thread.yield();
+                }
+
+                // a reader replays from the start and never polls: its replay rests in the first segment
+                final long replay = reader.startReplay(recordingId, 0, AeronArchive.NULL_LENGTH,
+                        "aeron:ipc?term-length=64k", REPLAY_STREAM_ID + 2);
+                final Subscription orphan = reader.context().aeron().addSubscription(
+                        io.aeron.ChannelUri.addSessionId("aeron:ipc?term-length=64k", (int) replay),
+                        REPLAY_STREAM_ID + 2);
+                final long connected = System.nanoTime() + TIMEOUT_NS;
+                while (orphan.imageCount() == 0) {
+                    assertTrue("the reader's replay did not connect", System.nanoTime() < connected);
+                    Thread.yield();
+                }
+                assertUnauthorised("the reader's stop of its own replay", a -> a.stopReplay(replay), reader);
+
+                // the owner's purge below the replay's segment is refused while the replay is there
+                final long newStart = 2L * segment;
+                try {
+                    owner.purgeSegments(recordingId, newStart);
+                    fail("the purge under a live replay was accepted");
+                } catch (final ArchiveException refused) {
+                    assertTrue(refused.getMessage(), refused.getMessage().contains("replay in progress"));
+                }
+                assertEquals(0, owner.getStartPosition(recordingId));
+
+                // the reader goes away without a StopReplay: the archive ends the replay, the purge goes through
+                orphan.close();
+                final long t0 = System.nanoTime();
+                final long deadline = t0 + TimeUnit.SECONDS.toNanos(30);
+                while (true) {
+                    try {
+                        owner.purgeSegments(recordingId, newStart);
+                        break;
+                    } catch (final ArchiveException stillRefused) {
+                        assertTrue(stillRefused.getMessage(), stillRefused.getMessage().contains("replay in progress"));
+                        assertTrue("the orphan replay still holds the purge after 30 s", System.nanoTime() < deadline);
+                        java.util.concurrent.locks.LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(100));
+                    }
+                }
+                assertEquals(newStart, owner.getStartPosition(recordingId));
+                System.out.println("orphan replay held the purge for "
+                        + TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t0) + " ms after its subscription closed");
+            } finally {
+                owner.stopRecording(subscriptionId);
+            }
+        }
+    }
+
     @Test
     public void journalArchive_rejectsNoCredentialWrongSecretAndAnotherClass() {
         final long rejected = journal.rejectedSessionCount();
@@ -264,14 +345,12 @@ public class ArchiveAuthorityTest {
                 TestAuth.otherGateway().supplier());
         assertTrue("the rejections are counted", journal.rejectedSessionCount() >= rejected + 4);
         assertEquals(0, journal.readerSessionCount());
-        assertEquals(0, journal.catalogSessionCount());
     }
 
     @Test
-    public void memberArchive_replicaReplaysButCannotPurge_uncredentialedReadsTheCatalogOnly() {
+    public void memberArchive_replicaReplaysButCannotPurge_uncredentialedIsRejected() {
         try (AeronArchive owner = memberClient(member.ownerCredentials());
-             AeronArchive replica = memberClient(creds(ArchiveAuthority.MEMBER_ARCHIVE_READER));
-             AeronArchive probe = memberClient(new NullCredentialsSupplier())) {
+             AeronArchive replica = memberClient(creds(ArchiveAuthority.MEMBER_ARCHIVE_READER))) {
             final long recordingId = record(owner);
 
             // a peer member or the backup (REPLICA) replays, and may not purge
@@ -280,20 +359,14 @@ public class ArchiveAuthorityTest {
             assertUnauthorised("truncateRecording", a -> a.truncateRecording(recordingId, 0), replica);
             assertUnauthorised("stopReplay", a -> a.stopReplay(1L), replica);
 
-            // the kit's uncredentialed log-start probe: descriptors and positions, nothing else
-            assertEquals(1, countRecordings(probe));
-            final long[] listed = {0};
-            probe.listRecording(recordingId, (cs, corr, id, startTs, stopTs, start, stop, initialTermId, segLen,
-                                              termLen, mtu, sessionId, streamId, stripped, original, source) ->
-                    listed[0]++);
-            assertEquals(1, listed[0]);
-            assertUnauthorised("a probe's replay",
-                    a -> a.startReplay(recordingId, 0, Long.MAX_VALUE, "aeron:ipc", REPLAY_STREAM_ID), probe);
-            assertUnauthorised("a probe's purge", a -> a.purgeRecording(recordingId), probe);
-            assertUnauthorised("a probe's stop position", a -> a.getStopPosition(recordingId), probe);
+            // a session presenting no credential (the kit's log-start read before it carried the peer credential):
+            // rejected at connect, not even the catalog
+            final long rejected = member.rejectedSessionCount();
+            assertRejectedAtConnect("no credential on the member archive", memberPort, 4020,
+                    new NullCredentialsSupplier());
+            assertTrue("the rejection is counted", member.rejectedSessionCount() > rejected);
 
             assertEquals(1, countRecordings(owner));
-            assertTrue(member.catalogSessionCount() >= 1);
             owner.purgeRecording(recordingId);
             assertEquals(0, countRecordings(owner));
         }
@@ -304,7 +377,7 @@ public class ArchiveAuthorityTest {
     /**
      * A peer's catch-up path: Aeron's archive replication, where the destination archive's own client session on the
      * source presents the destination's {@code archiveClientContext} credential. With the member's REPLICA credential
-     * the recording replicates whole; with none (a catalog probe: no replay) nothing is replicated.
+     * the recording replicates whole; with none (rejected at connect) nothing is replicated.
      */
     @Test
     public void memberArchive_aPeerWithTheReplicaCredentialReplicatesAndOneWithoutDoesNot() {
