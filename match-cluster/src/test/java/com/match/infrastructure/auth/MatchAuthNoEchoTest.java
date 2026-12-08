@@ -21,7 +21,7 @@ import static org.junit.Assert.fail;
  * A malformed key table ({@code ME_AUTH_KEYS}) or credential ({@code ME_AUTH_CREDENTIAL}) fails the boot, and the
  * failure is printed. With the fields in the wrong order the secret sits where another field is expected; the
  * refusal must not carry any of it: not in the message, not in a cause, not in the printed stack trace. Fed
- * through the same entry points the engine, the backup and the market gateway use.
+ * through the same entry points the engine and the backup use.
  */
 public class MatchAuthNoEchoTest {
 

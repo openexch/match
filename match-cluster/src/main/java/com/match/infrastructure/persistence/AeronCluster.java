@@ -180,7 +180,7 @@ public class AeronCluster {
         // NAK storms. Before moving cluster nodes off 127.0.0.1, either enable jumbo frames
         // end-to-end or set TRANSPORT_MTU=1408 (Aeron default). Same warning applies to the
         // MTU on the media driver (embedded below, driver.properties for external) and to
-        // the OMS / market-gateway client ingress channels.
+        // the client ingress channels.
         clusterConfig.consensusModuleContext().ingressChannel(TransportConfig.udpChannel("aeron:udp"));
         clusterConfig.consensusModuleContext().egressChannel(TransportConfig.udpChannel("aeron:udp"));
         // Cluster LOG channel (consensus log fan-out + follower catch-up replay). Without an
