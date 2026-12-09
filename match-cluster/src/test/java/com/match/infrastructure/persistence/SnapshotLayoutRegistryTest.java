@@ -107,12 +107,10 @@ public class SnapshotLayoutRegistryTest {
 
     @Before
     public void configMode() {
-        System.setProperty("match.engine.from.config", "true");
     }
 
     @After
     public void clear() {
-        System.clearProperty("match.engine.from.config");
     }
 
     // ------------------------------------------------------------------------------------------------- the logs

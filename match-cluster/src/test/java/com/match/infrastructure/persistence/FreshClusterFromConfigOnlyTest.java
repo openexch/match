@@ -23,8 +23,7 @@ import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 /**
- * S4 T9 (R-C2): three members whose settings differ (where legal: ignored; otherwise refused) build the same engines,
- * from the replicated EngineConfig only, at the same log position, and hold byte-identical state (full bytes and
+ * S4 T9 (R-C2): three members build the same engines from the replicated EngineConfig only, at the same log position, and hold byte-identical state (full bytes and
  * SHA-256 of each member's serialized engine, and the same snapshot state hash). Run on embedded drivers and on
  * drivers launched apart from the archive and the consensus module (the external shape).
  *
@@ -61,22 +60,10 @@ public class FreshClusterFromConfigOnlyTest {
         return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
     }
 
-    /** Member 0 runs with no setting, member 1 with the accepted switch, member 2 with the switch too. */
-    private static void perMemberSettings(final MeClusterHarness h) {
-        h.beforeLaunch = (m, s) -> {
-            if (m.id == 0) {
-                System.clearProperty("match.engine.from.config");
-            } else {
-                System.setProperty("match.engine.from.config", "true");
-            }
-        };
-    }
-
     @Test
     public void everyMemberBuildsTheSameEnginesFromTheConfigAtTheSamePosition() throws Exception {
         try (MeClusterHarness h = new MeClusterHarness(portBase(0), "fresh-config-only-" + mode)) {
             h.externalDriver = mode == MemberProcess.Driver.EXTERNAL;
-            perMemberSettings(h);
             h.members[0].start();
             h.members[1].start();
             // a member with a refused setting does not start; unset, it does

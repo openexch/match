@@ -24,7 +24,8 @@ import static org.junit.Assert.assertTrue;
  * The ingress gate judges a frame where every member applies the log, so every member must judge it alike. A padded
  * order (a root block one byte longer than its version's, and a frame with one trailing byte) is refused by every
  * member of a three-member cluster, including a follower that was down while the frames were appended and reads them
- * when it catches up; the members hold the same book and report one snapshot state.
+ * when it catches up; the members hold the same book and report one snapshot state. A member restarted after a
+ * snapshot taken past the padded frames loads that snapshot (it never judges them again) and reaches the same state.
  *
  * <p>A build that accepted the longer block (g2) would book the order: such a build may never share a log with this
  * one, which is what the generation of {@link MatchMemberCompat#MEMBER_COMPAT} states (the validator refuses another
@@ -101,6 +102,27 @@ public class PaddedFrameEveryMemberClusterTest {
                 assertTrue("a known hash", series[0][1] >= 0);
                 for (int i = 1; i < series.length; i++) {
                     assertArrayEquals("member " + i + " reports member 0's {position, hash}", series[0], series[i]);
+                }
+                assertEquals("equal journals on every member", 0, h.unionMismatches.get());
+
+                // a member restarted after that snapshot loads it: it never judges the padded frames again
+                final MeClusterHarness.Member joiner = h.members[(leader.id + 2) % MeClusterHarness.MEMBERS];
+                joiner.close();
+                assertTrue(MeClusterHarness.offer(forwarder, create(1_006, 0, 105, 0, 54_000, 1), 10_000) > 0);
+                joiner.start();
+                assertTrue("member " + joiner.id + " joined", h.awaitJoined(joiner, leader, admin, 30_000));
+                assertTrue("every member journaled the same records", h.awaitQuiescence(forwarder, 30_000));
+                assertEquals("member " + joiner.id + " started from the snapshot after the padded frames", 0,
+                        joiner.demuxer().frameShapeRejectCount());
+                for (MeClusterHarness.Member m : h.members) {
+                    assertEquals("member " + m.id + " holds the four exact orders", 4, resting(m));
+                }
+                h.snapshot(leader, admin);
+                final long[][] after = h.awaitSnapshotSeries(admin, series[0][0], 30_000);
+                assertNotNull(after[0]);
+                for (int i = 1; i < after.length; i++) {
+                    assertArrayEquals("member " + i + " reports member 0's {position, hash} after the restart",
+                            after[0], after[i]);
                 }
                 assertEquals("equal journals on every member", 0, h.unionMismatches.get());
             }

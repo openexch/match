@@ -31,7 +31,6 @@ public final class MatchSettingNames {
     public static Set<String> accepted() {
         return Set.of(
                 // the removed launch settings: read so that their own refusal names them
-                ClusterConfig.ENGINE_FROM_CONFIG_ENV, ClusterConfig.ENGINE_FROM_CONFIG_PROP,
                 ClusterConfig.ENGINE_IMPL_ENV, ClusterConfig.ENGINE_IMPL_PROP,
                 ClusterConfig.BOOK_CAPACITY_ENV, ClusterConfig.BOOK_CAPACITY_PROP,
                 "MATCH_EGRESS_DRAIN_MAX", "match.egress.drain.max", "match.egress.buffer.max",

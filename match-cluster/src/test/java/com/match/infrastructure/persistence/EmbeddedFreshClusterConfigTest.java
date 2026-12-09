@@ -27,8 +27,7 @@ import java.util.concurrent.TimeUnit;
 import static org.junit.Assert.*;
 
 /**
- * Slice C embedded harness: a REAL single-node Aeron cluster started in CONFIG mode
- * ({@code match.engine.from.config=true} — no engines at boot).
+ * Slice C embedded harness: a REAL single-node Aeron cluster, which has no engines at boot.
  *
  * <p>Scenario (ordered tests): a durable order sent BEFORE any EngineConfig is refused: counted,
  * nothing applied, journaled or replied (nothing is recorded, so the core resends it after the
@@ -60,7 +59,6 @@ public class EmbeddedFreshClusterConfigTest {
     @BeforeClass
     public static void startConfigModeCluster() throws Exception {
         // MUST be set before the service is constructed — the mode is resolved at construction.
-        System.setProperty("match.engine.from.config", "true");
 
         baseDir = new File(System.getProperty("java.io.tmpdir"),
                 "aeron-cluster-configmode-test-" + System.nanoTime());
@@ -146,7 +144,6 @@ public class EmbeddedFreshClusterConfigTest {
             }
         } finally {
             // Never leak config mode into other test classes in the same JVM fork.
-            System.clearProperty("match.engine.from.config");
         }
     }
 

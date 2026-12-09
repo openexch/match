@@ -492,7 +492,6 @@ final class MeClusterHarness implements AutoCloseable {
         this.portBase = com.match.TestPorts.requireRigBase(portBase);
         System.setProperty("cluster.port.stride", Integer.toString(com.openexchange.cluster.ClusterPorts.SHARED_HOST_STRIDE));
         com.openexchange.cluster.ClusterPorts.resetStrideForTest();
-        System.setProperty("match.engine.from.config", "true");
         System.setProperty("transport.idle.mode", "sleep");
         System.setProperty("transport.driver.threading", "shared");
         System.setProperty("transport.snapshot.term.length", "4m");
@@ -861,7 +860,7 @@ final class MeClusterHarness implements AutoCloseable {
         }
         CloseHelper.quietClose(clientDriver);
         IoUtil.delete(root, true);
-        for (String p : new String[]{"cluster.port.stride", "match.engine.from.config", "transport.idle.mode",
+        for (String p : new String[]{"cluster.port.stride", "transport.idle.mode",
                 "transport.driver.threading", "transport.snapshot.term.length", "snapshot.log.bytes",
                 "snapshot.interval.minutes", "snapshot.prune.enabled"}) {
             com.match.KitTestSettings.restore(p);

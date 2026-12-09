@@ -22,9 +22,10 @@ import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 /**
- * S4 T8 (R-C1..R-C3): the match launch mode is gone. The old settings refuse the boot with exit 78 and one line
- * (only {@code MATCH_ENGINE_FROM_CONFIG=true}, which launchers set today, is accepted and ignored); no member has
- * engines before the first EngineConfig, and an order before it is rejected on every member alike.
+ * S4 T8 (R-C1..R-C3): the match launch mode is gone. The old settings refuse the boot with exit 78 and one line: the
+ * implementation and capacity settings by name, the old switch {@code MATCH_ENGINE_FROM_CONFIG} (any value, {@code true}
+ * included) as an unknown setting; no member has engines before the first EngineConfig, and an order before it is
+ * rejected on every member alike.
  */
 public class LaunchModeRemovedTest {
 
@@ -33,14 +34,16 @@ public class LaunchModeRemovedTest {
     }
 
     @Test
-    public void theSwitchAcceptsExactlyTrueAndRefusesEveryOtherValue() {
+    public void theOldSwitchIsAnUnknownSettingWhateverItsValue() {
         for (final String name : new String[] {"MATCH_ENGINE_FROM_CONFIG", "match.engine.from.config"}) {
-            assertNull(name + "=true is accepted and ignored", refusal(Map.of(name, "true")));
-            for (final String value : new String[] {"false", "1", "", "TRUE", " true", "true "}) {
-                assertEquals(name + "=" + value, name + "=" + value + " is no longer supported: engines are created"
-                        + " only from the replicated EngineConfig; unset it", refusal(Map.of(name, value)));
-            }
+            assertFalse(name + " is not an accepted name", com.match.MatchSettingNames.accepted().contains(name));
         }
+        final String line = com.openexchange.cluster.UnknownSettings.refusal("match-cluster.jar",
+                com.match.MatchSettingNames.ENV_PREFIXES, com.match.MatchSettingNames.PROPERTY_PREFIXES,
+                com.match.MatchSettingNames.accepted(), List.of("MATCH_ENGINE_FROM_CONFIG"),
+                List.of("match.engine.from.config"));
+        assertTrue(line, line.contains("the environment variable MATCH_ENGINE_FROM_CONFIG and the system property"
+                + " match.engine.from.config are not a setting of this process"));
         assertNull("nothing set", refusal(Map.of()));
     }
 
@@ -57,13 +60,13 @@ public class LaunchModeRemovedTest {
 
     @Test
     public void clusterConfigCreateRefusesBeforeAnyAeronComponent() {
-        System.setProperty("match.engine.from.config", "false");
+        System.setProperty("match.engine.impl", "direct");
         try {
             final ClusterConfig.SettingRefusedException e = assertThrows(ClusterConfig.SettingRefusedException.class,
                     () -> ClusterConfig.create(TestAuth.memberEnv(), 0, List.of("localhost"), 29_900, new AppClusteredService()));
-            assertTrue(e.getMessage(), e.getMessage().startsWith("match.engine.from.config=false is no longer supported"));
+            assertTrue(e.getMessage(), e.getMessage().startsWith("match.engine.impl is no longer read"));
         } finally {
-            System.clearProperty("match.engine.from.config");
+            System.clearProperty("match.engine.impl");
         }
     }
 
@@ -74,6 +77,11 @@ public class LaunchModeRemovedTest {
 
     private static void assertProcessRefuses(final MemberProcess.Driver mode, final String name, final String value,
                                              final String text) throws Exception {
+        assertProcessRefusesWithLine(mode, name, value, "Match Engine node FATAL (exit 78): " + text);
+    }
+
+    private static void assertProcessRefusesWithLine(final MemberProcess.Driver mode, final String name,
+                                                     final String value, final String line) throws Exception {
         final Path work = Files.createTempDirectory("s4-t8-" + mode + "-");
         final Map<String, String> env = new HashMap<>(MemberProcess.standaloneEnv(work,
                 freePort() - com.openexchange.cluster.ClusterPorts.NODE_ENDPOINT_OFFSET));
@@ -82,7 +90,7 @@ public class LaunchModeRemovedTest {
             final MemberProcess.Exit exit = p.awaitExit(60_000);
             final String log = p.log();
             assertEquals(mode + " " + name + "=" + value + " exit: " + log, 78, exit.code());
-            assertTrue(log, log.contains("Match Engine node FATAL (exit 78): " + text));
+            assertTrue(log, log.contains(line));
             assertFalse("refused before any Aeron component: " + log, log.contains("Driver mode"));
         } finally {
             org.agrona.IoUtil.delete(work.toFile(), true);
@@ -92,26 +100,10 @@ public class LaunchModeRemovedTest {
     @Test
     public void aMemberProcessWithAnOldSettingExits78InBothDriverModes() throws Exception {
         for (final MemberProcess.Driver mode : MemberProcess.Driver.values()) {
-            assertProcessRefuses(mode, "MATCH_ENGINE_FROM_CONFIG", "false", "MATCH_ENGINE_FROM_CONFIG=false is no longer"
-                    + " supported: engines are created only from the replicated EngineConfig; unset it");
+            assertProcessRefusesWithLine(mode, "MATCH_ENGINE_FROM_CONFIG", "true", "FATAL: match-cluster.jar refused to"
+                    + " start: the environment variable MATCH_ENGINE_FROM_CONFIG is not a setting of this process");
             assertProcessRefuses(mode, "MATCH_ENGINE_IMPL", "direct", "MATCH_ENGINE_IMPL is no longer read: the"
                     + " implementation and the capacity come from the replicated EngineConfig; unset it");
-        }
-    }
-
-    @Test
-    public void aMemberProcessWithTheSwitchSetToTrueStarts() throws Exception {
-        final Path work = Files.createTempDirectory("s4-t8-true-");
-        final int probe = freePort();
-        final Map<String, String> env = new HashMap<>(MemberProcess.standaloneEnv(work,
-                probe - com.openexchange.cluster.ClusterPorts.NODE_ENDPOINT_OFFSET));
-        env.put("MATCH_ENGINE_FROM_CONFIG", "true");
-        try (MemberProcess p = MemberProcess.launch(work, MemberProcess.Driver.EMBEDDED, MatchMemberCompat.MEMBER_COMPAT,
-                env, List.of())) {
-            final String ready = p.awaitReady(probe, 90_000);
-            assertTrue(ready, ready.contains(" recorded_behavior=0 "));
-        } finally {
-            org.agrona.IoUtil.delete(work.toFile(), true);
         }
     }
 
