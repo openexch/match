@@ -26,6 +26,11 @@ import java.nio.ByteOrder;
 /**
  * Ultra-low latency SBE demultiplexer.
  * ZERO allocations, ZERO string parsing in hot path.
+ *
+ * <p>The ingress gate runs on log apply, on every member and on every replay (Aeron appends ingress without reading
+ * it), so every member must judge a frame alike: a change to what it accepts is a member compatibility generation
+ * change ({@link MatchMemberCompat}, g3.0 for the exact layout), never a level within one, and a new generation starts
+ * from a clean genesis.</p>
  */
 public class SbeDemuxer {
     private final Engine engine;
