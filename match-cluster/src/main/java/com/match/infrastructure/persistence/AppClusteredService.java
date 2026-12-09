@@ -409,23 +409,14 @@ public class AppClusteredService implements ClusteredService {
         this.authMetrics = java.util.Objects.requireNonNull(text, "text");
     }
 
-    // The archives' authorities (the member archive's from ClusterConfig, the journal archive's from the journal
-    // runtime), read for /metrics only; null when absent.
-    private volatile com.match.infrastructure.auth.ArchiveAuthority memberArchiveAuthority;
-    private volatile com.match.infrastructure.auth.ArchiveAuthority journalArchiveAuthority;
+    // The archives' authority counters as /metrics text, rendered by ClusterConfig's ArchiveAuthMetrics: the service
+    // holds no authority. Null when the service runs without ClusterConfig (in-process tests); the series are then
+    // absent.
+    private volatile java.util.function.Supplier<String> archiveAuthMetrics;
 
-    /** Wired before launch by ClusterConfig with the member archive's authority. */
-    public void memberArchiveAuthority(final com.match.infrastructure.auth.ArchiveAuthority authority) {
-        this.memberArchiveAuthority = authority;
-    }
-
-    com.match.infrastructure.auth.ArchiveAuthority memberArchiveAuthority() {
-        return memberArchiveAuthority;
-    }
-
-    /** Wired at bootstrap with the journal archive's authority when the journal is on. */
-    public void journalArchiveAuthority(final com.match.infrastructure.auth.ArchiveAuthority authority) {
-        this.journalArchiveAuthority = authority;
+    /** Wired before launch by ClusterConfig. */
+    public void archiveAuthMetrics(final java.util.function.Supplier<String> text) {
+        this.archiveAuthMetrics = java.util.Objects.requireNonNull(text, "text");
     }
 
     /**
@@ -969,10 +960,9 @@ public class AppClusteredService implements ClusteredService {
     String renderMetrics() {
         final MatchArchiveBoot boot = archiveBoot;
         final java.util.function.Supplier<String> auth = authMetrics;
+        final java.util.function.Supplier<String> archiveAuth = archiveAuthMetrics;
         final String registry = metricsServer.render() + renderStallMetrics() + (auth == null ? "" : auth.get())
-                + (boot == null ? "" : boot.metrics())
-                + com.match.infrastructure.auth.ArchiveAuthority.renderMetrics(memberArchiveAuthority,
-                        journalArchiveAuthority);
+                + (boot == null ? "" : boot.metrics()) + (archiveAuth == null ? "" : archiveAuth.get());
         final com.openexchange.cluster.journal.JournalRetentionAgent retention = journalRetention;
         if (retention != null) {
             return registry + retention.renderMetrics("match");

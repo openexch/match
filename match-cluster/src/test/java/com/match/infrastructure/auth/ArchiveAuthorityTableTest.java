@@ -33,7 +33,7 @@ public class ArchiveAuthorityTableTest {
     /** What a reader may send: listed by name here, not taken from {@link ArchiveAuthority#READ_ACTIONS}. */
     private static final Set<String> READ = new TreeSet<>(Set.of(
             "ArchiveIdRequestDecoder", "KeepAliveRequestDecoder",
-            "ReplayRequestDecoder", "BoundedReplayRequestDecoder", "ReplayTokenRequestDecoder",
+            "ReplayRequestDecoder", "BoundedReplayRequestDecoder",
             "ListRecordingsRequestDecoder", "ListRecordingsForUriRequestDecoder", "ListRecordingRequestDecoder",
             "ListRecordingSubscriptionsRequestDecoder", "FindLastMatchingRecordingRequestDecoder",
             "RecordingPositionRequestDecoder", "StartPositionRequestDecoder", "StopPositionRequestDecoder",

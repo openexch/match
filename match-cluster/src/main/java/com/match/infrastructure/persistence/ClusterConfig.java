@@ -110,6 +110,7 @@ public final class ClusterConfig
     private com.openexchange.cluster.auth.AuthKeyTable keys;
     private com.openexchange.cluster.auth.ClusterCredentials peerCredentials;
     private com.match.infrastructure.auth.ArchiveAuthority archiveAuthority;
+    private com.match.infrastructure.auth.ArchiveAuthMetrics archiveAuthMetrics;
 
     ClusterConfig(
             final int memberId,
@@ -234,6 +235,8 @@ public final class ClusterConfig
         // (ArchiveAuthority).
         final com.match.infrastructure.auth.ArchiveAuthority archiveAuthority =
                 com.match.infrastructure.auth.ArchiveAuthority.member(keys);
+        final com.match.infrastructure.auth.ArchiveAuthMetrics archiveAuthMetrics =
+                new com.match.infrastructure.auth.ArchiveAuthMetrics(archiveAuthority);
 
         final AeronArchive.Context replicationArchiveContext = new AeronArchive.Context()
                 .controlResponseChannel("aeron:udp?endpoint=" + hostname + ":0")
@@ -334,7 +337,7 @@ public final class ClusterConfig
             engineService.nodeEndpointPort(nodeEndpointPort(memberId, portBase));
             engineService.readinessConsensus(consensusModuleContext);
             engineService.authMetrics(new com.match.infrastructure.auth.AuthMetrics(authenticator, authorisation)::render);
-            engineService.memberArchiveAuthority(archiveAuthority);
+            engineService.archiveAuthMetrics(archiveAuthMetrics::render);
             engineService.clusterTimeUnit(timeUnit);
             engineService.memberId(memberId);
         }
@@ -393,6 +396,7 @@ public final class ClusterConfig
         config.keys = keys;
         config.peerCredentials = peerCredentials;
         config.archiveAuthority = archiveAuthority;
+        config.archiveAuthMetrics = archiveAuthMetrics;
         config.applyMemberCompat();
         return config;
     }
@@ -410,6 +414,12 @@ public final class ClusterConfig
     }
 
     /** The member archive's authenticator and authorisation service, and its owner credential. */
+    /** The archives' authority counters as /metrics text; the journal runtime adds its archive's authority. */
+    public com.match.infrastructure.auth.ArchiveAuthMetrics archiveAuthMetrics()
+    {
+        return archiveAuthMetrics;
+    }
+
     public com.match.infrastructure.auth.ArchiveAuthority archiveAuthority()
     {
         return archiveAuthority;

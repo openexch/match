@@ -119,7 +119,7 @@ public class AeronCluster {
         if (journalRuntime != null) {
             appService.setSettlementJournal(journalRuntime.journal());
             appService.settlementJournalArchive(journalRuntime::archiveClientContext);
-            appService.journalArchiveAuthority(journalRuntime.authority());
+            clusterConfig.archiveAuthMetrics().journal(journalRuntime.authority());
         }
         // The journal retention settings (JOURNAL_RETENTION_SETTLEMENT, its required readers, the poll, the pass
         // budget and the two alarm bounds): a bad value, or a mode other than off on a node that writes no journal,

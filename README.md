@@ -138,10 +138,16 @@ would let any host that reaches a control port purge, truncate, detach, delete o
 | member cluster archive | +1 | the member's own clients (consensus module, service container, snapshot check, log pruner, catch-up watchdog) | `REPLICA` key of `ME_AUTH_KEYS`: a peer member's archive replicating log or snapshots, a peer's catch-up watchdog and follower retention floor reading the leader's log start, the bundle capture, the backup agent | rejected, a session with no credential included |
 | settlement journal archive | +10 | the member's journal writer and journal retention, over IPC (the archive's local control channel) | the `GATEWAY` keys named in `SETTLEMENT_JOURNAL_READER_KEY_IDS`: the settlement bridge, the market data reader | rejected, as is every other `GATEWAY` key |
 
-The owner credential is 32 random bytes the member draws at boot for each archive; it never leaves the process, and
-the member's own clients send it over IPC (the member archive's and the journal archive's local control channels),
-never over the network. A reader may list, query and replay recordings (`ArchiveId`, `KeepAlive`, `Replay`,
-`BoundedReplay`, `ReplayToken`, `ListRecordings`, `ListRecordingsForUri`, `ListRecording`,
+The owner credential is 32 random bytes the member draws at boot for each archive, configured nowhere. The member's
+own clients send it in their connect requests over IPC (the member archive's and the journal archive's local control
+channels), never over the network. IPC is the media driver's shared memory: any client of the same media driver can
+subscribe to those control streams, read the owner credential and connect as the owner (purge, truncate, delete).
+Aeron's archive authenticator sees only the presented bytes, so no check in the member can tell the copy from the
+original. **Deploy rule: the member's media driver directory (`AERON_DIR` of `match-member.service`) is used by the
+member only.** No other unit, tool or process attaches to it, the member's own diagnostics included; a process that
+needs Aeron on the member's host runs its own driver. `deploy/render-verify.sh` fails a render in which any other unit
+or env file names that directory or binds to the member's driver unit. A reader may list, query and replay recordings (`ArchiveId`, `KeepAlive`, `Replay`,
+`BoundedReplay`, `ListRecordings`, `ListRecordingsForUri`, `ListRecording`,
 `ListRecordingSubscriptions`, `FindLastMatchingRecording`, `RecordingPosition`, `StartPosition`, `StopPosition`,
 `MaxRecordedPosition`); every other request answers `UNAUTHORISED_ACTION`, `StopReplay` and `StopAllReplays`
 included (a replay session id is not bound to the session that started it, so a reader could otherwise stop another

@@ -498,4 +498,65 @@ public class ArchiveAuthorityTest {
             return stopped[0];
         }
     }
+
+    /**
+     * The threat boundary of the owner credential, stated as a test: the owner credential travels in the owner's
+     * connect request on the media driver's control stream, so any client of the same media driver can subscribe to
+     * that stream, read it, and connect as the owner. Aeron's {@code Authenticator} sees only the presented bytes, so
+     * nothing in the authority can tell the copy from the original. The boundary is the driver directory: the deploy
+     * rule is that the member's media driver is used by the member only (README, "Archive access";
+     * {@code deploy/render-verify.sh} fails a render where another unit or env names it). If this test ever fails
+     * because the capture no longer works, the rule may be relaxed, never the other way round.
+     */
+    @Test
+    public void memberArchive_aClientOfTheSameDriverCanCaptureTheOwnerCredential_theDriverIsTheBoundary() {
+        final String localControl = "aeron:ipc?term-length=64k";
+        final byte[][] captured = {null};
+        try (Aeron spy = Aeron.connect(new Aeron.Context().aeronDirectoryName(driver.aeronDirectoryName()));
+             Subscription control = spy.addSubscription(localControl, 4021)) {
+            final io.aeron.archive.codecs.MessageHeaderDecoder header = new io.aeron.archive.codecs.MessageHeaderDecoder();
+            final io.aeron.archive.codecs.AuthConnectRequestDecoder connect =
+                    new io.aeron.archive.codecs.AuthConnectRequestDecoder();
+            try (AeronArchive owner = AeronArchive.connect(new AeronArchive.Context()
+                    .aeronDirectoryName(driver.aeronDirectoryName())
+                    .controlRequestChannel(localControl)
+                    .controlRequestStreamId(4021)
+                    .controlResponseChannel("aeron:ipc")
+                    .messageTimeoutNs(TIMEOUT_NS)
+                    .credentialsSupplier(member.ownerCredentials()))) {
+                final long deadline = System.nanoTime() + TIMEOUT_NS;
+                while (captured[0] == null && System.nanoTime() < deadline) {
+                    control.poll((buffer, offset, length, h) -> {
+                        header.wrap(buffer, offset);
+                        if (header.templateId() == io.aeron.archive.codecs.AuthConnectRequestDecoder.TEMPLATE_ID) {
+                            connect.wrap(buffer, offset + header.encodedLength(), header.blockLength(),
+                                    header.version());
+                            connect.responseChannel();
+                            final byte[] bytes = new byte[connect.encodedCredentialsLength()];
+                            connect.getEncodedCredentials(bytes, 0, bytes.length);
+                            captured[0] = bytes;
+                        }
+                    }, 10);
+                }
+            }
+        }
+        assertTrue("the owner's connect request was readable on the shared driver", captured[0] != null);
+        assertTrue("what was read is the owner credential", java.util.Arrays.equals(captured[0],
+                member.ownerCredentials().encodedCredentials()));
+
+        final long ownersBefore = member.ownerSessionCount();
+        final byte[] copy = captured[0];
+        try (AeronArchive impostor = memberClient(new CredentialsSupplier() {
+            public byte[] encodedCredentials() {
+                return copy.clone();
+            }
+
+            public byte[] onChallenge(final byte[] encodedChallenge) {
+                return new byte[0];
+            }
+        })) {
+            assertEquals("the copy is admitted as the owner", ownersBefore + 1, member.ownerSessionCount());
+            assertTrue(impostor.controlSessionId() >= 0);
+        }
+    }
 }

@@ -19,7 +19,6 @@ import io.aeron.archive.codecs.MaxRecordedPositionRequestDecoder;
 import io.aeron.archive.codecs.MessageHeaderDecoder;
 import io.aeron.archive.codecs.RecordingPositionRequestDecoder;
 import io.aeron.archive.codecs.ReplayRequestDecoder;
-import io.aeron.archive.codecs.ReplayTokenRequestDecoder;
 import io.aeron.archive.codecs.StartPositionRequestDecoder;
 import io.aeron.archive.codecs.StopPositionRequestDecoder;
 import io.aeron.security.AuthorisationService;
@@ -43,8 +42,12 @@ import java.util.concurrent.atomic.AtomicLong;
  * <ul>
  *   <li><b>Owner</b>: the engine's own clients (the consensus module, the service container, the snapshot and
  *       retention threads, the journal writer). They present the owner credential, 32 random bytes drawn when the
- *       authority is built; it never leaves the process and is not configured anywhere. Owner sessions may send any
- *       request.</li>
+ *       authority is built and configured nowhere. Owner sessions may send any request. The credential travels in
+ *       each owner connect request on the media driver's control stream, so any client of the same media driver
+ *       can read it there and connect as the owner: the driver directory is the boundary, and Aeron's
+ *       {@code Authenticator} sees only the presented bytes, so no code here can close it. The deploy rule: the
+ *       member's media driver directory is used by the member only (no other process, unit or tool attaches to it;
+ *       {@code deploy/render-verify.sh} fails a render where another unit or env names it).</li>
  *   <li><b>Readers</b>: a remote process presenting a {@code ME_AUTH_KEYS} credential ({@code keyId:CLASS:secretHex})
  *       of the archive's reader class (GATEWAY on the journal archive, REPLICA on the member archive), judged by
  *       the kit's {@link ClusterAuthenticator} over the member's key table. Another class is rejected at connect.
@@ -78,7 +81,6 @@ public final class ArchiveAuthority {
         KeepAliveRequestDecoder.TEMPLATE_ID,
         ReplayRequestDecoder.TEMPLATE_ID,
         BoundedReplayRequestDecoder.TEMPLATE_ID,
-        ReplayTokenRequestDecoder.TEMPLATE_ID,
         ListRecordingsRequestDecoder.TEMPLATE_ID,
         ListRecordingsForUriRequestDecoder.TEMPLATE_ID,
         ListRecordingRequestDecoder.TEMPLATE_ID,

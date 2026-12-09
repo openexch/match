@@ -5,7 +5,6 @@ import com.openexchange.cluster.auth.ClassAuthorisationService;
 import com.openexchange.cluster.auth.ClusterCredentials;
 import com.openexchange.cluster.auth.ClusterSessionClass;
 import io.aeron.archive.Archive;
-import io.aeron.archive.ArchiveThreadingMode;
 import io.aeron.archive.client.AeronArchive;
 import io.aeron.cluster.ClusterBackup;
 import io.aeron.cluster.ClusterBackupEventsListener;
@@ -90,15 +89,9 @@ public class MeBackupAuthorityClusterTest {
             driver = MediaDriver.launch(new MediaDriver.Context().aeronDirectoryName(aeronDir)
                     .threadingMode(ThreadingMode.SHARED).dirDeleteOnStart(true).dirDeleteOnShutdown(true)
                     .mtuLength(8192)); // the harness members publish with an 8 KiB MTU
-            final Archive.Context archiveContext = new Archive.Context()
-                    .aeronDirectoryName(aeronDir)
-                    .archiveDir(new File(dir, ClusterConfig.ARCHIVE_SUB_DIR))
-                    .controlChannel("aeron:udp?endpoint=localhost:0")
-                    .localControlChannel("aeron:ipc?term-length=1m")
-                    .replicationChannel("aeron:udp?endpoint=localhost:0")
-                    .archiveClientContext(ClusterBackupApp.replicationClientContext(credentials))
-                    .recordingEventsEnabled(false)
-                    .threadingMode(ArchiveThreadingMode.SHARED);
+            // the backup's own archive exactly as main builds it: control over IPC only
+            final Archive.Context archiveContext = ClusterBackupApp.backupArchiveContext(aeronDir,
+                    new File(dir, ClusterConfig.ARCHIVE_SUB_DIR), "localhost", credentials);
             archive = Archive.launch(archiveContext);
             final AeronArchive.Context local = new AeronArchive.Context()
                     .controlRequestChannel(archiveContext.localControlChannel())

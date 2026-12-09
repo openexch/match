@@ -16,6 +16,11 @@ Units, a launcher and an image definition for running matching engine cluster me
 
 The external media driver unit, `aeronmd@.service`, ships with cluster-tools (`deploy/systemd`).
 
+The member's media driver (`aeronmd@match.service`, directory `/dev/shm/aeron-openexchange-match`) is the member's
+alone: the archives' owner credential crosses its control streams, and any client of the same driver can read it there.
+No other unit, tool or process attaches to that directory; a process that needs Aeron on the host runs its own driver.
+`render-verify.sh` fails a render in which another unit or env file names it (see the main README, "Archive access").
+
 ## Install on a member host
 
 1. Create the user both the engine and its driver run as: `useradd --system --no-create-home --shell /usr/sbin/nologin openexchange`.

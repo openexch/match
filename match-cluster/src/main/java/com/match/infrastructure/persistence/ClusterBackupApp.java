@@ -120,15 +120,8 @@ public class ClusterBackupApp {
             .dirDeleteOnShutdown(true);
 
         // Configure Archive for storing replicated data
-        final Archive.Context archiveContext = new Archive.Context()
-            .aeronDirectoryName(aeronDirName)
-            .archiveDir(new File(baseDir, ClusterConfig.ARCHIVE_SUB_DIR))
-            .controlChannel("aeron:udp?endpoint=" + backupHost + ":0")
-            .localControlChannel("aeron:ipc?term-length=1m")
-            .replicationChannel("aeron:udp?endpoint=" + backupHost + ":0")
-            .archiveClientContext(replicationClientContext(credentials))
-            .recordingEventsEnabled(false)
-            .threadingMode(ArchiveThreadingMode.SHARED);
+        final Archive.Context archiveContext = backupArchiveContext(aeronDirName,
+            new File(baseDir, ClusterConfig.ARCHIVE_SUB_DIR), backupHost, credentials);
 
         // Configure local AeronArchive client context (for local backup archive)
         final AeronArchive.Context localArchiveContext = new AeronArchive.Context()
@@ -173,6 +166,29 @@ public class ClusterBackupApp {
         } finally {
             CloseHelper.quietCloseAll(clusterBackup, archive, mediaDriver);
         }
+    }
+
+    /**
+     * The backup's own archive: control over IPC only (its local control channel); no UDP control channel is opened,
+     * so no remote process can reach it. Nothing remote needs to: the backup's own clients (ClusterBackup's local
+     * archive client) are in this process, and the snapshots arrive by this archive replicating FROM the member's
+     * archive as a REPLICA reader ({@link #replicationClientContext}), not by a peer controlling this one. The one
+     * place it is built (main and the backup cluster test use it).
+     */
+    static Archive.Context backupArchiveContext(final String aeronDirName, final File archiveDir,
+                                                final String backupHost,
+                                                final com.openexchange.cluster.auth.ClusterCredentials credentials) {
+        return new Archive.Context()
+            .aeronDirectoryName(aeronDirName)
+            .archiveDir(archiveDir)
+            .controlChannelEnabled(false)
+            .localControlChannel("aeron:ipc?term-length=1m")
+            .replicationChannel("aeron:udp?endpoint=" + backupHost + ":0")
+            // the replication session's own responses from the member archive (a reply subscription, not a listener)
+            .archiveClientContext(replicationClientContext(credentials)
+                .controlResponseChannel("aeron:udp?endpoint=" + backupHost + ":0"))
+            .recordingEventsEnabled(false)
+            .threadingMode(ArchiveThreadingMode.SHARED);
     }
 
     /**
