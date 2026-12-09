@@ -66,6 +66,7 @@ CLUSTER_PORT_BASE=9000 \
 CLUSTER_TIME_UNIT=us \
 BASE_DIR=/var/lib/match/node0 \
 ME_AUTH_KEYS='<keyId>:<CLASS>:<secretHex>::users=*;...' \
+ME_AUTH_CREDENTIAL='<keyId>:REPLICA:<secretHex>' \
 java -jar match-cluster/target/match-cluster.jar
 ```
 
@@ -88,10 +89,12 @@ All knobs are environment variables (most also accept a system property). The fu
 | `METRICS_PORT` | computed: `CLUSTER_PORT_BASE + nodeId x CLUSTER_PORT_STRIDE + 6` | `/health`, `/ready`, Prometheus `/metrics`: the same on every host at stride 0. Optional; a value that disagrees with the computed port refuses the boot |
 | `TRANSPORT_CONSENSUS_TERM_LENGTH` | `1m` | The consensus channel's term. Without it the channel took the driver's term (16m): two publications and two images of 48 MB per member of three. A power of two in [64k, 1g]; anything else refuses the boot |
 | `ME_AUTH_KEYS` | unset (every session rejected) | Node key table: `keyId:CLASS:secretHex::users=*` entries joined by `;`. Classes: `GATEWAY`, `FORWARDER`, `ADMIN`, `REPLICA`. A malformed table stops the node at boot |
-| `ME_AUTH_CREDENTIAL` | unset (client refuses to start) | Client credential `keyId:CLASS:secretHex`, required by the backup agent (`REPLICA`) |
+| `ME_AUTH_CREDENTIAL` | none, required on a member, the backup agent and the bundle capture | Client credential `keyId:CLASS:secretHex`, class `REPLICA`, a key of `ME_AUTH_KEYS`. A member presents it to its peers' archives (log and snapshot replication, the boot's log-start read, the catch-up watchdog's and the follower retention floor's read of the leader's log start); the backup agent to the members; the bundle capture (`BundleCaptureMain`) to the node's archive it replicates from (unset or another class: exit 78 before anything is opened). Unset, another class or not in the member's table refuses the boot (exit 78) |
 | `MATCH_ENGINE_FROM_CONFIG` | unset | Removed: engines are created only from the replicated `EngineConfig` message. `true` is accepted and ignored; any other value refuses the boot (exit 78). Unset it |
 | `MATCH_ENGINE_IMPL`, `MATCH_ENGINE_BOOK_CAPACITY` | unset | Removed: the order book implementation and capacity come from the replicated `EngineConfig`. Set, either refuses the boot (exit 78) |
 | `SETTLEMENT_JOURNAL_ENABLED` / `SETTLEMENT_JOURNAL_DIR` | `false` / none | Enables the ME journal; the directory must be on disk, not tmpfs |
+| `SETTLEMENT_JOURNAL_READER_KEY_IDS` | none, required when the journal is enabled | Comma list of the `GATEWAY` key ids of `ME_AUTH_KEYS` that may read the ME journal archive: the settlement bridge's and the market data reader's keys. Any other `GATEWAY` key is rejected at connect. Unset, malformed, or naming a key that is not in `ME_AUTH_KEYS` or not of class `GATEWAY` refuses the boot (exit 78) |
+| `SETTLEMENT_JOURNAL_ARCHIVE_BIND` | `localhost` | Listen address of the ME journal archive (port base + id x stride + 10). Off-host readers need the member's own cluster address. A wildcard (`0.0.0.0`, `::`, `*`, set but empty) refuses the boot (exit 78), as does a wildcard member address in `CLUSTER_ADDRESSES`. The port must be reachable only from the settlement bridge and market data hosts |
 | `SNAPSHOT_LOG_BYTES`, `SNAPSHOT_INTERVAL_MINUTES`, `SNAPSHOT_PRUNE_ENABLED` | see cluster-kit | Snapshot cadence and log pruning (shared with the core) |
 | `TRANSPORT_DRIVER_MODE` | `embedded` | `external` connects to a standalone media driver (`deploy/media-driver/launch-driver.sh`, or the cluster-tools `aeronmd@.service` under systemd) |
 | `TRANSPORT_IDLE_MODE`, `TRANSPORT_MTU`, `TRANSPORT_TERM_LENGTH`, `TRANSPORT_INTERFACE` | see `TransportConfig` | Aeron transport tuning |
@@ -124,6 +127,43 @@ Every archive a member launches, the cluster archive and the settlement journal 
 | `ARCHIVE_EVIDENCE_MAX_BYTES` | none, required | `0..2^40`: the bound on removed bytes kept as evidence in `oe-tail-evidence/` beside the archive |
 
 At level 0 a member whose host restarted cuts its log at the first lost write, rejoins and catches up, and stays flagged until an operator acknowledges the possible loss with `java -cp <jar> com.openexchange.cluster.ArchiveLossAck <archiveDir> --operator <name> --note <text>`: while `oe-host-restart-loss.pending` exists, `/metrics` carries `match_archive_host_restart_loss_unacked{archive="match"} 1` and `/health` an `archive_host_restart_loss:` text; readiness is unchanged. A cut of the settlement journal after a host restart is refused (`HOST_RESTART_CUT_UNSUPPORTED_KIND`, reseed the member). `/metrics` also carries this boot's counts, labelled `archive` (`match`, `match-journal`) and `kind`: `match_archive_tail_repairs_total`, `_tail_stop_set_total`, `_host_restart_verifications_total`, `_host_restart_cuts_total`, `_host_restart_cut_bytes_total`, and the gauge `match_archive_host_restart_cut_position{archive,recording}`. Every repair is recorded in `oe-tail-repairs.log` in the archive directory.
+
+### Archive access
+
+Both archives a member launches authenticate every control session and authorise every request; Aeron's default
+would let any host that reaches a control port purge, truncate, detach, delete or migrate recordings.
+
+| Archive | Port (offset) | Owner (any request) | Remote readers | Other sessions |
+|---|---|---|---|---|
+| member cluster archive | +1 | the member's own clients (consensus module, service container, snapshot check, log pruner, catch-up watchdog) | `REPLICA` key of `ME_AUTH_KEYS`: a peer member's archive replicating log or snapshots, a peer's catch-up watchdog and follower retention floor reading the leader's log start, the bundle capture, the backup agent | rejected, a session with no credential included |
+| settlement journal archive | +10 | the member's journal writer and journal retention, over IPC (the archive's local control channel) | the `GATEWAY` keys named in `SETTLEMENT_JOURNAL_READER_KEY_IDS`: the settlement bridge, the market data reader | rejected, as is every other `GATEWAY` key |
+
+The owner credential is 32 random bytes the member draws at boot for each archive, configured nowhere. The member's
+own clients send it in their connect requests over IPC (the member archive's and the journal archive's local control
+channels), never over the network. IPC is the media driver's shared memory: any client of the same media driver can
+subscribe to those control streams, read the owner credential and connect as the owner (purge, truncate, delete).
+Aeron's archive authenticator sees only the presented bytes, so no check in the member can tell the copy from the
+original. **Deploy rule: the member's media driver directory (`AERON_DIR` of `match-member.service`) is used by the
+member only.** No other unit, tool or process attaches to it, the member's own diagnostics included; a process that
+needs Aeron on the member's host runs its own driver. `deploy/render-verify.sh` fails a render in which any other unit
+or env file names that directory or binds to the member's driver unit. A reader may list, query and replay recordings (`ArchiveId`, `KeepAlive`, `Replay`,
+`BoundedReplay`, `ListRecordings`, `ListRecordingsForUri`, `ListRecording`,
+`ListRecordingSubscriptions`, `FindLastMatchingRecording`, `RecordingPosition`, `StartPosition`, `StopPosition`,
+`MaxRecordedPosition`); every other request answers `UNAUTHORISED_ACTION`, `StopReplay` and `StopAllReplays`
+included (a replay session id is not bound to the session that started it, so a reader could otherwise stop another
+reader's replay). A reader's replay ends when it closes its replay subscription or reaches the bounded replay's
+limit; Aeron's replication and the backup agent send `StopReplay` without waiting for the answer, so its refusal
+changes nothing for them. Any other credential, class or secret is rejected at connect. A reader presents its
+credential in the archive client's connect request (`keyId:CLASS:secretHex`, the 38-byte cluster-kit v1 frame, the
+same bytes it presents to the cluster). The archive control channel is not encrypted: whoever captures a reader's
+connect request can replay that credential, and read what the reader may read, until the key is rotated out of
+`ME_AUTH_KEYS`; the cluster's own session authentication has the same property. Operator tools that purge or migrate
+through the archive control protocol from outside the member are refused; the member's own pruner and journal
+retention do that work.
+
+`/metrics` carries each archive's counters, labelled `archive` (`member`, `journal`):
+`match_archive_auth_owner_sessions_total`, `_reader_sessions_total`, `_rejected_sessions_total` (rejected at
+connect) and `_denied_requests_total` (`UNAUTHORISED_ACTION`).
 
 ### Log retention and catch-up
 
@@ -185,7 +225,7 @@ It says: this reader has durably applied every record of epoch `<g>` with `journ
 | Command or state | On the settlement journal |
 |---|---|
 | `release --reader ct-bridge` | refused, exit 65, once the member has run a retention pass (each pass writes the declaration to `<clusterDir>/retention/journal-release-forbidden/settlement`). Before the first pass the tool cannot tell and writes the release; the member then holds the journal (`RELEASE_FORBIDDEN`) |
-| `remove --reader ct-bridge` | refused, exit 65, on the same declaration. A `ct-bridge` file removed before the first pass or deleted by hand holds the journal (`MISSING`) |
+| `remove --reader ct-bridge` | refused, exit 65, on the same declaration, with one exception: a valid `ct-bridge` file left from another genesis (`FOREIGN`) is removed when `--genesis-id` is the member's current genesis and equals the declaration's `genesis_id`, and the declaration is fresh (written after the file and at most three pass intervals ago; otherwise 65 "declaration stale, retry after the next pass"). Then `set` `ct-bridge` for the current genesis to the journalSeq it has really applied there (0 if none), never the old file's value. A `ct-bridge` file removed before the first pass or deleted by hand holds the journal (`MISSING`) |
 | `RELEASE_FORBIDDEN` (state 11) | the `ct-bridge` file carries a release, from the tool or edited by hand: the member holds the journal and purges nothing, with a CRITICAL line on every pass, a `journal-retention:` text on `/health` and `match_journal_retention_state` 11. It clears when `clear-release` drops the release or `ct-bridge`'s applied journalSeq reaches it |
 | `clear-release --cluster-dir <clusterDir> --genesis-id <g> --journal settlement --reader <name> --reason <text>` | drops the reader's release and keeps its applied journalSeq exactly (never raises it); exit 65 when the file carries no release. The way out of `RELEASE_FORBIDDEN` |
 | `release` or `remove` of `oe-marketdata` | as before: the bound is `max(applied, released)` for that reader |

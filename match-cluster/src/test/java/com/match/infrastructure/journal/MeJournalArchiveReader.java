@@ -47,6 +47,9 @@ public final class MeJournalArchiveReader {
                 .controlRequestChannel("aeron:udp?endpoint=localhost:" + controlPort)
                 .controlRequestStreamId(InfrastructureConstants.JOURNAL_ARCHIVE_CONTROL_STREAM_ID)
                 .controlResponseChannel("aeron:udp?endpoint=localhost:0")
+                // a remote reader of the journal archive: the GATEWAY reader credential (replay and catalog only)
+                .credentialsSupplier(com.match.infrastructure.persistence.TestAuth.credentials(
+                        com.match.infrastructure.auth.ArchiveAuthority.JOURNAL_READER))
                 .messageTimeoutNs(TimeUnit.SECONDS.toNanos(10)))) {
             final List<long[]> descriptors = new ArrayList<>(); // {recordingId, start, stop}
             archive.listRecordingsForUri(0, 1_000, "aeron:ipc", InfrastructureConstants.SETTLEMENT_JOURNAL_STREAM_ID,

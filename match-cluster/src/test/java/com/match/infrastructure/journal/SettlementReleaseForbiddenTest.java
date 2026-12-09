@@ -110,7 +110,8 @@ public class SettlementReleaseForbiddenTest {
     private JournalRetention retention(final JournalRetention.Settings settings) {
         return new JournalRetention(MatchJournalProfiles.SETTLEMENT, clusterDir, JournalReaders.ENGINE_MATCH, 0,
                 settings.mode(JOURNAL), settings.requiredReaders(JOURNAL), settings.releaseForbiddenReaders(JOURNAL),
-                settings.alarmBytes(), settings.staleMs(), SystemNanoClock.INSTANCE, l -> { }, err::add);
+                settings.alarmBytes(), settings.staleMs(), settings.pollMs(), SystemNanoClock.INSTANCE, l -> { },
+                err::add);
     }
 
     private JournalRetention.Report pass(final JournalRetention retention, final Archive archive) {
@@ -181,8 +182,13 @@ public class SettlementReleaseForbiddenTest {
                 + " RELEASE_FORBIDDEN: reader ct-bridge of the settlement journal is release-forbidden")));
         assertTrue(r.problem, r.problem.contains("RELEASE_FORBIDDEN"));
 
-        assertEquals(new JournalReaders.Declaration(Set.of(BRIDGE), null),
-                JournalReaders.readReleaseForbidden(clusterDir, JOURNAL));
+        // the pass declares ct-bridge release-forbidden for this genesis, with its pass interval and the time it wrote
+        final JournalReaders.Declaration declared = JournalReaders.readReleaseForbidden(clusterDir, JOURNAL);
+        assertEquals(Set.of(BRIDGE), declared.readers());
+        assertEquals(null, declared.invalid());
+        assertEquals(GENESIS, declared.genesisId());
+        assertEquals(settings.pollMs(), declared.pollMs());
+        assertTrue(declared.writtenAtEpochMs() > 0);
         assertEquals(JournalReaderTool.EXIT_REFUSED, release(BRIDGE, 70));
         assertEquals(JournalReaderTool.EXIT_REFUSED, tool("remove", "--cluster-dir", clusterDir.getAbsolutePath(),
                 "--genesis-id", String.valueOf(GENESIS), "--journal", JOURNAL, "--reader", BRIDGE, "--reason", "x"));

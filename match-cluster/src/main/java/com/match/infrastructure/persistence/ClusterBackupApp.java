@@ -120,14 +120,8 @@ public class ClusterBackupApp {
             .dirDeleteOnShutdown(true);
 
         // Configure Archive for storing replicated data
-        final Archive.Context archiveContext = new Archive.Context()
-            .aeronDirectoryName(aeronDirName)
-            .archiveDir(new File(baseDir, ClusterConfig.ARCHIVE_SUB_DIR))
-            .controlChannel("aeron:udp?endpoint=" + backupHost + ":0")
-            .localControlChannel("aeron:ipc?term-length=1m")
-            .replicationChannel("aeron:udp?endpoint=" + backupHost + ":0")
-            .recordingEventsEnabled(false)
-            .threadingMode(ArchiveThreadingMode.SHARED);
+        final Archive.Context archiveContext = backupArchiveContext(aeronDirName,
+            new File(baseDir, ClusterConfig.ARCHIVE_SUB_DIR), backupHost, credentials);
 
         // Configure local AeronArchive client context (for local backup archive)
         final AeronArchive.Context localArchiveContext = new AeronArchive.Context()
@@ -175,10 +169,43 @@ public class ClusterBackupApp {
     }
 
     /**
+     * The backup's own archive: control over IPC only (its local control channel); no UDP control channel is opened,
+     * so no remote process can reach it. Nothing remote needs to: the backup's own clients (ClusterBackup's local
+     * archive client) are in this process, and the snapshots arrive by this archive replicating FROM the member's
+     * archive as a REPLICA reader ({@link #replicationClientContext}), not by a peer controlling this one. The one
+     * place it is built (main and the backup cluster test use it).
+     */
+    static Archive.Context backupArchiveContext(final String aeronDirName, final File archiveDir,
+                                                final String backupHost,
+                                                final com.openexchange.cluster.auth.ClusterCredentials credentials) {
+        return new Archive.Context()
+            .aeronDirectoryName(aeronDirName)
+            .archiveDir(archiveDir)
+            .controlChannelEnabled(false)
+            .localControlChannel("aeron:ipc?term-length=1m")
+            .replicationChannel("aeron:udp?endpoint=" + backupHost + ":0")
+            // the replication session's own responses from the member archive (a reply subscription, not a listener)
+            .archiveClientContext(replicationClientContext(credentials)
+                .controlResponseChannel("aeron:udp?endpoint=" + backupHost + ":0"))
+            .recordingEventsEnabled(false)
+            .threadingMode(ArchiveThreadingMode.SHARED);
+    }
+
+    /**
      * The backup's ClusterBackup context, the one place it is built (main and the backup-authority cluster
-     * test use it). {@code credentials} are presented with every BackupQuery: the ME's authenticator judges
+     * test use it). {@code credentials} are presented with every BackupQuery and to the member's archive: the ME's authenticator judges
      * them and its class table lets REPLICA query, nobody else.
      */
+    /**
+     * The client context the backup's own archive replicates snapshots with: a session on the member's archive,
+     * which admits the backup as a REPLICA reader (replay and catalog reads only).
+     */
+    static AeronArchive.Context replicationClientContext(
+        final com.openexchange.cluster.auth.ClusterCredentials credentials) {
+        return new AeronArchive.Context().credentialsSupplier(credentials == null
+            ? new io.aeron.security.NullCredentialsSupplier() : credentials.supplier());
+    }
+
     static ClusterBackup.Context backupContext(
         final String aeronDirName,
         final File baseDir,
@@ -195,7 +222,9 @@ public class ClusterBackupApp {
             .aeronDirectoryName(aeronDirName)
             .clusterDirectoryName(new File(baseDir, ClusterConfig.CLUSTER_SUB_DIR).getAbsolutePath())
             .archiveContext(localArchiveContext)
-            .clusterArchiveContext(clusterArchiveContext)
+            // the member's archive admits the backup as a REPLICA reader (replay and catalog reads only)
+            .clusterArchiveContext(clusterArchiveContext.credentialsSupplier(credentials == null
+                ? new io.aeron.security.NullCredentialsSupplier() : credentials.supplier()))
             .clusterBackupIntervalNs(backupIntervalNs)
             .clusterConsensusEndpoints(clusterConsensusEndpoints)
             .consensusChannel(consensusChannel)

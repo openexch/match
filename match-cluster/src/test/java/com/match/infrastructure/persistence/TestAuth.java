@@ -23,20 +23,31 @@ public final class TestAuth {
     static final String SECRET_FORWARDER = "b2".repeat(32);
     static final String SECRET_ADMIN = "c3".repeat(32);
     static final String SECRET_REPLICA = "d4".repeat(32);
+    /** A second GATEWAY key, not named in {@link #JOURNAL_READER_KEY_IDS}: a gateway that may not read the journal. */
+    static final String SECRET_GATEWAY_OTHER = "e5".repeat(32);
 
     /** keyId:CLASS:secretHex:identity:users=* */
     public static final String KEYS = String.join(";",
             "1:GATEWAY:" + SECRET_GATEWAY + "::users=*",
             "2:FORWARDER:" + SECRET_FORWARDER + "::users=*",
             "4:ADMIN:" + SECRET_ADMIN + "::users=*",
-            "7:REPLICA:" + SECRET_REPLICA + "::users=*");
+            "7:REPLICA:" + SECRET_REPLICA + "::users=*",
+            "3:GATEWAY:" + SECRET_GATEWAY_OTHER + "::users=*");
+
+    /** SETTLEMENT_JOURNAL_READER_KEY_IDS of every test member: the GATEWAY key 1 only (not key 3). */
+    public static final String JOURNAL_READER_KEY_IDS = "1";
+    public static final int[] JOURNAL_READERS = {1};
+
+    /** The member's own REPLICA credential (ME_AUTH_CREDENTIAL): what it presents to its peers' archives. */
+    public static final String MEMBER_CREDENTIAL = "7:REPLICA:" + SECRET_REPLICA;
 
     private TestAuth() {
     }
 
-    /** Publish the test key table where ClusterConfig reads it. Idempotent. */
+    /** Publish the test key table and the members' REPLICA credential where ClusterConfig reads them. Idempotent. */
     public static void install() {
         System.setProperty(MatchAuth.POLICY.keysProperty(), KEYS);
+        System.setProperty(MatchAuth.POLICY.credentialProperty(), MEMBER_CREDENTIAL);
     }
 
     public static void clear() {
@@ -56,6 +67,16 @@ public final class TestAuth {
 
     public static CredentialsSupplier credentials(final ClusterSessionClass c) {
         return credentialsOf(c).supplier();
+    }
+
+    /** The second GATEWAY key (id 3), which is not a journal reader. */
+    public static ClusterCredentials otherGateway() {
+        return new ClusterCredentials(ClusterSessionClass.GATEWAY, 3, HexFormat.of().parseHex(SECRET_GATEWAY_OTHER));
+    }
+
+    /** The key table {@link #KEYS} under the ME policy. */
+    public static com.openexchange.cluster.auth.AuthKeyTable keyTable() {
+        return com.openexchange.cluster.auth.AuthKeyTable.fromSpec(KEYS, MatchAuth.POLICY);
     }
 
     /** The FORWARDER key with a wrong secret. */

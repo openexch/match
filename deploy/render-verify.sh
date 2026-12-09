@@ -13,12 +13,19 @@
 # Each host is a root tree: etc/systemd/system (the units), etc/openexchange (the env files), opt/openexchange (the
 # launcher and a stand-in jar). Checks:
 #   identity  every host carries byte-identical units and an identical cluster.env; member.env files differ only in
-#             the id-derived lines (CLUSTER_NODE, METRICS_PORT)
+#             the id-derived lines (CLUSTER_NODE, METRICS_PORT, SETTLEMENT_JOURNAL_ARCHIVE_BIND)
+#   bind      the ME journal archive of each member listens on that member's own CLUSTER_ADDRESSES entry, never a
+#             wildcard, and cluster.env names no bind; cluster.env names the journal's reader key ids
+#             (SETTLEMENT_JOURNAL_READER_KEY_IDS, a comma list of key ids, required when the journal is on)
 #   ports     the node endpoint port is base + id * stride + 6, computed by the engine; an explicit METRICS_PORT
 #             override must equal it. Rendered at stride 0 (one member per host, no override) and at stride 100
 #             (several members per host, with the override written)
 #   units     every unit restarts on failure but not on 78, backs off, runs as the engine user; the external units
 #             bind to, order after and are wanted by their own driver, whose AERON_DIR default they share
+#   driver    the member's media driver is the member's alone (the archive owner credential crosses its control
+#             stream, readable by any client of the same driver): no unit but the member's own and its driver, no env
+#             file outside the member's, and no file under deploy/ but the member unit (and the docs) names its AERON_DIR
+#             or binds to its driver unit
 #   analyze   systemd-analyze verify --root=<host> on every unit (when systemd-analyze exists)
 #   launcher  sh -n and shellcheck (local binary, else the pinned koalaman/shellcheck image when docker has it);
 #             match-launch refuses contradictions with 78 and builds the expected java command
@@ -70,16 +77,17 @@ render_host() { # root id stride
     : > "$root/opt/openexchange/match/match-cluster.jar"
     local hosts="" i
     for i in $(seq 0 $((MEMBERS - 1))); do hosts="${hosts:+$hosts,}match-$i.example.internal"; done
-    printf 'CLUSTER_ADDRESSES=%s\nCLUSTER_PORT_BASE=%s\nCLUSTER_PORT_STRIDE=%s\nSETTLEMENT_JOURNAL_ENABLED=true\nSETTLEMENT_JOURNAL_ARCHIVE_BIND=0.0.0.0\nMATCH_ENGINE_FROM_CONFIG=true\n' \
+    printf 'CLUSTER_ADDRESSES=%s\nCLUSTER_PORT_BASE=%s\nCLUSTER_PORT_STRIDE=%s\nSETTLEMENT_JOURNAL_ENABLED=true\nSETTLEMENT_JOURNAL_READER_KEY_IDS=11,12\nMATCH_ENGINE_FROM_CONFIG=true\n' \
         "$hosts" "$BASE" "$stride" > "$root/etc/openexchange/match/cluster.env"
-    printf 'CLUSTER_NODE=%s\n' "$id" > "$root/etc/openexchange/match/member.env"
+    printf 'CLUSTER_NODE=%s\nSETTLEMENT_JOURNAL_ARCHIVE_BIND=match-%s.example.internal\n' "$id" "$id" \
+        > "$root/etc/openexchange/match/member.env"
     # The engine computes the endpoint port; the stride-100 render also writes the optional override, which the
     # engine accepts only when it equals the rule's number.
     if [ "$stride" != 0 ]; then
         printf 'METRICS_PORT=%s\n' "$((BASE + id * stride + 6))" >> "$root/etc/openexchange/match/member.env"
     fi
     printf 'JAVA_HEAP=4g\nCPU_SET=\nJAVA_OPTS=-XX:+AlwaysPreTouch\n' > "$root/etc/openexchange/match/host.env"
-    printf 'ME_AUTH_KEYS=\n' > "$root/etc/openexchange/match/secrets.env"
+    printf 'ME_AUTH_KEYS=\nME_AUTH_CREDENTIAL=\n' > "$root/etc/openexchange/match/secrets.env"
 }
 
 render() { # dir stride
@@ -107,8 +115,10 @@ check_identity() { # dir
     done
     for i in $(seq 1 $((MEMBERS - 1))); do
         local a b
-        a=$(grep -v -E '^(CLUSTER_NODE|METRICS_PORT)=' "$dir/match-0/etc/openexchange/match/member.env" || true)
-        b=$(grep -v -E '^(CLUSTER_NODE|METRICS_PORT)=' "$dir/match-$i/etc/openexchange/match/member.env" || true)
+        a=$(grep -v -E '^(CLUSTER_NODE|METRICS_PORT|SETTLEMENT_JOURNAL_ARCHIVE_BIND)=' \
+            "$dir/match-0/etc/openexchange/match/member.env" || true)
+        b=$(grep -v -E '^(CLUSTER_NODE|METRICS_PORT|SETTLEMENT_JOURNAL_ARCHIVE_BIND)=' \
+            "$dir/match-$i/etc/openexchange/match/member.env" || true)
         if [ "$a" != "$b" ]; then fail identity "member.env of match-$i differs from match-0 beyond the id lines"; ok=0; fi
         if [ "$(envval "$dir/match-$i/etc/openexchange/match/member.env" CLUSTER_NODE)" != "$i" ]; then
             fail identity "match-$i member.env does not carry CLUSTER_NODE=$i"; ok=0
@@ -133,6 +143,33 @@ check_ports() { # dir
         fi
     done
     [ $ok = 1 ] && pass ports "node endpoint = base + id x stride + 6 on every host ($(basename "$dir"))"
+    return 0
+}
+
+check_bind() { # dir
+    local dir=$1 ok=1 h node want got addresses
+    for h in "$dir"/match-*; do
+        if grep -q '^SETTLEMENT_JOURNAL_ARCHIVE_BIND=' "$h/etc/openexchange/match/cluster.env"; then
+            fail bind "$(basename "$h"): cluster.env names SETTLEMENT_JOURNAL_ARCHIVE_BIND (one address for every member)"
+            ok=0
+        fi
+        node=$(envval "$h/etc/openexchange/match/member.env" CLUSTER_NODE)
+        addresses=$(envval "$h/etc/openexchange/match/cluster.env" CLUSTER_ADDRESSES)
+        want=$(cut -d, -f$((node + 1)) <<<"$addresses")
+        got=$(envval "$h/etc/openexchange/match/member.env" SETTLEMENT_JOURNAL_ARCHIVE_BIND)
+        if [ "$got" != "$want" ]; then
+            fail bind "$(basename "$h"): SETTLEMENT_JOURNAL_ARCHIVE_BIND='$got', the member's own address is '$want'"
+            ok=0
+        fi
+        if [ "$(envval "$h/etc/openexchange/match/cluster.env" SETTLEMENT_JOURNAL_ENABLED)" = true ]; then
+            got=$(envval "$h/etc/openexchange/match/cluster.env" SETTLEMENT_JOURNAL_READER_KEY_IDS)
+            if ! grep -Eq '^[0-9]+(,[0-9]+)*$' <<<"$got"; then
+                fail bind "$(basename "$h"): SETTLEMENT_JOURNAL_READER_KEY_IDS='$got', expected the readers' key ids"
+                ok=0
+            fi
+        fi
+    done
+    [ $ok = 1 ] && pass bind "every ME journal archive listens on its member's own cluster address ($(basename "$dir"))"
     return 0
 }
 
@@ -170,6 +207,33 @@ check_units() { # dir
         esac
     done
     [ $ok = 1 ] && pass units "restart policy, driver binding and AERON_DIR agreement on every unit"
+    return 0
+}
+
+check_driver() { # dir [deploy-src]
+    local dir=$1 src=${2:-$HERE} ok=1 h u f mine
+    mine=$(sed -n 's/^Environment=AERON_DIR=//p' "$dir/match-0/etc/systemd/system/match-member.service")
+    if [ -z "$mine" ]; then fail driver "match-member.service names no AERON_DIR"; return 0; fi
+    for h in "$dir"/match-*; do
+        for u in "$h"/etc/systemd/system/*.service; do
+            case "$(basename "$u")" in match-member.service|aeronmd@.service) continue ;; esac
+            if grep -qF -- "$mine" "$u" || grep -qE '^(BindsTo|Requires|Wants|After|PartOf)=.*aeronmd@match\.service' "$u"; then
+                fail driver "$(basename "$h"): $(basename "$u") uses the member's media driver ($mine)"; ok=0
+            fi
+        done
+        while IFS= read -r f; do
+            if grep -qF -- "$mine" "$f"; then
+                fail driver "$(basename "$h"): ${f#"$h"/} names the member's media driver ($mine)"; ok=0
+            fi
+        done < <(find "$h/etc/openexchange" -type f ! -path "$h/etc/openexchange/match/*")
+    done
+    while IFS= read -r f; do
+        case "${f#"$src"/}" in systemd/match-member.service|render-verify.sh|README.md) continue ;; esac
+        if grep -qF -- "$mine" "$f"; then
+            fail driver "deploy/${f#"$src"/} names the member's media driver ($mine)"; ok=0
+        fi
+    done < <(find "$src" -type f)
+    [ $ok = 1 ] && pass driver "the member's media driver ($mine) is used by the member only"
     return 0
 }
 
@@ -258,7 +322,10 @@ run_all() { # dir0 dir100
     check_identity "$1"
     check_ports "$1"
     check_ports "$2"
+    check_bind "$1"
+    check_bind "$2"
     check_units "$1"
+    check_driver "$1"
     check_analyze "$1"
 }
 
@@ -289,6 +356,13 @@ if [ $SELF_TEST = 1 ]; then
     printf 'METRICS_PORT=9501\n' >> "$neg/match-1/etc/openexchange/match/member.env"
     expect_fail "a node port off the rule" "METRICS_PORT=9501, the rule gives 9006" check_ports "$neg"
     render "$neg" 0
+    sed -i 's/^SETTLEMENT_JOURNAL_ARCHIVE_BIND=.*/SETTLEMENT_JOURNAL_ARCHIVE_BIND=0.0.0.0/' \
+        "$neg/match-2/etc/openexchange/match/member.env"
+    expect_fail "a journal archive on every interface" "SETTLEMENT_JOURNAL_ARCHIVE_BIND='0.0.0.0'" check_bind "$neg"
+    render "$neg" 0
+    sed -i '/^SETTLEMENT_JOURNAL_READER_KEY_IDS=/d' "$neg/match-1/etc/openexchange/match/cluster.env"
+    expect_fail "a journal without named readers" "SETTLEMENT_JOURNAL_READER_KEY_IDS=''" check_bind "$neg"
+    render "$neg" 0
     sed -i '/^RestartPreventExitStatus=78$/d' "$neg/match-0/etc/systemd/system/match-member.service"
     expect_fail "a unit without RestartPreventExitStatus=78" "match-member.service lacks RestartPreventExitStatus=78" check_units "$neg"
     render "$neg" 0
@@ -297,6 +371,23 @@ if [ $SELF_TEST = 1 ]; then
     render "$neg" 0
     sed -i 's|^Environment=AERON_DIR=.*|Environment=AERON_DIR=/dev/shm/elsewhere|' "$neg/match-0/etc/systemd/system/match-member.service"
     expect_fail "a member AERON_DIR off its driver's" "AERON_DIR default '/dev/shm/elsewhere'" check_units "$neg"
+    render "$neg" 0
+    printf '[Service]\nEnvironment=AERON_DIR=/dev/shm/aeron-openexchange-match\nExecStart=/bin/true\n' \
+        > "$neg/match-1/etc/systemd/system/oe-reader.service"
+    expect_fail "another unit on the member's driver" "match-1: oe-reader.service uses the member's media driver" check_driver "$neg"
+    render "$neg" 0
+    printf '[Unit]\nBindsTo=aeronmd@match.service\n[Service]\nExecStart=/bin/true\n' \
+        > "$neg/match-0/etc/systemd/system/oe-tool.service"
+    expect_fail "another unit bound to the member's driver unit" "match-0: oe-tool.service uses the member's media driver" check_driver "$neg"
+    render "$neg" 0
+    mkdir -p "$neg/match-2/etc/openexchange/reader"
+    printf 'AERON_DIR=/dev/shm/aeron-openexchange-match\n' > "$neg/match-2/etc/openexchange/reader/reader.env"
+    expect_fail "another process's env on the member's driver" "match-2: etc/openexchange/reader/reader.env names the member's media driver" check_driver "$neg"
+    negsrc=$OUT/deploy-src
+    rm -rf "$negsrc"; cp -r "$HERE" "$negsrc"
+    printf 'AERON_DIR=/dev/shm/aeron-openexchange-match\n' >> "$negsrc/env/host.env.example"
+    render "$neg" 0
+    expect_fail "a deploy file naming the member's driver" "deploy/env/host.env.example names the member's media driver" check_driver "$neg" "$negsrc"
     if command -v systemd-analyze >/dev/null 2>&1; then
         render "$neg" 0
         sed -i 's/^Restart=on-failure$/Restart=sometimes/' "$neg/match-2/etc/systemd/system/match-member-embedded.service"

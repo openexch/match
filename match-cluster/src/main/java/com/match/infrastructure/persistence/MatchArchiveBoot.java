@@ -203,8 +203,10 @@ public final class MatchArchiveBoot implements AutoCloseable {
                     if (peer == self) {
                         continue;
                     }
+                    // a peer's archive admits this member as a REPLICA reader (its catalog and replay, nothing else)
                     try (AeronArchive archive = AeronArchive.connect(LogExtent.remoteContext(aeron, null,
                             peer.archiveEndpoint(), LogExtent.hostOf(self.archiveEndpoint()), timeoutMs,
+                            cfg.peerCredentials().supplier(),
                             t -> log.accept("[ARCHIVE-TAIL] peer " + peer.id() + " archive: " + t)))) {
                         final LogExtent extent = LogExtent.byStream(archive, cm.logStreamId());
                         if (extent == null) {

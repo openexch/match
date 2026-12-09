@@ -45,10 +45,17 @@ cp "$HERE/../LICENSE" "$HERE/../NOTICE" "$CTX/"
 docker build -q -f "$HERE/oci/Dockerfile" --build-context deploy="$HERE" -t "$TAG" "$CTX" >/dev/null
 pass "image $TAG built from $(sha256sum "$JAR" | cut -c1-12) $(basename "$JAR")"
 
+# The member's REPLICA credential is required and must be a key of its table: one random key for this run, and a
+# GATEWAY key (id 1) the journal archive admits as its reader.
+SECRET=$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')
+READER_SECRET=$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')
+# shellcheck disable=SC2054 # JOURNAL_RETENTION_REQUIRED_READERS_SETTLEMENT is one comma-separated value
 ENVS=(-e CLUSTER_ADDRESSES=localhost -e CLUSTER_PORT_BASE=9000 -e CLUSTER_PORT_STRIDE=0 -e CLUSTER_NODE=0
       -e JAVA_HEAP=768m -e TRANSPORT_LOG_TERM_LENGTH=8m -e TRANSPORT_TERM_LENGTH=1m
       -e TRANSPORT_SNAPSHOT_TERM_LENGTH=1m -e TRANSPORT_IDLE_MODE=backoff -e MATCH_ENGINE_FROM_CONFIG=true
-      -e SETTLEMENT_JOURNAL_ENABLED=true -e ME_AUTH_KEYS= -e CLUSTER_TIME_UNIT=us
+      -e SETTLEMENT_JOURNAL_ENABLED=true -e "ME_AUTH_KEYS=7:REPLICA:$SECRET::users=*;1:GATEWAY:$READER_SECRET::users=*"
+      -e SETTLEMENT_JOURNAL_READER_KEY_IDS=1
+      -e "ME_AUTH_CREDENTIAL=7:REPLICA:$SECRET" -e CLUSTER_TIME_UNIT=us
       -e ARCHIVE_FILE_SYNC_LEVEL=0 -e ARCHIVE_HOST_RESTART_VERIFY=recent -e ARCHIVE_HOST_RESTART_MIN_SEGMENTS=2
       -e ARCHIVE_EVIDENCE_MAX_BYTES=268435456
       -e ENGINE_SHUTDOWN_TIMEOUT_MS=4000 -e ENGINE_FATAL_EXIT_GRACE_MS=5000 -e TRANSPORT_EXTERNAL_DRIVER_TIMEOUT_MS=30000

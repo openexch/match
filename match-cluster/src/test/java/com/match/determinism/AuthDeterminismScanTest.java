@@ -43,6 +43,8 @@ public class AuthDeterminismScanTest {
         CREDENTIALS_SUPPLIER("\\bCredentialsSupplier\\b"),
         AUTHENTICATOR("\\b(ClusterAuthenticator|Authenticator|AuthenticatorSupplier|authenticatorSupplier)\\b"),
         AUTH_POLICY("\\b(AuthPolicy|MatchAuth)\\b"),
+        /** An archive's authority, or the owner credential it hands out: never on the log-apply path. */
+        ARCHIVE_AUTHORITY("\\b(ArchiveAuthority|ownerCredentials)\\b"),
         AUTH_SETTING_NAME(null),
         AUTH_SETTING_READ("\\b(getenv|getProperty)\\s*\\(.*(?i:auth|secret|credential)");
 
@@ -84,6 +86,23 @@ public class AuthDeterminismScanTest {
         CLUSTER_ALLOWLIST.put("com/match/infrastructure/auth/AuthMetrics.java",
                 new Allowed(EnumSet.of(AuthRule.AUTHENTICATOR),
                         "renders the authenticator's counters for /metrics, built by ClusterConfig; the service gets text"));
+        CLUSTER_ALLOWLIST.put("com/match/infrastructure/auth/ArchiveAuthority.java",
+                new Allowed(EnumSet.of(AuthRule.KEY_TABLE, AuthRule.AUTHENTICATOR, AuthRule.CREDENTIAL,
+                        AuthRule.CREDENTIALS_SUPPLIER, AuthRule.ARCHIVE_AUTHORITY),
+                        "the member and journal archives' authenticator: checks a reader's credential at archive"
+                                + " connect, outside the log, and hands the owner its archive credential"));
+        CLUSTER_ALLOWLIST.put("com/match/infrastructure/journal/SettlementJournalRuntime.java",
+                new Allowed(EnumSet.of(AuthRule.KEY_TABLE, AuthRule.AUTH_SETTING_READ, AuthRule.ARCHIVE_AUTHORITY),
+                        "journal archive boot wiring: reads the reader key ids at bootstrap and builds its"
+                                + " ArchiveAuthority before the archive starts"));
+        CLUSTER_ALLOWLIST.put("com/match/infrastructure/auth/ArchiveAuthMetrics.java",
+                new Allowed(EnumSet.of(AuthRule.ARCHIVE_AUTHORITY),
+                        "renders the archive authorities' counters for /metrics, built by ClusterConfig; the service"
+                                + " gets text"));
+        CLUSTER_ALLOWLIST.put("com/match/infrastructure/persistence/BundleCaptureMain.java",
+                new Allowed(EnumSet.of(AuthRule.AUTH_POLICY),
+                        "bundle capture process main: hands the policy to the kit so it presents its REPLICA"
+                                + " credential to the member archive"));
     }
 
     @Rule
@@ -114,6 +133,7 @@ public class AuthDeterminismScanTest {
                 "  String s = System.getenv(\"ME_AUTH_CREDENTIAL\");",
                 "  io.aeron.security.CredentialsSupplier c;",
                 "  String help = \"authenticated against ME_AUTH_KEYS\";",
+                "  Object o = authority.ownerCredentials();",
                 "}"), StandardCharsets.UTF_8);
 
         final List<String> found = scan(root).stream().map(Finding::toString).toList();
@@ -125,9 +145,11 @@ public class AuthDeterminismScanTest {
                 "com/match/application/engine/Planted.java:6 AUTH_SETTING_READ")));
         assertTrue(found.toString(), found.stream().anyMatch(f -> f.startsWith(
                 "com/match/application/engine/Planted.java:7 CREDENTIALS_SUPPLIER")));
+        assertTrue(found.toString(), found.stream().anyMatch(f -> f.startsWith(
+                "com/match/application/engine/Planted.java:9 ARCHIVE_AUTHORITY")));
         assertTrue(found.toString(), found.stream().noneMatch(f -> f.contains(".java:2 ")
                 || f.contains(".java:3 ") || f.contains(".java:8 ")));
-        assertEquals(found.toString(), 4, found.size());
+        assertEquals(found.toString(), 5, found.size());
     }
 
     private static void assertClean(final Path root, final Map<String, Allowed> allowlist) {

@@ -31,6 +31,12 @@ import java.nio.file.Path;
  *                                 this journal is the money-settlement record and the
  *                                 core rebuild input; /dev/shm dies with power.
  *   SETTLEMENT_JOURNAL_RING_BYTES - ring capacity, power of two (default 64MB)
+ *   SETTLEMENT_JOURNAL_ARCHIVE_BIND - the archive's listen address (default localhost); a wildcard (0.0.0.0, ::,
+ *                                 *, empty) refuses the boot with exit 78
+ *   SETTLEMENT_JOURNAL_READER_KEY_IDS - REQUIRED when enabled, no default: the comma list of the GATEWAY key ids of
+ *                                 ME_AUTH_KEYS that may read the journal archive (the settlement bridge's and the
+ *                                 market data reader's keys); unset, malformed, or naming a key not in the table or
+ *                                 of another class refuses the boot with exit 78
  */
 public final class SettlementJournalRuntime implements AutoCloseable {
 
@@ -67,9 +73,14 @@ public final class SettlementJournalRuntime implements AutoCloseable {
     /** The archive boot of the journal archive; holds the archive's lock until {@link #close}. */
     private com.openexchange.cluster.ArchiveBoot.TailReport archiveBoot;
     private com.openexchange.cluster.ArchiveDurability durability;
+    /** Who may do what on the journal archive. */
+    private final com.match.infrastructure.auth.ArchiveAuthority authority;
 
-    private SettlementJournalRuntime(final int nodeId, final int portBase, final Path journalDir, final int ringBytes) {
+    private SettlementJournalRuntime(final int nodeId, final int portBase, final Path journalDir, final int ringBytes,
+                                     final com.match.infrastructure.auth.ArchiveAuthority authority) {
         this.nodeId = nodeId;
+        archiveBindHost(); // a wildcard SETTLEMENT_JOURNAL_ARCHIVE_BIND refuses here (exit 78), before anything exists
+        this.authority = authority;
         // Same arithmetic every other component uses (CLUSTER_PORT_STRIDE, required): at
         // stride 0, one member per address, this port is the same on every node.
         this.controlPort = com.openexchange.cluster.ClusterPorts.port(
@@ -80,11 +91,20 @@ public final class SettlementJournalRuntime implements AutoCloseable {
         this.segmentFileLength = com.match.infrastructure.TransportConfig.journalSegmentLength();
     }
 
-    /** @return the runtime, or null when SETTLEMENT_JOURNAL_ENABLED is not "true" (journal dark). */
-    public static SettlementJournalRuntime createIfEnabled(final int nodeId, final int portBase) {
+    /**
+     * @param keys the member's key table ({@code ME_AUTH_KEYS}), which judges the journal archive's remote readers
+     * @return the runtime, or null when SETTLEMENT_JOURNAL_ENABLED is not "true" (journal dark).
+     * @throws com.match.infrastructure.persistence.ClusterConfig.SettingRefusedException (exit 78) when
+     *         SETTLEMENT_JOURNAL_READER_KEY_IDS is unset, malformed or names a key that is not a GATEWAY key of
+     *         {@code keys}; nothing was created
+     */
+    public static SettlementJournalRuntime createIfEnabled(final int nodeId, final int portBase,
+                                                           final com.openexchange.cluster.auth.AuthKeyTable keys) {
         if (!"true".equalsIgnoreCase(System.getenv("SETTLEMENT_JOURNAL_ENABLED"))) {
             return null;
         }
+        final int[] readerKeyIds = readerKeyIds(
+                System.getenv(com.match.infrastructure.auth.ArchiveAuthority.JOURNAL_READER_KEY_IDS_ENV), keys);
         final String dir = System.getenv("SETTLEMENT_JOURNAL_DIR");
         if (dir == null || dir.isBlank()) {
             throw new IllegalStateException("SETTLEMENT_JOURNAL_ENABLED=true requires SETTLEMENT_JOURNAL_DIR "
@@ -92,22 +112,37 @@ public final class SettlementJournalRuntime implements AutoCloseable {
         }
         final String ringEnv = System.getenv("SETTLEMENT_JOURNAL_RING_BYTES");
         final int ringBytes = ringEnv == null || ringEnv.isBlank() ? DEFAULT_RING_BYTES : Integer.parseInt(ringEnv);
-        return create(nodeId, portBase, Path.of(dir), ringBytes);
+        return create(nodeId, portBase, Path.of(dir), ringBytes, keys, readerKeyIds);
+    }
+
+    /** {@code SETTLEMENT_JOURNAL_READER_KEY_IDS} judged against {@code keys}; a refusal is exit 78. */
+    static int[] readerKeyIds(final String value, final com.openexchange.cluster.auth.AuthKeyTable keys) {
+        try {
+            return com.match.infrastructure.auth.ArchiveAuthority.journalReaderKeyIds(value, keys);
+        } catch (final IllegalArgumentException e) {
+            throw new com.match.infrastructure.persistence.ClusterConfig.SettingRefusedException(e.getMessage());
+        }
     }
 
     /**
      * The runtime of node {@code nodeId} with its journal under {@code dir/node<nodeId>} (what
      * {@link #createIfEnabled} builds from the environment; a rig that runs members in one JVM calls this).
      *
-     * @throws IllegalArgumentException naming a bad {@code TRANSPORT_JOURNAL_SEGMENT_LENGTH}
+     * @param keys         the member's key table, which judges the journal archive's remote readers
+     * @param readerKeyIds the GATEWAY keys of {@code keys} admitted as readers; every other key is rejected
+     * @throws IllegalArgumentException naming a bad {@code TRANSPORT_JOURNAL_SEGMENT_LENGTH}, or a reader key id
+     *                                  that is not a GATEWAY key of {@code keys}
      */
     public static SettlementJournalRuntime create(final int nodeId, final int portBase, final Path dir,
-                                                  final int ringBytes) {
+                                                  final int ringBytes,
+                                                  final com.openexchange.cluster.auth.AuthKeyTable keys,
+                                                  final int[] readerKeyIds) {
         final Path journalDir = dir.resolve("node" + nodeId);
-        final SettlementJournalRuntime runtime =
-                new SettlementJournalRuntime(nodeId, portBase, journalDir, ringBytes);
+        final SettlementJournalRuntime runtime = new SettlementJournalRuntime(nodeId, portBase, journalDir, ringBytes,
+                com.match.infrastructure.auth.ArchiveAuthority.journal(keys, readerKeyIds));
         log.info("Settlement journal ENABLED: dir=" + journalDir + " ring=" + ringBytes
-                + " controlPort=" + runtime.controlPort + " segmentFileLength=" + runtime.segmentFileLength);
+                + " controlPort=" + runtime.controlPort + " segmentFileLength=" + runtime.segmentFileLength
+                + " " + runtime.authority);
         return runtime;
     }
 
@@ -125,16 +160,36 @@ public final class SettlementJournalRuntime implements AutoCloseable {
         return supplier.get();
     }
 
+    /** The journal archive's authority. */
+    public com.match.infrastructure.auth.ArchiveAuthority authority() {
+        return authority;
+    }
+
     /** The ring facade to arm on the event publisher (safe before {@link #start}: the ring buffers). */
     public SettlementJournal journal() {
         return journal;
     }
 
-    /** Archive listen host: SETTLEMENT_JOURNAL_ARCHIVE_BIND, default localhost (host-local only). */
+    /**
+     * Archive listen host: SETTLEMENT_JOURNAL_ARCHIVE_BIND, default localhost (host-local only). A multi-host
+     * deployment sets the member's own cluster address, never a wildcard: the readers (the settlement bridge, the
+     * market data reader) reach it there, and the port must be reachable only from their hosts.
+     */
     static String archiveBindHost() {
-        final String bind = System.getenv("SETTLEMENT_JOURNAL_ARCHIVE_BIND");
-        return bind == null || bind.isBlank() ? "localhost" : bind.trim();
+        return archiveBindHost(System.getenv(ARCHIVE_BIND_ENV));
     }
+
+    /** The listen host for {@code value}: unset is localhost; a wildcard or blank value refuses (exit 78). */
+    static String archiveBindHost(final String value) {
+        com.match.infrastructure.persistence.ClusterConfig.refuseWildcardBind(ARCHIVE_BIND_ENV, value, true);
+        return value == null ? "localhost" : value.trim();
+    }
+
+    /** The archive's local control channel: the owner clients of this process send and take responses on it. */
+    public static final String OWNER_CONTROL_CHANNEL = "aeron:ipc?term-length=1m";
+
+    /** The journal archive's listen address setting. */
+    public static final String ARCHIVE_BIND_ENV = "SETTLEMENT_JOURNAL_ARCHIVE_BIND";
 
     /** The directory of the journal archive. */
     public File archiveDir() {
@@ -147,6 +202,11 @@ public final class SettlementJournalRuntime implements AutoCloseable {
      * restart check. A cut of the journal after a host restart needs the journal's continuity shown, which no test
      * shows yet: such a cut is refused ({@code HOST_RESTART_CUT_UNSUPPORTED_KIND}) instead of made.
      *
+     * <p>The archive authenticates every session ({@link com.match.infrastructure.auth.ArchiveAuthority#journal}):
+     * this process's own clients (the writer, the journal retention) present the in-process owner credential and may
+     * do anything; a remote reader presents the credential of a key named in {@code SETTLEMENT_JOURNAL_READER_KEY_IDS}
+     * and may only replay and read the catalog; any other session is rejected.</p>
+     *
      * @throws com.openexchange.cluster.ArchiveBoot.Refused a named refusal (exit 78); nothing on disk was changed
      */
     public com.openexchange.cluster.ArchiveBoot.TailReport prepareArchive(
@@ -158,7 +218,8 @@ public final class SettlementJournalRuntime implements AutoCloseable {
         // SETTLEMENT_JOURNAL_ARCHIVE_BIND widens the archive's listen address so an OFF-HOST
         // bridge can replay the journal (multi-host deployments; the settlement bridge is the
         // journal's consumer). Default stays localhost: on a single box nothing changes, and
-        // the money journal is never exposed beyond the host unless explicitly asked for.
+        // the money journal is never exposed beyond the host unless explicitly asked for. Off-host readers present
+        // an admitted GATEWAY credential and may only replay and read the catalog (the authority below).
         final String bindHost = archiveBindHost();
         final String listenChannel = "aeron:udp?endpoint=" + bindHost + ":" + controlPort;
 
@@ -172,13 +233,14 @@ public final class SettlementJournalRuntime implements AutoCloseable {
                 .archiveDir(archiveDir())
                 .controlChannel(listenChannel)
                 .controlStreamId(InfrastructureConstants.JOURNAL_ARCHIVE_CONTROL_STREAM_ID)
-                .localControlChannel("aeron:ipc?term-length=1m")
+                .localControlChannel(OWNER_CONTROL_CHANNEL)
                 .localControlStreamId(InfrastructureConstants.JOURNAL_ARCHIVE_LOCAL_CONTROL_STREAM_ID)
                 .replicationChannel("aeron:udp?endpoint=localhost:0")
                 .recordingEventsEnabled(false)
                 .threadingMode(ArchiveThreadingMode.SHARED)
                 .idleStrategySupplier(BackoffIdleStrategy::new)
                 .segmentFileLength(segmentFileLength);
+        authority.install(archiveContext);
         archiveBoot = com.openexchange.cluster.ArchiveBoot.prepare(archiveContext,
                 com.openexchange.cluster.ArchiveRole.MATCH_JOURNAL, durability, "match", build, log,
                 com.openexchange.cluster.ArchiveBoot.Options.defaults()
@@ -201,11 +263,6 @@ public final class SettlementJournalRuntime implements AutoCloseable {
             throw new IllegalStateException("the settlement journal archive of node " + nodeId
                     + " was not prepared: prepareArchive runs before start");
         }
-        // In-process clients (writer agent, journal retention) still connect via localhost when the
-        // bind is 0.0.0.0 (a wildcard is a valid listen address but not a valid destination).
-        final String bindHost = archiveBindHost();
-        final String connectHost = "0.0.0.0".equals(bindHost) ? "localhost" : bindHost;
-        final String controlChannel = "aeron:udp?endpoint=" + connectHost + ":" + controlPort;
         archiveContext.aeronDirectoryName(aeronDirectoryName).errorHandler(errorHandler);
 
         journalArchive = Archive.launch(archiveContext);
@@ -216,12 +273,18 @@ public final class SettlementJournalRuntime implements AutoCloseable {
         // Aeron installs Aeron.Configuration.DEFAULT_ERROR_HANDLER, which answers a driver timeout with
         // Runtime.exit(-1) on a "runtime-exit-runner" thread: the node took a signal stop (status 255, the FATAL
         // never recorded) while its archives tore down under an unmapped CnC (exit 139 3/3).
+        // ...and they are the archive's owner: the writer starts and extends the recording, the retention purges it.
+        // They connect over the archive's local control channel (IPC on this node's driver), never UDP: the owner
+        // credential never touches the network.
+        final com.match.infrastructure.auth.ArchiveAuthority owner = authority;
         archiveClientContext = () -> new AeronArchive.Context()
+                .credentialsSupplier(owner.ownerCredentials())
                 .errorHandler(errorHandler)
                 .aeronDirectoryName(aeronDirectoryName)
-                .controlRequestChannel(controlChannel)
-                .controlRequestStreamId(InfrastructureConstants.JOURNAL_ARCHIVE_CONTROL_STREAM_ID)
-                .controlResponseChannel("aeron:udp?endpoint=localhost:0");
+                .controlRequestChannel(OWNER_CONTROL_CHANNEL)
+                .controlRequestStreamId(InfrastructureConstants.JOURNAL_ARCHIVE_LOCAL_CONTROL_STREAM_ID)
+                .controlResponseChannel(OWNER_CONTROL_CHANNEL)
+                .controlResponseStreamId(InfrastructureConstants.JOURNAL_ARCHIVE_OWNER_RESPONSE_STREAM_ID);
         final JournalWriterAgent agent = new JournalWriterAgent(
                 journal.ringBuffer(),
                 archiveClientContext,

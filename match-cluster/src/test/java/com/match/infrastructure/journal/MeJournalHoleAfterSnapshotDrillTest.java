@@ -357,8 +357,8 @@ public class MeJournalHoleAfterSnapshotDrillTest {
         env.putAll(com.match.KitTestSettings.childEnv());
         env.put("CLUSTER_NODE", Integer.toString(node));
         env.put("CLUSTER_TIME_UNIT", "us");
-        env.remove("ME_AUTH_CREDENTIAL");
         env.put("ME_AUTH_KEYS", com.match.infrastructure.persistence.TestAuth.KEYS); // Every node authenticates
+        env.put("ME_AUTH_CREDENTIAL", com.match.infrastructure.persistence.TestAuth.MEMBER_CREDENTIAL);
         env.put("CLUSTER_ADDRESSES", "localhost,localhost,localhost");
         env.put("CLUSTER_PORT_BASE", Integer.toString(portBase));
         env.put("CLUSTER_PORT_STRIDE", Integer.toString(STRIDE));
@@ -366,6 +366,8 @@ public class MeJournalHoleAfterSnapshotDrillTest {
         env.put("METRICS_PORT", Integer.toString(metricsPort(node)));
         env.put("SETTLEMENT_JOURNAL_ENABLED", "true");
         env.put("SETTLEMENT_JOURNAL_DIR", root.resolve("journal" + node).toString());
+        env.put("SETTLEMENT_JOURNAL_READER_KEY_IDS",
+                com.match.infrastructure.persistence.TestAuth.JOURNAL_READER_KEY_IDS);
         // MATCH_ENGINE_FROM_CONFIG=1: the parser accepts only the literal true/false.
         env.put("MATCH_ENGINE_FROM_CONFIG", "true");
         env.put("TRANSPORT_IDLE_MODE", "backoff");

@@ -107,6 +107,10 @@ public final class ClusterConfig
             com.openexchange.cluster.MemberCompat.NOT_INSTALLED;
     /** The service, when it is the engine's, so its /ready {@code compat=} is the validator's own value. */
     private AppClusteredService engineService;
+    private com.openexchange.cluster.auth.AuthKeyTable keys;
+    private com.openexchange.cluster.auth.ClusterCredentials peerCredentials;
+    private com.match.infrastructure.auth.ArchiveAuthority archiveAuthority;
+    private com.match.infrastructure.auth.ArchiveAuthMetrics archiveAuthMetrics;
 
     ClusterConfig(
             final int memberId,
@@ -161,6 +165,13 @@ public final class ClusterConfig
         }
         // S4 R-C3: the removed launch-mode settings refuse the boot (exit 78) before any Aeron component.
         refuseRemovedSettings();
+        // Both archive control channels listen on a named address, never a wildcard: the member archive on this
+        // member's CLUSTER_ADDRESSES entry, the journal archive on SETTLEMENT_JOURNAL_ARCHIVE_BIND. Exit 78, before
+        // anything is read from disk or launched.
+        refuseWildcardBind("CLUSTER_ADDRESSES entry of member " + memberId,
+                clusterHostnames.get(memberId - startingMemberId));
+        refuseWildcardBind(com.match.infrastructure.journal.SettlementJournalRuntime.ARCHIVE_BIND_ENV,
+                System.getenv(com.match.infrastructure.journal.SettlementJournalRuntime.ARCHIVE_BIND_ENV), true);
         // The cluster time unit (CLUSTER_TIME_UNIT, no default): the one source of the consensus module's clock. A
         // missing or misspelled value, or -Daeron.cluster.clock, refuses here (exit 78) before any Aeron component.
         final com.openexchange.cluster.time.ClusterTimeUnitSetting timeUnit =
@@ -207,8 +218,29 @@ public final class ClusterConfig
                 .nakMulticastMaxBackoffNs(1_000_000)  // 1ms max NAK backoff
                 .retransmitUnicastDelayNs(100_000);   // 100us retransmit delay
 
+        // The node-local key table (ME_AUTH_KEYS / -Dmatch.auth.keys), loaded once: the consensus module judges every
+        // cluster session by it, and both archives judge their remote readers by it. A malformed table throws here.
+        final com.openexchange.cluster.auth.AuthKeyTable keys =
+                com.openexchange.cluster.auth.AuthKeyTable.fromEnvironment(com.match.infrastructure.auth.MatchAuth.POLICY);
+        // This member's REPLICA credential (ME_AUTH_CREDENTIAL, required): what its archive presents to a peer's
+        // archive when it replicates log or snapshots from it. Unset, another class or not in the table: exit 78.
+        final com.openexchange.cluster.auth.ClusterCredentials peerCredentials;
+        try {
+            peerCredentials = com.match.infrastructure.auth.MatchAuth.requirePeerCredential(keys);
+        } catch (final IllegalStateException e) {
+            throw new SettingRefusedException(e.getMessage());
+        }
+        // The member archive's authority: the engine's own clients present the in-process owner credential and may
+        // send any request; a remote REPLICA reader may replay and read the catalog; nothing else is admitted
+        // (ArchiveAuthority).
+        final com.match.infrastructure.auth.ArchiveAuthority archiveAuthority =
+                com.match.infrastructure.auth.ArchiveAuthority.member(keys);
+        final com.match.infrastructure.auth.ArchiveAuthMetrics archiveAuthMetrics =
+                new com.match.infrastructure.auth.ArchiveAuthMetrics(archiveAuthority);
+
         final AeronArchive.Context replicationArchiveContext = new AeronArchive.Context()
-                .controlResponseChannel("aeron:udp?endpoint=" + hostname + ":0");
+                .controlResponseChannel("aeron:udp?endpoint=" + hostname + ":0")
+                .credentialsSupplier(peerCredentials.supplier());
 
         // ==================== ULTRA-LOW LATENCY ARCHIVE CONFIG ====================
         final Archive.Context archiveContext = new Archive.Context()
@@ -235,12 +267,16 @@ public final class ClusterConfig
                 // Max concurrent recordings/replays
                 .maxConcurrentRecordings(10)
                 .maxConcurrentReplays(10);
+        archiveAuthority.install(archiveContext);
 
+        // The engine's own client of the member archive (the consensus module, every service container, and what
+        // clones their contexts: the snapshot check, the log pruner, the catch-up watchdog's own read): the owner.
         final AeronArchive.Context aeronArchiveContext = new AeronArchive.Context()
                 .lock(NoOpLock.INSTANCE)
                 .controlRequestChannel(archiveContext.localControlChannel())
                 .controlRequestStreamId(archiveContext.localControlStreamId())
                 .controlResponseChannel(archiveContext.localControlChannel())
+                .credentialsSupplier(archiveAuthority.ownerCredentials())
                 .aeronDirectoryName(aeronDirName);
 
         // Snapshot channel term-length is configurable (TRANSPORT_SNAPSHOT_TERM_LENGTH):
@@ -288,7 +324,7 @@ public final class ClusterConfig
         // One instance of each; Aeron calls each supplier once per consensus module. Their /metrics series are
         // rendered here (AuthMetrics) and handed to the service as text: the service holds no authenticator.
         final com.openexchange.cluster.auth.ClusterAuthenticator authenticator =
-                com.match.infrastructure.auth.MatchAuth.authenticatorFromEnvironment(consensusModuleContext::sessionTimeoutNs);
+                com.match.infrastructure.auth.MatchAuth.authenticator(keys, consensusModuleContext::sessionTimeoutNs);
         final com.openexchange.cluster.auth.ClassAuthorisationService authorisation =
                 com.match.infrastructure.auth.MatchAuth.authorisationService();
         consensusModuleContext
@@ -301,6 +337,7 @@ public final class ClusterConfig
             engineService.nodeEndpointPort(nodeEndpointPort(memberId, portBase));
             engineService.readinessConsensus(consensusModuleContext);
             engineService.authMetrics(new com.match.infrastructure.auth.AuthMetrics(authenticator, authorisation)::render);
+            engineService.archiveAuthMetrics(archiveAuthMetrics::render);
             engineService.clusterTimeUnit(timeUnit);
             engineService.memberId(memberId);
         }
@@ -348,9 +385,44 @@ public final class ClusterConfig
         if (clusteredService instanceof AppClusteredService engineService)
         {
             config.engineService = engineService;
+            // the follower retention floor reads the leader's log start from the leader's member archive as a REPLICA
+            // reader: the same credential this member's archive presents for replication. It stays in this closure;
+            // the service gets the wiring, never the credential.
+            final io.aeron.security.CredentialsSupplier floorCredentials = peerCredentials.supplier();
+            engineService.retentionFloor((pruner, cluster, isLeader) -> pruner.reportWatermark(
+                    com.openexchange.cluster.ClusterMemberPositions.from(cluster.aeron(), cluster.context()),
+                    isLeader, floorCredentials));
         }
+        config.keys = keys;
+        config.peerCredentials = peerCredentials;
+        config.archiveAuthority = archiveAuthority;
+        config.archiveAuthMetrics = archiveAuthMetrics;
         config.applyMemberCompat();
         return config;
+    }
+
+    /** The node-local key table the consensus module and both archives judge sessions by. */
+    public com.openexchange.cluster.auth.AuthKeyTable keys()
+    {
+        return keys;
+    }
+
+    /** This member's REPLICA credential, presented to its peers' archives (replication, the boot's log-start read). */
+    public com.openexchange.cluster.auth.ClusterCredentials peerCredentials()
+    {
+        return peerCredentials;
+    }
+
+    /** The member archive's authenticator and authorisation service, and its owner credential. */
+    /** The archives' authority counters as /metrics text; the journal runtime adds its archive's authority. */
+    public com.match.infrastructure.auth.ArchiveAuthMetrics archiveAuthMetrics()
+    {
+        return archiveAuthMetrics;
+    }
+
+    public com.match.infrastructure.auth.ArchiveAuthority archiveAuthority()
+    {
+        return archiveAuthority;
     }
 
     // ==================== S4: removed launch-mode settings ====================
@@ -401,6 +473,56 @@ public final class ClusterConfig
             }
         }
         return null;
+    }
+
+    /**
+     * The refusal of an archive control listen address that is a wildcard, null when {@code value} names one host.
+     * Wildcards: empty or blank, {@code *}, and any IP literal of the any-local address ({@code 0.0.0.0}, {@code 0},
+     * {@code ::}, {@code [::]}, {@code 0:0:0:0:0:0:0:0}). A host name is never resolved here.
+     *
+     * @param unsetAllowed true when an unset value (null) has a named default (the journal archive's localhost)
+     */
+    public static String wildcardBindRefusal(final String setting, final String value, final boolean unsetAllowed)
+    {
+        if (value == null)
+        {
+            return unsetAllowed ? null : setting + " is not set: an archive control channel needs a named address";
+        }
+        final String v = value.trim();
+        boolean wildcard = v.isEmpty() || "*".equals(v);
+        if (!wildcard)
+        {
+            final String literal = v.startsWith("[") && v.endsWith("]") ? v.substring(1, v.length() - 1) : v;
+            if (literal.matches("[0-9.]+") || literal.indexOf(':') >= 0)
+            {
+                try
+                {
+                    // an IP literal: parsed, never looked up
+                    wildcard = java.net.InetAddress.getByName(literal).isAnyLocalAddress();
+                }
+                catch (final java.net.UnknownHostException e)
+                {
+                    return setting + "='" + v + "' is not an address an archive control channel can listen on";
+                }
+            }
+        }
+        return wildcard ? setting + "='" + v + "' is a wildcard: an archive control channel listens on this"
+                + " member's own address (its CLUSTER_ADDRESSES entry), never on every interface" : null;
+    }
+
+    /** {@link #wildcardBindRefusal} thrown as a {@link SettingRefusedException} (exit 78). */
+    public static void refuseWildcardBind(final String setting, final String value, final boolean unsetAllowed)
+    {
+        final String refusal = wildcardBindRefusal(setting, value, unsetAllowed);
+        if (refusal != null)
+        {
+            throw new SettingRefusedException(refusal);
+        }
+    }
+
+    static void refuseWildcardBind(final String setting, final String value)
+    {
+        refuseWildcardBind(setting, value, false);
     }
 
     /** {@link #removedSettingsRefusal} over this process's environment (the upper-case names) and properties. */

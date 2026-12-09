@@ -53,6 +53,7 @@ public class MeJournalRetentionExternalDriverProcessTest {
             env.put("SETTLEMENT_JOURNAL_ENABLED", "true");
             env.put("SETTLEMENT_JOURNAL_DIR", journalDir.toString());
             env.put("SETTLEMENT_JOURNAL_RING_BYTES", String.valueOf(1 << 22));
+            env.put("SETTLEMENT_JOURNAL_READER_KEY_IDS", TestAuth.JOURNAL_READER_KEY_IDS);
         }
         env.put("TRANSPORT_JOURNAL_TERM_LENGTH", "64k");
         env.put("TRANSPORT_JOURNAL_SEGMENT_LENGTH", "64k");
@@ -63,7 +64,8 @@ public class MeJournalRetentionExternalDriverProcessTest {
         env.put("JOURNAL_RETENTION_REQUIRED_READERS_SETTLEMENT", "ct-bridge");
         // the child takes the test key table and builds its engines from a replicated config, as the harness does
         env.put("JAVA_TOOL_OPTIONS", "-D" + com.match.infrastructure.auth.MatchAuth.POLICY.keysProperty() + "="
-                + TestAuth.KEYS + " -Dmatch.engine.from.config=true");
+                + TestAuth.KEYS + " -D" + com.match.infrastructure.auth.MatchAuth.POLICY.credentialProperty() + "="
+                + TestAuth.MEMBER_CREDENTIAL + " -Dmatch.engine.from.config=true");
         return env;
     }
 

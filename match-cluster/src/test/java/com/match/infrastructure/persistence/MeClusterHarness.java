@@ -189,7 +189,7 @@ final class MeClusterHarness implements AutoCloseable {
             final com.match.infrastructure.journal.SettlementJournalRuntime runtime;
             if (journalArchives) {
                 runtime = com.match.infrastructure.journal.SettlementJournalRuntime.create(id, portBase,
-                        new File(root, "journal").toPath(), 4 << 20);
+                        new File(root, "journal").toPath(), 4 << 20, TestAuth.keyTable(), TestAuth.JOURNAL_READERS);
                 j = null; // the runtime's writer drains the ring, not the harness
                 s.setSettlementJournal(runtime.journal());
                 s.settlementJournalArchive(runtime::archiveClientContext);
@@ -200,6 +200,9 @@ final class MeClusterHarness implements AutoCloseable {
             }
             beforeLaunch.accept(this, s);
             cfg = ClusterConfig.create(id, HOSTS, HOSTS, portBase, s);
+            if (runtime != null) {
+                cfg.archiveAuthMetrics().journal(runtime.authority());
+            }
             cfg.memberCompat(cfg.memberCompat(), com.openexchange.cluster.MemberCompat.testRefusal("rig"));
             cfg.baseDir(baseDir());
             cfg.aeronDirectoryName(driverDir());

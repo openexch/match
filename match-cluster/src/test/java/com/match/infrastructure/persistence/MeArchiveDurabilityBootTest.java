@@ -111,6 +111,7 @@ public class MeArchiveDurabilityBootTest {
         overrides.put(LEVEL, level);
         overrides.put("SETTLEMENT_JOURNAL_ENABLED", "true");
         overrides.put("SETTLEMENT_JOURNAL_DIR", work.resolve("journal").toString());
+        overrides.put("SETTLEMENT_JOURNAL_READER_KEY_IDS", TestAuth.JOURNAL_READER_KEY_IDS);
         try (MemberProcess p = MemberProcess.launch(work, mode, MatchMemberCompat.MEMBER_COMPAT,
                 env(work, probe, overrides), new ArrayList<>())) {
             p.awaitReady(probe, 90_000);

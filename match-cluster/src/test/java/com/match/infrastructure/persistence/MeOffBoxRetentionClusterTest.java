@@ -351,6 +351,76 @@ public class MeOffBoxRetentionClusterTest {
         }
     }
 
+    /**
+     * The member archives admit no uncredentialed session. A follower's retention floor reads the leader's log start
+     * from the leader's archive presenting the member's REPLICA credential ({@code ME_AUTH_CREDENTIAL}): with the
+     * followers' watermarks set and the leader's absent, the followers hold at the leader's log start (0); once the
+     * leader purges, they follow it, which they can only do after reading its log start. The leader's archive counts
+     * their reader sessions and rejects none. The catch-up watchdog's read of the leader's log start
+     * ({@code LogExtent.remoteContext} with the member's peer credential, the read {@code CatchupWatchdog} makes)
+     * answers the leader's log start; the same read with no credential, or with a GATEWAY key, is rejected at connect.
+     */
+    @Test(timeout = 600_000)
+    public void theFollowerFloorAndTheCatchupReadPresentTheReplicaCredentialToTheProtectedLeaderArchive()
+            throws Exception {
+        try (Story s = new Story(24_250, "offbox-protected", OffBoxWatermark.Mode.REQUIRED).start(true)) {
+            final MeClusterHarness h = s.h;
+            final com.match.infrastructure.auth.ArchiveAuthority leaderArchive = h.members[0].cfg.archiveAuthority();
+
+            // the followers may purge to at(1), the leader may not purge at all: the floor holds them at 0
+            s.loadUntilSnapshotsReach(base(3));
+            s.set(GENESIS, at(1), 1, 2);
+            s.awaitState(1, OffBoxWatermark.State.VALID);
+            s.awaitState(2, OffBoxWatermark.State.VALID);
+            s.awaitState(0, OffBoxWatermark.State.ABSENT);
+            s.pump(8_000);
+            for (final int id : new int[] {1, 2}) {
+                assertEquals("follower " + id + " holds at the leader's log start", 0, h.members[id].logStart());
+            }
+
+            // the leader purges: the followers read its new log start through its protected archive and follow
+            s.set(GENESIS, at(1), 0);
+            s.awaitLogStart(base(1), 0, 1, 2);
+            assertTrue("the followers' floor reads were admitted as REPLICA readers: " + s.state(),
+                    leaderArchive.readerSessionCount() >= 2);
+            assertEquals("the engine's own reads of the leader's archive present a credential", 0,
+                    leaderArchive.rejectedSessionCount());
+
+            // the catch-up watchdog's read of the leader's log start, from follower 1, with its peer credential
+            final Member follower = h.members[1];
+            final io.aeron.cluster.ConsensusModule.Context cm = follower.cfg.consensusModuleContext();
+            final io.aeron.cluster.ClusterMember[] members = io.aeron.cluster.ClusterMember.parse(cm.clusterMembers());
+            final String leaderEndpoint = io.aeron.cluster.ClusterMember.findMember(members, 0).archiveEndpoint();
+            final String host = com.openexchange.cluster.LogExtent.hostOf(
+                    io.aeron.cluster.ClusterMember.findMember(members, 1).archiveEndpoint());
+            try (io.aeron.archive.client.AeronArchive leader = io.aeron.archive.client.AeronArchive.connect(
+                    com.openexchange.cluster.LogExtent.remoteContext(null, follower.driverDir(), leaderEndpoint, host,
+                            5_000, follower.cfg.peerCredentials().supplier(), t -> { }))) {
+                assertEquals("the leader's log start, read with the REPLICA credential", base(1),
+                        com.openexchange.cluster.LogExtent.byStream(leader, cm.logStreamId()).startPosition);
+            }
+
+            // the same read with no credential (a build before the kit presented one), or with a GATEWAY key: refused
+            final long rejected = leaderArchive.rejectedSessionCount();
+            for (final io.aeron.security.CredentialsSupplier refused : new io.aeron.security.CredentialsSupplier[] {
+                new io.aeron.security.NullCredentialsSupplier(),
+                TestAuth.credentials(com.openexchange.cluster.auth.ClusterSessionClass.GATEWAY)}) {
+                try (io.aeron.archive.client.AeronArchive ignored = io.aeron.archive.client.AeronArchive.connect(
+                        com.openexchange.cluster.LogExtent.remoteContext(null, follower.driverDir(), leaderEndpoint,
+                                host, 5_000, refused, t -> { }))) {
+                    fail("the leader's archive admitted " + refused.getClass().getSimpleName());
+                } catch (final RuntimeException expected) {
+                    assertTrue(com.openexchange.cluster.LogExtent.describeFailure(expected),
+                            com.openexchange.cluster.LogExtent.isAuthenticationRejected(expected));
+                }
+            }
+            assertTrue("both refusals counted", leaderArchive.rejectedSessionCount() >= rejected + 2);
+            assertEquals("the leader's log start is unchanged", base(1), h.members[0].logStart());
+            System.out.println("GREEN protected member archives: follower floor and catch-up read with REPLICA, "
+                    + "uncredentialed and GATEWAY refused: " + s.state());
+        }
+    }
+
     /** The control: the leader does not apply the bound, passes X, and the rule fails for that member only. */
     @Test(timeout = 600_000)
     public void controlAMemberThatDoesNotApplyTheBoundPassesItsWatermark() throws Exception {
