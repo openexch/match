@@ -4,12 +4,22 @@ Malformed wire input and a failed application callback have different recovery
 requirements. A publisher can throw after matching has already consumed an order;
 treating that exception as a dropped command would certify partially applied state.
 
-Before dispatch, the demultiplexer checks physical buffer bounds, the declared
-frame length, known fixed message prefixes and EngineConfig group bounds. These
-checks remain active when Agrona's optional bounds checking is disabled. Decoders
-also receive a view limited to the frame, so stale bytes in the backing receive
-buffer cannot become an order. Invalid schema versions, malformed frames and
-invalid enum bytes are counted and rejected before application.
+Before dispatch, the demultiplexer checks physical buffer bounds, then that the
+template is one it serves on ingress, then that the frame is exactly the layout of
+its header's version: the root block of exactly the template's length, each group
+entry (EngineConfig markets, ReleaseCommandIds releases) of exactly its length, and
+the frame ending where the last field or entry ends, with no trailing byte. One byte
+more or less anywhere is refused (`INGRESS REFUSED (frame shape)`, counted in the
+decode rejects and in `frameShapeRejectCount`). The one exception is a template-9
+frame above the recorded wire ceiling: its later layout is unknown to every member,
+so it is held to the known root as a minimum and journaled INVALID. These checks
+remain active when Agrona's optional bounds checking is disabled. Decoders also
+receive a view limited to the frame, so stale bytes in the backing receive buffer
+cannot become an order. Invalid schema versions, unknown templates, malformed
+frames and invalid enum bytes are counted, logged with the cluster session id, and
+rejected before application; the order schema has no ingress reject message, so
+the counter and the log line are the whole answer to the sender. None of them
+halts the member.
 
 After a decoded command enters an engine or application callback, any unexpected
 RuntimeException or Error is an application fault. This includes exceptions such

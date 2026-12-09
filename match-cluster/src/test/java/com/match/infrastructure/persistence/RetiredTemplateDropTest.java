@@ -102,8 +102,8 @@ public class RetiredTemplateDropTest {
         final byte[] f = retiredTemplate(1);
         final String log = MeSessionAuthorityTest.captureErr(
                 () -> demuxer.dispatchTrusted(new UnsafeBuffer(f), 0, f.length, 64));
-        assertTrue(log, log.contains("INGRESS DROP (unknown template): templateId=1 is not served on ingress;"
-                + " unknownTemplateDrops=1"));
+        assertTrue(log, log.contains("INGRESS REFUSED (unknown template): templateId=1 version="));
+        assertTrue(log, log.contains(" clusterSessionId=-1 is not served on ingress; unknownTemplateDrops=1"));
     }
 
     /** Every class that may send ingress meets the same counted drop, never the class rows. */

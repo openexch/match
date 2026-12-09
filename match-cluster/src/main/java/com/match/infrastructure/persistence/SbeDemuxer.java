@@ -53,6 +53,9 @@ public class SbeDemuxer {
     // Frames whose template id this build does not serve on ingress (retired ids such as 1-3 and
     // 28, egress-only ids, anything unknown). Same discipline as the reject counters.
     private long unknownTemplateDropCount;
+    // Frames whose root block, group entries or total length are not exactly the layout of the header's version
+    // (counted in decodeRejectCount as well). Same discipline.
+    private long frameShapeRejectCount;
     // Frames refused by the session-class rows R1-R4. Same discipline.
     private long unauthorizedRejectCount;
 
@@ -88,11 +91,12 @@ public class SbeDemuxer {
     static final int MIN_SUPPORTED_SCHEMA_VERSION = 13;
 
     /**
-     * Minimum root block per template: the frame-bounds rule. Every template's fixed prefix is the generated
-     * BLOCK_LENGTH across the supported range (13 up), and SBE is append-only, so an above-ceiling frame is held to
-     * the same prefix. 0 for a template this build does not decode.
+     * The root block of {@code templateId} at header {@code version}, -1 for a template this build does not serve
+     * on ingress. Every version of the supported range (13 up) has the generated BLOCK_LENGTH, so the version does
+     * not change it today; a frame of an in-range version is held to exactly it. An above-ceiling template 9 is held
+     * to it as a minimum: SBE is append-only, so its first root bytes keep their meaning in every later version.
      */
-    static int minimumBlockLength(final int templateId) {
+    static int blockLength(final int templateId, final int version) {
         switch (templateId) {
             case com.match.infrastructure.generated.DurableOrderCommandDecoder.TEMPLATE_ID:
                 return com.match.infrastructure.generated.DurableOrderCommandDecoder.BLOCK_LENGTH;
@@ -103,7 +107,19 @@ public class SbeDemuxer {
             case com.match.infrastructure.generated.RequestOpenOrdersSnapshotDecoder.TEMPLATE_ID:
                 return com.match.infrastructure.generated.RequestOpenOrdersSnapshotDecoder.BLOCK_LENGTH;
             default:
-                return 0;
+                return -1;
+        }
+    }
+
+    /** The entry block of the one repeating group of {@code templateId}, -1 for a template without one. */
+    static int groupEntryLength(final int templateId, final int version) {
+        switch (templateId) {
+            case com.match.infrastructure.generated.EngineConfigDecoder.TEMPLATE_ID:
+                return com.match.infrastructure.generated.EngineConfigDecoder.MarketsDecoder.sbeBlockLength();
+            case com.match.infrastructure.generated.ReleaseCommandIdsDecoder.TEMPLATE_ID:
+                return com.match.infrastructure.generated.ReleaseCommandIdsDecoder.ReleasesDecoder.sbeBlockLength();
+            default:
+                return -1;
         }
     }
 
@@ -240,9 +256,10 @@ public class SbeDemuxer {
                     != com.match.infrastructure.generated.DurableOrderCommandDecoder.TEMPLATE_ID) {
                 final long n = ++aboveCeilingDropCount;
                 if (shouldLogReject(n)) {
-                    System.err.println("INGRESS DROP (above ceiling): templateId=" + headerDecoder.templateId()
+                    System.err.println("INGRESS REFUSED (above ceiling): templateId=" + headerDecoder.templateId()
                             + " version=" + version + " is above the recorded maxWireVersion="
-                            + engine.getEngineConfig().maxWireVersion + "; aboveCeilingDrops=" + n);
+                            + engine.getEngineConfig().maxWireVersion + " clusterSessionId=" + clusterSessionId
+                            + "; aboveCeilingDrops=" + n);
                 }
                 return;
             }
@@ -251,45 +268,61 @@ public class SbeDemuxer {
         if (verdict == com.openexchange.cluster.WireCeiling.Verdict.DROP_OUT_OF_RANGE) {
             final long n = ++schemaRejectCount;
             if (shouldLogReject(n)) {
-                System.err.println("INGRESS DROP (schema): dropping frame schemaId=" + schemaId
+                System.err.println("INGRESS REFUSED (schema): schemaId=" + schemaId
                         + " version=" + version + " templateId=" + headerDecoder.templateId()
-                        + " — this build speaks schemaId=" + EXPECTED_SCHEMA_ID + " versions "
+                        + " clusterSessionId=" + clusterSessionId
+                        + "; this build speaks schemaId=" + EXPECTED_SCHEMA_ID + " versions "
                         + MIN_SUPPORTED_SCHEMA_VERSION + ".." + maxSupportedVersion
                         + "; schemaRejects=" + n);
             }
             return;
         }
 
-        // Check the declared frame, not the backing receive buffer (which can contain old
-        // commands beyond length). Explicit checks remain effective with Agrona bounds checks
-        // disabled. The minimum root block is the template's (minimumBlockLength, the frame-bounds rule); an
-        // above-ceiling template 9 is held to it too: SBE is append-only, so its first root bytes keep their
-        // meaning in every later version.
-        final int block = headerDecoder.blockLength();
-        final int minimum = minimumBlockLength(headerDecoder.templateId());
-        if (block < minimum || block > length - MessageHeaderDecoder.ENCODED_LENGTH) {
-            rejectFrameBounds();
+        // A template this build does not serve on ingress (retired, egress-only, unknown): refused before any length
+        // rule (it has no layout here), on every member and for every class alike (R6).
+        final int templateId = headerDecoder.templateId();
+        final int root = blockLength(templateId, version);
+        if (root < 0) {
+            dropUnknownTemplate(clusterSessionId, length);
             return;
         }
-        // Group bounds. The group header sits after the frame's OWN root block (8 + blockLength).
-        final int groupEntryMinimum = switch (headerDecoder.templateId()) {
-            case com.match.infrastructure.generated.EngineConfigDecoder.TEMPLATE_ID ->
-                    com.match.infrastructure.generated.EngineConfigDecoder.MarketsDecoder.sbeBlockLength();
-            case com.match.infrastructure.generated.ReleaseCommandIdsDecoder.TEMPLATE_ID ->
-                    com.match.infrastructure.generated.ReleaseCommandIdsDecoder.ReleasesDecoder.sbeBlockLength();
-            default -> 0;
-        };
-        if (groupEntryMinimum > 0) {
-            final int groupOffset = MessageHeaderDecoder.ENCODED_LENGTH + block;
-            if (length - groupOffset < 4) {
-                rejectFrameBounds();
+        // The declared frame, not the backing receive buffer (which can contain old commands beyond length), is
+        // exactly the layout of the header's version: the root block, the group entries, and the end of the frame
+        // where the last field or entry ends (no trailing byte). Explicit checks remain effective with Agrona bounds
+        // checks disabled. An above-ceiling template 9 is the one exception: a later version's layout is unknown to
+        // every member, so it is held to the root as a minimum and decoded by its known prefix (journaled INVALID).
+        final int header = MessageHeaderDecoder.ENCODED_LENGTH;
+        final int block = headerDecoder.blockLength();
+        if (aboveCeiling) {
+            if (block < root || block > length - header) {
+                refuseShape(clusterSessionId, "above-ceiling block length " + block + " (the known root is " + root
+                        + ", frame length " + length + ")");
                 return;
             }
-            final int groupBlock = Short.toUnsignedInt(frame.getShort(groupOffset, ByteOrder.LITTLE_ENDIAN));
-            final int count = Short.toUnsignedInt(frame.getShort(groupOffset + 2, ByteOrder.LITTLE_ENDIAN));
-            if (groupBlock < groupEntryMinimum
-                    || (long) groupBlock * count > length - groupOffset - 4) {
-                rejectFrameBounds();
+        } else {
+            if (block != root || block > length - header) {
+                refuseShape(clusterSessionId, "block length " + block + " (version " + version + " root is " + root
+                        + ", frame length " + length + ")");
+                return;
+            }
+            int end = header + block;
+            final int entry = groupEntryLength(templateId, version);
+            if (entry > 0) {
+                if (length - end < 4) {
+                    refuseShape(clusterSessionId, "no group header (frame length " + length + ")");
+                    return;
+                }
+                final int groupBlock = Short.toUnsignedInt(frame.getShort(end, ByteOrder.LITTLE_ENDIAN));
+                final int count = Short.toUnsignedInt(frame.getShort(end + 2, ByteOrder.LITTLE_ENDIAN));
+                if (groupBlock != entry || (long) groupBlock * count > length - end - 4) {
+                    refuseShape(clusterSessionId, "group entry " + groupBlock + " x " + count + " (version " + version
+                            + " entry is " + entry + ", frame length " + length + ")");
+                    return;
+                }
+                end += 4 + groupBlock * count;
+            }
+            if (end != length) {
+                refuseShape(clusterSessionId, "frame length " + length + " (the message ends at " + end + ")");
                 return;
             }
         }
@@ -365,10 +398,8 @@ public class SbeDemuxer {
                     break;
 
                 default:
-                    // A template this build does not serve on ingress: counted, logged, dropped on
-                    // every member alike (no mutation, journal or egress).
-                    dropUnknownTemplate();
-                    break;
+                    // Unreachable: blockLength refused every template this switch does not serve.
+                    throw new IllegalStateException("template " + headerDecoder.templateId() + " passed the layout gate");
             }
         } catch (final RuntimeException | Error failure) {
             if (!applying && (failure instanceof IllegalArgumentException
@@ -528,13 +559,33 @@ public class SbeDemuxer {
         return unauthorizedRejectCount;
     }
 
-    /** Counted, rate-limited log, no mutation, no egress, no journal. */
-    private void dropUnknownTemplate() {
+    /**
+     * Counted, rate-limited log naming the session, no mutation, no egress, no journal. The order schema has no
+     * ingress reject message, so the counter and the log line are the whole answer.
+     */
+    private void dropUnknownTemplate(final long clusterSessionId, final int length) {
         final long n = ++unknownTemplateDropCount;
         if (shouldLogReject(n)) {
-            System.err.println("INGRESS DROP (unknown template): templateId="
-                    + headerDecoder.templateId() + " is not served on ingress; unknownTemplateDrops=" + n);
+            System.err.println("INGRESS REFUSED (unknown template): templateId=" + headerDecoder.templateId()
+                    + " version=" + headerDecoder.version() + " length=" + length + " clusterSessionId="
+                    + clusterSessionId + " is not served on ingress; unknownTemplateDrops=" + n);
         }
+    }
+
+    /** A frame not exactly the layout of its version: counted as a decode reject and a shape reject, logged. */
+    private void refuseShape(final long clusterSessionId, final String what) {
+        final long n = ++decodeRejectCount;
+        final long shapes = ++frameShapeRejectCount;
+        if (shouldLogReject(shapes)) {
+            System.err.println("INGRESS REFUSED (frame shape): templateId=" + headerDecoder.templateId() + " " + what
+                    + " clusterSessionId=" + clusterSessionId + "; frameShapeRejects=" + shapes
+                    + " decodeRejects=" + n);
+        }
+    }
+
+    /** Frames refused because they are not exactly the layout of the header's version (within decodeRejectCount). */
+    public long frameShapeRejectCount() {
+        return frameShapeRejectCount;
     }
 
     /** Scrapeable (match_ingress_unknown_template_drops_total): frames of a template not served on ingress. */
