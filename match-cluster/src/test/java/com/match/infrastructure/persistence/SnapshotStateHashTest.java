@@ -37,12 +37,10 @@ public class SnapshotStateHashTest {
 
     @Before
     public void configMode() {
-        System.setProperty("match.engine.from.config", "true");
     }
 
     @After
     public void clear() {
-        System.clearProperty("match.engine.from.config");
     }
 
     private static List<Entry> log(final int orders) {

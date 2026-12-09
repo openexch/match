@@ -77,7 +77,7 @@ render_host() { # root id stride
     : > "$root/opt/openexchange/match/match-cluster.jar"
     local hosts="" i
     for i in $(seq 0 $((MEMBERS - 1))); do hosts="${hosts:+$hosts,}match-$i.example.internal"; done
-    printf 'CLUSTER_ADDRESSES=%s\nCLUSTER_PORT_BASE=%s\nCLUSTER_PORT_STRIDE=%s\nSETTLEMENT_JOURNAL_ENABLED=true\nSETTLEMENT_JOURNAL_READER_KEY_IDS=11,12\nMATCH_ENGINE_FROM_CONFIG=true\n' \
+    printf 'CLUSTER_ADDRESSES=%s\nCLUSTER_PORT_BASE=%s\nCLUSTER_PORT_STRIDE=%s\nSETTLEMENT_JOURNAL_ENABLED=true\nSETTLEMENT_JOURNAL_READER_KEY_IDS=11,12\n' \
         "$hosts" "$BASE" "$stride" > "$root/etc/openexchange/match/cluster.env"
     printf 'CLUSTER_NODE=%s\nSETTLEMENT_JOURNAL_ARCHIVE_BIND=match-%s.example.internal\n' "$id" "$id" \
         > "$root/etc/openexchange/match/member.env"

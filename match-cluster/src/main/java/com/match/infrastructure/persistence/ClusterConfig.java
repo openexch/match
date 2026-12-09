@@ -437,9 +437,6 @@ public final class ClusterConfig
 
     // ==================== S4: removed launch-mode settings ====================
 
-    /** The removed launch switch: {@code true} (the one legal value, launchers set it today) is accepted and ignored. */
-    public static final String ENGINE_FROM_CONFIG_ENV = "MATCH_ENGINE_FROM_CONFIG";
-    public static final String ENGINE_FROM_CONFIG_PROP = "match.engine.from.config";
     public static final String ENGINE_IMPL_ENV = "MATCH_ENGINE_IMPL";
     public static final String ENGINE_IMPL_PROP = "match.engine.impl";
     public static final String BOOK_CAPACITY_ENV = "MATCH_ENGINE_BOOK_CAPACITY";
@@ -459,21 +456,13 @@ public final class ClusterConfig
     }
 
     /**
-     * The refusal for the removed settings, null when none is set (or the switch is set to exactly
-     * {@code true}). Pure: {@code get} reads one name (an environment variable or a system property)
-     * and returns null when it is unset.
+     * The refusal for the removed settings, null when none is set. The old launch switch is not among
+     * them: it is no longer a setting at all, so {@code Main} refuses it as an unknown name.
+     * Pure: {@code get} reads one name (an environment variable or a system property) and returns null
+     * when it is unset.
      */
     static String removedSettingsRefusal(final java.util.function.UnaryOperator<String> get)
     {
-        for (final String name : new String[] {ENGINE_FROM_CONFIG_ENV, ENGINE_FROM_CONFIG_PROP})
-        {
-            final String v = get.apply(name);
-            if (v != null && !"true".equals(v))
-            {
-                return name + "=" + v + " is no longer supported: engines are created only from the replicated"
-                        + " EngineConfig; unset it";
-            }
-        }
         for (final String name : new String[] {ENGINE_IMPL_ENV, ENGINE_IMPL_PROP, BOOK_CAPACITY_ENV, BOOK_CAPACITY_PROP})
         {
             if (get.apply(name) != null)

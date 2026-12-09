@@ -17,11 +17,14 @@ import com.openexchange.cluster.MemberCompat;
 public final class MatchMemberCompat {
 
     /**
-     * g2.0: order schema 13 only (wire floor and top), ME journal 2, cluster time in microseconds, behaviour 2 only
-     * and snapshot layout 5, which carries the monotone log time and the cluster time unit (a clean genesis). g1.1
-     * was the first build after the S4 genesis.
+     * g3.0: the ingress gate takes exactly one layout per version (root block, group entry and frame end exact; a
+     * longer block or a trailing byte is refused). The gate runs where every member applies the log, so a g2 build,
+     * which accepts a longer block and applies the command, and a g3 build, which refuses it, would apply the same log
+     * differently: they can never share a cluster, and g3 starts from a clean genesis (a g3 member refuses a g2 peer,
+     * log term or snapshot). Order schema 13 only, ME journal 2, cluster time in microseconds, behaviour 2 only and
+     * snapshot layout 5, as g2.0. g2.0 was those at a clean genesis; g1.1 the first build after the S4 genesis.
      */
-    public static final MemberCompat MEMBER_COMPAT = MemberCompat.of(2, 0);
+    public static final MemberCompat MEMBER_COMPAT = MemberCompat.of(3, 0);
 
     /** The lowest order-schema version this build decodes (the wire floor). */
     public static final int WIRE_FLOOR = SbeDemuxer.MIN_SUPPORTED_SCHEMA_VERSION;

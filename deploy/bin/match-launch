@@ -19,7 +19,8 @@
 #   AERON_DIR     required with external: the directory of the host aeronmd this process connects to.
 #   CLUSTER_NODE  required: this member's id.
 #   SETTLEMENT_JOURNAL_DIR  when set: the ME journal's directory (on disk). Created when missing; must be writable.
-#   MATCH_JAR     optional: default /opt/openexchange/match/match-cluster.jar.
+#   MATCH_JAR     optional: default /opt/openexchange/match/match-cluster.jar. Unset before the JVM starts (the
+#                 engine refuses a MATCH_* variable it does not read).
 #   JAVA          optional: default java on PATH.
 #
 # Exit: 78 a refused setting (the units set RestartPreventExitStatus=78: a restart cannot fix it). Otherwise this
@@ -66,6 +67,8 @@ jar=${MATCH_JAR:-/opt/openexchange/match/match-cluster.jar}
 [ -r "$jar" ] || refuse "the engine jar $jar is missing (set MATCH_JAR)"
 java=${JAVA:-java}
 command -v "$java" >/dev/null 2>&1 || refuse "no java binary '$java' (set JAVA)"
+# MATCH_JAR is this script's: the engine refuses a MATCH_* variable it does not read.
+unset MATCH_JAR
 
 set -- "$java" \
     -XX:+UseZGC -XX:+ZGenerational \

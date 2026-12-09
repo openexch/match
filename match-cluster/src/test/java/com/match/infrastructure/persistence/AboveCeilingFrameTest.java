@@ -83,6 +83,46 @@ public class AboveCeilingFrameTest {
         }
     }
 
+    /**
+     * Above the ceiling the root is a minimum, not the exact block: a later version may lengthen the block or append
+     * fields this build cannot name. A longer block and trailing bytes both journal INVALID like the exact root; only a
+     * block shorter than the known root is a shape refusal (nothing journaled).
+     */
+    @Test
+    public void aboveCeilingTheRootIsAMinimumNotTheExactBlock() {
+        final byte[] exact = withHeaderVersion(durable(7, 0, 100, 9001, 0, 0, 59_000, 1, 2, 0), 14);
+        final int header = com.match.infrastructure.generated.MessageHeaderDecoder.ENCODED_LENGTH;
+        final int root = Short.toUnsignedInt(java.nio.ByteBuffer.wrap(exact)
+                .order(java.nio.ByteOrder.LITTLE_ENDIAN).getShort(0));
+
+        final byte[] longerBlock = new byte[exact.length + 8];
+        System.arraycopy(exact, 0, longerBlock, 0, header + root);
+        System.arraycopy(exact, header + root, longerBlock, header + root + 8, exact.length - header - root);
+        java.nio.ByteBuffer.wrap(longerBlock).order(java.nio.ByteOrder.LITTLE_ENDIAN).putShort(0, (short) (root + 8));
+        final byte[] trailing = java.util.Arrays.copyOf(exact, exact.length + 3);
+
+        for (byte[] frame : new byte[][]{longerBlock, trailing}) {
+            try (Replica r = freshAtTwo()) {
+                final List<byte[]> f = r.apply(new Entry(frame, POS, TS));
+                assertEquals("one record", 1, f.size());
+                assertEquals(DurableCommandOutcome.INVALID, BehaviourTwoHarness.record3(f.get(0)).result());
+                assertEquals(9001L, BehaviourTwoHarness.record3(f.get(0)).omsOrderId());
+                assertEquals(1, r.demuxer.aboveCeilingInvalidCount());
+                assertEquals("not a shape refusal", 0, r.demuxer.frameShapeRejectCount());
+                assertEquals(0, r.h.failFast.get());
+            }
+        }
+
+        final byte[] shorterBlock = exact.clone();
+        java.nio.ByteBuffer.wrap(shorterBlock).order(java.nio.ByteOrder.LITTLE_ENDIAN).putShort(0, (short) (root - 1));
+        try (Replica r = freshAtTwo()) {
+            assertEquals("nothing journaled", 0, r.apply(new Entry(shorterBlock, POS, TS)).size());
+            assertEquals(1, r.demuxer.frameShapeRejectCount());
+            assertEquals(0, r.demuxer.aboveCeilingInvalidCount());
+            assertEquals(0, r.h.engine.ledgerV2().size());
+        }
+    }
+
     @Test
     public void otherTemplatesAboveCeilingAreCountedDrops() {
         try (Replica r = freshAtTwo()) {

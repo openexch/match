@@ -491,13 +491,19 @@ public class SbeDemuxerTest {
     }
 
     @Test
-    public void minimumBlockOfEveryDecodedTemplate() {
-        assertEquals(80, SbeDemuxer.minimumBlockLength(DurableOrderCommandDecoder.TEMPLATE_ID));
-        assertEquals(35, SbeDemuxer.minimumBlockLength(EngineConfigDecoder.TEMPLATE_ID));
-        assertEquals(8, SbeDemuxer.minimumBlockLength(ReleaseCommandIdsDecoder.TEMPLATE_ID));
-        assertEquals(8, SbeDemuxer.minimumBlockLength(RequestOpenOrdersSnapshotDecoder.TEMPLATE_ID));
+    public void theLayoutOfEveryServedTemplate() {
+        final int v = MessageHeaderEncoder.SCHEMA_VERSION;
+        assertEquals(80, SbeDemuxer.blockLength(DurableOrderCommandDecoder.TEMPLATE_ID, v));
+        assertEquals(35, SbeDemuxer.blockLength(EngineConfigDecoder.TEMPLATE_ID, v));
+        assertEquals(8, SbeDemuxer.blockLength(ReleaseCommandIdsDecoder.TEMPLATE_ID, v));
+        assertEquals(8, SbeDemuxer.blockLength(RequestOpenOrdersSnapshotDecoder.TEMPLATE_ID, v));
+        assertEquals(EngineConfigDecoder.MarketsDecoder.sbeBlockLength(),
+                SbeDemuxer.groupEntryLength(EngineConfigDecoder.TEMPLATE_ID, v));
+        assertEquals(ReleaseCommandIdsDecoder.ReleasesDecoder.sbeBlockLength(),
+                SbeDemuxer.groupEntryLength(ReleaseCommandIdsDecoder.TEMPLATE_ID, v));
+        assertEquals(-1, SbeDemuxer.groupEntryLength(DurableOrderCommandDecoder.TEMPLATE_ID, v));
         for (final int retired : BehaviourTwoLog.RETIRED_TEMPLATES) {
-            assertEquals("retired template " + retired + " is not decoded", 0, SbeDemuxer.minimumBlockLength(retired));
+            assertEquals("retired template " + retired + " is not served", -1, SbeDemuxer.blockLength(retired, v));
         }
     }
 

@@ -17,7 +17,8 @@ import java.util.function.LongSupplier;
  * JDK-built-in HTTP server on its own daemon thread — zero dependencies, zero
  * interaction with the cluster agent thread beyond reading plain-long counters
  * (visibility via {@link NodeMetrics#acquire()}). Counter suppliers are
- * registered at startup and evaluated per scrape.
+ * registered at startup and evaluated per scrape. {@code /metrics} answers only a GET of exactly its path with no
+ * query and no body.
  */
 public final class NodeMetricsServer {
 
@@ -55,7 +56,9 @@ public final class NodeMetricsServer {
 
     public void start(int port) throws IOException {
         server = HttpServer.create(new InetSocketAddress(port), 0);
-        server.createContext("/metrics", exchange -> {
+        // Exactly the path, GET, no query, no body (the kit's ExactGet): another method is 405, a longer path 404,
+        // a query or a body 400.
+        com.openexchange.cluster.ExactGet.route(server, "/metrics", exchange -> {
             byte[] body = render().getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().set("Content-Type", "text/plain; version=0.0.4; charset=utf-8");
             exchange.sendResponseHeaders(200, body.length);
@@ -70,6 +73,11 @@ public final class NodeMetricsServer {
         });
         server.start();
         System.out.println("METRICS: node /metrics on port " + port);
+    }
+
+    /** The bound port (a requested port 0 resolved to the one the OS picked). */
+    public int port() {
+        return server.getAddress().getPort();
     }
 
     public void stop() {

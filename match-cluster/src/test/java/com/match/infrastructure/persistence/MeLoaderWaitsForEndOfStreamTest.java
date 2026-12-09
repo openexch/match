@@ -32,12 +32,10 @@ public class MeLoaderWaitsForEndOfStreamTest {
 
     @Before
     public void configMode() {
-        System.setProperty("match.engine.from.config", "true");
     }
 
     @After
     public void clear() {
-        System.clearProperty("match.engine.from.config");
     }
 
     /** One poll of a scripted snapshot image: messages delivered, then whether EOS / closed hold. */

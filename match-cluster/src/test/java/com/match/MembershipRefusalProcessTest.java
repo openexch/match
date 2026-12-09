@@ -27,11 +27,17 @@ public class MembershipRefusalProcessTest {
     private record Run(int exit, String out, String err) { }
 
     private static Run run(final Map<String, String> env, final List<String> jvmArgs) throws Exception {
+        return run(env, jvmArgs, List.of());
+    }
+
+    private static Run run(final Map<String, String> env, final List<String> jvmArgs, final List<String> args)
+            throws Exception {
         final Path dir = Files.createTempDirectory("match-membership-refusal-");
         final List<String> cmd = new ArrayList<>();
         cmd.add(Paths.get(System.getProperty("java.home"), "bin", "java").toString());
         cmd.addAll(jvmArgs);
         cmd.addAll(List.of("-cp", System.getProperty("java.class.path"), "com.match.Main"));
+        cmd.addAll(args);
         final ProcessBuilder pb = new ProcessBuilder(cmd).directory(dir.toFile());
         // A clean child: no engine setting from the developer's shell, then the row's.
         pb.environment().keySet().removeIf(k -> k.startsWith("SETTLEMENT_JOURNAL_") || k.startsWith("SNAPSHOT_")
@@ -192,6 +198,29 @@ public class MembershipRefusalProcessTest {
         final List<String> args = new ArrayList<>(OPENS);
         args.add(arg);
         return args;
+    }
+
+    /** The member takes no argument: one refuses the boot before any setting is read, and is not echoed. */
+    @Test
+    public void anArgumentExits78BeforeAnything() throws Exception {
+        final Path state = Files.createTempDirectory("match-refusal-state-").resolve("state");
+        final Run r = run(Map.of("CLUSTER_NODE", "0", "CLUSTER_ADDRESSES", "localhost", "CLUSTER_PORT_BASE", "9300",
+                "BASE_DIR", state.toString()), List.of(), List.of("member", "s3cr3t"));
+        assertRefused(r, "FATAL: match-cluster.jar refused to start: it takes no argument, got 2");
+        assertFalse("the argument is not printed", (r.out + r.err).contains("s3cr3t"));
+        assertFalse("nothing written under BASE_DIR", Files.exists(state));
+    }
+
+    /** A MATCH_/ME_ variable or match. property the jar does not read refuses the boot, named, its value not printed. */
+    @Test
+    public void anUnknownSettingUnderTheOwnPrefixesExits78BeforeAnything() throws Exception {
+        final Path state = Files.createTempDirectory("match-refusal-state-").resolve("state");
+        final Run r = run(Map.of("CLUSTER_NODE", "0", "CLUSTER_ADDRESSES", "localhost", "CLUSTER_PORT_BASE", "9300",
+                "BASE_DIR", state.toString(), "ME_AUTH_KEY", "v4lue"), List.of("-Dmatch.egres.drain.max=1"));
+        assertRefused(r, "FATAL: match-cluster.jar refused to start: the environment variable ME_AUTH_KEY and the"
+                + " system property match.egres.drain.max are not a setting of this process");
+        assertFalse("the value is not printed", (r.out + r.err).contains("v4lue"));
+        assertFalse("nothing written under BASE_DIR", Files.exists(state));
     }
 
     @Test

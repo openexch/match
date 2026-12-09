@@ -119,7 +119,7 @@ final class MemberProcess implements AutoCloseable {
                 Integer.toString(version.generation()), Integer.toString(version.level())));
         final ProcessBuilder pb = new ProcessBuilder(cmd);
         // a clean environment for the settings this test controls: nothing leaks in from the runner
-        for (final String name : new String[] {"MATCH_ENGINE_FROM_CONFIG", "MATCH_ENGINE_IMPL",
+        for (final String name : new String[] {"MATCH_ENGINE_IMPL",
                 "MATCH_ENGINE_BOOK_CAPACITY", "METRICS_PORT", "AERON_DIR"}) {
             pb.environment().remove(name);
         }
