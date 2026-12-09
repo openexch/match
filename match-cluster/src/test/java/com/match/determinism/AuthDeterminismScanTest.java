@@ -84,6 +84,23 @@ public class AuthDeterminismScanTest {
         CLUSTER_ALLOWLIST.put("com/match/infrastructure/auth/AuthMetrics.java",
                 new Allowed(EnumSet.of(AuthRule.AUTHENTICATOR),
                         "renders the authenticator's counters for /metrics, built by ClusterConfig; the service gets text"));
+        CLUSTER_ALLOWLIST.put("com/match/infrastructure/auth/ArchiveAuthority.java",
+                new Allowed(EnumSet.of(AuthRule.KEY_TABLE, AuthRule.AUTHENTICATOR, AuthRule.CREDENTIAL,
+                        AuthRule.CREDENTIALS_SUPPLIER),
+                        "the member and journal archives' authenticator: checks a reader's credential at archive"
+                                + " connect, outside the log, and hands the owner its archive credential"));
+        CLUSTER_ALLOWLIST.put("com/match/infrastructure/journal/SettlementJournalRuntime.java",
+                new Allowed(EnumSet.of(AuthRule.KEY_TABLE, AuthRule.AUTH_SETTING_READ),
+                        "journal archive boot wiring: reads the reader key ids at bootstrap and builds its"
+                                + " ArchiveAuthority before the archive starts"));
+        CLUSTER_ALLOWLIST.put("com/match/infrastructure/persistence/BundleCaptureMain.java",
+                new Allowed(EnumSet.of(AuthRule.AUTH_POLICY),
+                        "bundle capture process main: hands the policy to the kit so it presents its REPLICA"
+                                + " credential to the member archive"));
+        CLUSTER_ALLOWLIST.put("com/match/infrastructure/persistence/AppClusteredService.java",
+                new Allowed(EnumSet.of(AuthRule.CREDENTIALS_SUPPLIER),
+                        "holds the member's REPLICA credential only to hand it to the log pruner's follower floor,"
+                                + " which reads the leader's member archive in onStart; never read on log apply"));
     }
 
     @Rule
