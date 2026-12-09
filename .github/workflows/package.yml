@@ -251,7 +251,7 @@ jobs:
           python3 -I .ci/.github/scripts/package.py stage --dist dist --out package --files "${FILES}" --goarch all
 
       - name: Hand the package to the publishing jobs
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: package-all
           path: package/
@@ -313,7 +313,7 @@ jobs:
             --out "${RUNNER_TEMP}/layout-pulled" --expect-manifest pkg/files/manifest.json
 
       - name: Hand the package on
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: package
           path: |
