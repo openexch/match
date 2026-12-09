@@ -221,10 +221,16 @@ public final class ClusterConfig
                 .nakMulticastMaxBackoffNs(1_000_000)  // 1ms max NAK backoff
                 .retransmitUnicastDelayNs(100_000);   // 100us retransmit delay
 
-        // The node-local key table (ME_AUTH_KEYS / -Dmatch.auth.keys), loaded once: the consensus module judges every
-        // cluster session by it, and both archives judge their remote readers by it. A malformed table throws here.
-        final com.openexchange.cluster.auth.AuthKeyTable keys =
-                com.openexchange.cluster.auth.AuthKeyTable.fromEnvironment(com.match.infrastructure.auth.MatchAuth.POLICY);
+        // The node-local key table (ME_AUTH_KEYS from env only), loaded once: the consensus module judges every
+        // cluster session by it, and both archives judge their remote readers by it. A malformed table throws here; a
+        // set -Dmatch.auth.keys (any value) is refused: exit 78, the message names the property, never a value.
+        final com.openexchange.cluster.auth.AuthKeyTable keys;
+        try {
+            keys = com.openexchange.cluster.auth.AuthKeyTable.fromEnvironment(
+                    com.match.infrastructure.auth.MatchAuth.POLICY, java.util.Objects.requireNonNull(env, "env"));
+        } catch (final IllegalStateException setProperty) {
+            throw new SettingRefusedException(setProperty.getMessage());
+        }
         // This member's REPLICA credential (ME_AUTH_CREDENTIAL from env only, required): what its archive presents to a
         // peer's archive when it replicates log or snapshots from it. Unset, another class, not in the table or a set
         // -Dmatch.auth.credential: exit 78.
@@ -320,8 +326,8 @@ public final class ClusterConfig
                 // The clock of the configured unit; the engine binds the unit the log reports and cross-checks it.
                 .clusterClock(timeUnit.newClock());
 
-        // Every session authenticates against the node-local key table
-        // (ME_AUTH_KEYS / -Dmatch.auth.keys) and the minted principal rides SessionOpen to every member.
+        // Every session authenticates against the node-local key table (ME_AUTH_KEYS) and the minted principal
+        // rides SessionOpen to every member.
         // Always on, on every behaviour: an empty table rejects everyone, loudly; a malformed table
         // throws here, so the node never starts with a partial table. BackupQuery, HeartbeatRequest,
         // StandbySnapshot and AdminRequest pass the class table: REPLICA may BackupQuery, nothing else.

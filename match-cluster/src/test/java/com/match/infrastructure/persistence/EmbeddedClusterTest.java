@@ -91,7 +91,6 @@ public class EmbeddedClusterTest {
         // A real AppClusteredService around a test-factory engine past its behaviour-2 genesis over the compiled
         // markets (no EngineConfig is sent)
         service = AppClusteredService.withEngine(com.match.application.engine.TestEngines.withCompiledMarkets());
-        TestAuth.install(); // The real authenticator over the test key table
 
         ClusterConfig config = ClusterConfig.create(
                 TestAuth.memberEnv(),

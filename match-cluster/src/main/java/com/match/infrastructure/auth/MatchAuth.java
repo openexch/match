@@ -10,7 +10,7 @@ import com.openexchange.cluster.auth.ClusterSessionClass;
 
 /**
  * The matching engine's use of the shared cluster-kit v1 authority. Every session authenticates
- * against the node-local key table ({@code ME_AUTH_KEYS} / {@code -Dmatch.auth.keys}); ME clients present
+ * against the node-local key table ({@code ME_AUTH_KEYS}, environment only); ME clients present
  * {@code ME_AUTH_CREDENTIAL}, from the environment only (a set {@code -Dmatch.auth.credential} is refused: it would put
  * the secret on the command line). Classes: GATEWAY (market data, sends no order
  * ingress), FORWARDER (the durable lane), ADMIN (EngineConfig, operator reads) and REPLICA (the backup:
@@ -41,16 +41,6 @@ public final class MatchAuth {
                 .allow(ClusterSessionClass.REPLICA, ClassAuthorisationService.CLUSTER_PROTOCOL_ID,
                         ClassAuthorisationService.BACKUP_QUERY)
                 .build();
-    }
-
-    /**
-     * The authenticator over the table read from the environment; a malformed table fails here, at boot.
-     * {@code sessionTimeoutNs} is read when a backup-style request arrives (after the consensus module context
-     * is concluded): the fail-closed window for Aeron's shared backup session id must outlive Aeron's pending
-     * session (kit docs/auth.md).
-     */
-    public static ClusterAuthenticator authenticatorFromEnvironment(final java.util.function.LongSupplier sessionTimeoutNs) {
-        return authenticator(AuthKeyTable.fromEnvironment(POLICY), sessionTimeoutNs);
     }
 
     /** The consensus module's authenticator over {@code keys} (the table the member's archives also judge readers by). */

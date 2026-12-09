@@ -68,7 +68,6 @@ public class SnapshotCadenceClusterTest {
                 "aeron-cadence-test-" + System.nanoTime());
         final List<String> hostnames = List.of("localhost");
 
-        TestAuth.install(); // The real authenticator over the test key table
 
         final ClusterConfig config = ClusterConfig.create(
                 TestAuth.memberEnv(),

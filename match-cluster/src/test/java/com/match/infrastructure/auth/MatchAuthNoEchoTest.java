@@ -3,8 +3,6 @@ package com.match.infrastructure.auth;
 
 import com.openexchange.cluster.auth.ClusterCredentials;
 import com.openexchange.cluster.auth.ClusterSessionClass;
-import org.junit.After;
-import org.junit.Before;
 import org.junit.Test;
 
 import java.io.PrintWriter;
@@ -33,29 +31,15 @@ public class MatchAuthNoEchoTest {
     };
     private static final int WINDOW = 12;
 
-    private String savedKeys;
-
-    @Before
-    public void save() {
-        savedKeys = System.getProperty(MatchAuth.POLICY.keysProperty());
-    }
-
-    @After
-    public void restore() {
-        restore(MatchAuth.POLICY.keysProperty(), savedKeys);
-    }
-
     /** The credential's environment: {@code ME_AUTH_CREDENTIAL} only (the kit refuses a set property). */
     private static java.util.function.Function<String, String> env(final String spec) {
         return java.util.Map.of(MatchAuth.POLICY.credentialEnv(), spec)::get;
     }
 
-    private static void restore(final String property, final String value) {
-        if (value == null) {
-            System.clearProperty(property);
-        } else {
-            System.setProperty(property, value);
-        }
+    /** The member's key table and authenticator from {@code ME_AUTH_KEYS} = {@code table}, as ClusterConfig loads them. */
+    private static com.openexchange.cluster.auth.ClusterAuthenticator authenticatorOver(final String table) {
+        return MatchAuth.authenticator(com.openexchange.cluster.auth.AuthKeyTable.fromEnvironment(MatchAuth.POLICY,
+                java.util.Map.of(MatchAuth.POLICY.keysEnv(), table)::get), () -> 1L);
     }
 
     /** Every order of the three fields but the right one, plus the secret split by a stray separator. */
@@ -79,8 +63,7 @@ public class MatchAuthNoEchoTest {
                     // a good entry first: the bad one is the second
                     "1:GATEWAY:" + "a1".repeat(32) + "::users=*;" + head + "::users=*",
                 }) {
-                    System.setProperty(MatchAuth.POLICY.keysProperty(), table);
-                    assertRefusedWithoutSecret(table, secret, () -> MatchAuth.authenticatorFromEnvironment(() -> 1L));
+                    assertRefusedWithoutSecret(table, secret, () -> authenticatorOver(table));
                 }
             }
         }
@@ -115,13 +98,29 @@ public class MatchAuthNoEchoTest {
 
     @Test
     public void theRightOrderStillLoads() {
-        System.setProperty(MatchAuth.POLICY.keysProperty(), "5:REPLICA:" + SECRETS[0] + "::users=*");
-        MatchAuth.authenticatorFromEnvironment(() -> 1L);
+        authenticatorOver("5:REPLICA:" + SECRETS[0] + "::users=*");
         ClusterCredentials.requireFrom(env("7:REPLICA:" + SECRETS[0]), MatchAuth.POLICY.credentialProperty(),
                 MatchAuth.POLICY.credentialEnv(), MatchAuth.POLICY.engine(), ClusterSessionClass.REPLICA);
         MatchAuth.requirePeerCredential(env("5:REPLICA:" + SECRETS[0]),
                 com.openexchange.cluster.auth.AuthKeyTable.fromSpec("5:REPLICA:" + SECRETS[0] + "::users=*",
                         MatchAuth.POLICY));
+    }
+
+    /**
+     * A set -Dmatch.auth.keys is refused beside a valid ME_AUTH_KEYS, naming the property and never a value (here a
+     * valid table, its own and the environment's secrets both absent from the refusal).
+     */
+    @Test
+    public void aSetKeysPropertyIsRefusedWithoutItsValue() {
+        for (final String secret : SECRETS) {
+            System.setProperty("match.auth.keys", "5:REPLICA:" + secret + "::users=*");
+            try {
+                assertRefusedWithoutSecret("5:REPLICA:" + secret, secret,
+                        () -> authenticatorOver("5:REPLICA:" + secret + "::users=*"));
+            } finally {
+                System.clearProperty("match.auth.keys");
+            }
+        }
     }
 
     /** A set -Dmatch.auth.credential is refused, naming the property and never its value (here a valid credential). */

@@ -42,9 +42,12 @@ public final class TestAuth {
     /** The member's own REPLICA credential (ME_AUTH_CREDENTIAL): what it presents to its peers' archives. */
     public static final String MEMBER_CREDENTIAL = "7:REPLICA:" + SECRET_REPLICA;
 
-    /** An in-process member's environment: its own credential, {@code ME_AUTH_CREDENTIAL}, and nothing else. */
+    /**
+     * An in-process member's environment: the key table, {@code ME_AUTH_KEYS}, and its own credential,
+     * {@code ME_AUTH_CREDENTIAL}, and nothing else. Neither is ever a system property: the kit refuses both.
+     */
     public static final java.util.Map<String, String> MEMBER_ENV =
-            java.util.Map.of(MatchAuth.POLICY.credentialEnv(), MEMBER_CREDENTIAL);
+            java.util.Map.of(MatchAuth.POLICY.keysEnv(), KEYS, MatchAuth.POLICY.credentialEnv(), MEMBER_CREDENTIAL);
 
     private TestAuth() {
     }
@@ -52,15 +55,6 @@ public final class TestAuth {
     /** {@link #MEMBER_ENV} as the lookup {@code ClusterConfig.create} takes. */
     public static java.util.function.Function<String, String> memberEnv() {
         return MEMBER_ENV::get;
-    }
-
-    /** Publish the test key table where ClusterConfig reads it. Idempotent. */
-    public static void install() {
-        System.setProperty(MatchAuth.POLICY.keysProperty(), KEYS);
-    }
-
-    public static void clear() {
-        System.clearProperty(MatchAuth.POLICY.keysProperty());
     }
 
     public static ClusterCredentials credentialsOf(final ClusterSessionClass c) {

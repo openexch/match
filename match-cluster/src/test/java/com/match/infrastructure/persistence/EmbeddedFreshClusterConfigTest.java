@@ -67,7 +67,6 @@ public class EmbeddedFreshClusterConfigTest {
         List<String> hostnames = List.of("localhost");
 
         service = new AppClusteredService();
-        TestAuth.install(); // The real authenticator over the test key table
 
         ClusterConfig config = ClusterConfig.create(TestAuth.memberEnv(), 0, 0, hostnames, hostnames, PORT_BASE, baseDir, service);
         config.memberCompat(config.memberCompat(), com.openexchange.cluster.MemberCompat.testRefusal("rig"));
@@ -218,7 +217,6 @@ public class EmbeddedFreshClusterConfigTest {
                 new com.match.infrastructure.journal.SettlementJournal(1 << 16);
         b2Service.setSettlementJournal(journal);
         final List<String> hosts = List.of("localhost");
-        TestAuth.install(); // The real authenticator over the test key table
 
         final ClusterConfig config = ClusterConfig.create(TestAuth.memberEnv(), 0, 0, hosts, hosts, portBase, dir, b2Service);
         config.memberCompat(config.memberCompat(), com.openexchange.cluster.MemberCompat.testRefusal("rig"));
