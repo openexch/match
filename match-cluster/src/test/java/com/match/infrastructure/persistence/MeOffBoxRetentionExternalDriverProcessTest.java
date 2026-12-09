@@ -52,10 +52,7 @@ public class MeOffBoxRetentionExternalDriverProcessTest {
         if (offBoxMode != null) {
             env.put("RETENTION_OFFBOX", offBoxMode);
         }
-        // the child takes the test key table and builds its engines from a replicated config, as the harness does
-        env.put("JAVA_TOOL_OPTIONS", "-D" + com.match.infrastructure.auth.MatchAuth.POLICY.keysProperty() + "="
-                + TestAuth.KEYS + " -D" + com.match.infrastructure.auth.MatchAuth.POLICY.credentialProperty() + "="
-                + TestAuth.MEMBER_CREDENTIAL + " -Dmatch.engine.from.config=true");
+        // the key table and the member's credential are the rig's environment (ME_AUTH_KEYS, ME_AUTH_CREDENTIAL)
         return env;
     }
 

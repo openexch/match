@@ -107,7 +107,7 @@ public class AeronCluster {
         final int nodeId = membership.nodeId();
         final List<String> hostAddresses = membership.hosts();
         final AppClusteredService appService = new AppClusteredService();
-        final ClusterConfig clusterConfig = ClusterConfig.create(nodeId, hostAddresses, hostAddresses, portBase,
+        final ClusterConfig clusterConfig = ClusterConfig.create(System::getenv, nodeId, hostAddresses, hostAddresses, portBase,
                 appService);
 
         // Settlement journal (dark unless SETTLEMENT_JOURNAL_ENABLED): the ring is armed on the

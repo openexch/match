@@ -45,7 +45,7 @@ public class NodePortAndConsensusTermTest {
         assertEquals(9006, ClusterConfig.nodeEndpointPort(0, 9000));
         assertEquals(ClusterConfig.nodeEndpointPort(0, 9000), ClusterConfig.nodeEndpointPort(2, 9000));
         final AppClusteredService two = new AppClusteredService();
-        ClusterConfig.create(2, HOSTS, HOSTS, 9000, two);
+        ClusterConfig.create(TestAuth.memberEnv(), 2, HOSTS, HOSTS, 9000, two);
         assertEquals("the port create hands the service", 9006, two.nodeEndpointPort());
     }
 
@@ -55,7 +55,7 @@ public class NodePortAndConsensusTermTest {
         System.clearProperty("cluster.port.stride");
         ClusterPorts.resetStrideForTest();
         try {
-            ClusterConfig.create(0, HOSTS, HOSTS, 9000, new AppClusteredService());
+            ClusterConfig.create(TestAuth.memberEnv(), 0, HOSTS, HOSTS, 9000, new AppClusteredService());
             fail("an unset CLUSTER_PORT_STRIDE must refuse");
         } catch (final IllegalArgumentException expected) {
             assertTrue(expected.getMessage(), expected.getMessage().startsWith("CLUSTER_PORT_STRIDE (or"
@@ -70,7 +70,7 @@ public class NodePortAndConsensusTermTest {
         ClusterPorts.resetStrideForTest();
         for (int id = 0; id < 3; id++) {
             final AppClusteredService s = new AppClusteredService();
-            ClusterConfig.create(id, HOSTS, HOSTS, 9000, s);
+            ClusterConfig.create(TestAuth.memberEnv(), id, HOSTS, HOSTS, 9000, s);
             assertEquals(9006 + id * 100, s.nodeEndpointPort());
         }
     }
@@ -82,12 +82,12 @@ public class NodePortAndConsensusTermTest {
         ClusterPorts.resetStrideForTest();
         System.setProperty("metrics.port", "9206");
         final AppClusteredService ok = new AppClusteredService();
-        ClusterConfig.create(2, HOSTS, HOSTS, 9000, ok);
+        ClusterConfig.create(TestAuth.memberEnv(), 2, HOSTS, HOSTS, 9000, ok);
         assertEquals(9206, ok.nodeEndpointPort());
 
         System.setProperty("metrics.port", "9502");
         try {
-            ClusterConfig.create(2, HOSTS, HOSTS, 9000, new AppClusteredService());
+            ClusterConfig.create(TestAuth.memberEnv(), 2, HOSTS, HOSTS, 9000, new AppClusteredService());
             fail("a disagreeing METRICS_PORT must refuse the boot");
         } catch (final IllegalArgumentException expected) {
             assertEquals("METRICS_PORT=9502 disagrees with the node endpoint port 9206 (port base 9000 + node 2 x stride"
@@ -98,14 +98,14 @@ public class NodePortAndConsensusTermTest {
     /** The consensus channel names its term: 1m by default, the setting when set, a bad value refused. */
     @Test
     public void theConsensusChannelTakesTheConfiguredTerm() {
-        assertEquals("aeron:udp?term-length=1m", ClusterConfig.create(0, HOSTS, HOSTS, 9000, new AppClusteredService())
+        assertEquals("aeron:udp?term-length=1m", ClusterConfig.create(TestAuth.memberEnv(), 0, HOSTS, HOSTS, 9000, new AppClusteredService())
                 .consensusModuleContext().consensusChannel());
         System.setProperty("transport.consensus.term.length", "256k");
-        assertEquals("aeron:udp?term-length=256k", ClusterConfig.create(0, HOSTS, HOSTS, 9000,
+        assertEquals("aeron:udp?term-length=256k", ClusterConfig.create(TestAuth.memberEnv(), 0, HOSTS, HOSTS, 9000,
                 new AppClusteredService()).consensusModuleContext().consensusChannel());
         System.setProperty("transport.consensus.term.length", "1000k");
         try {
-            ClusterConfig.create(0, HOSTS, HOSTS, 9000, new AppClusteredService());
+            ClusterConfig.create(TestAuth.memberEnv(), 0, HOSTS, HOSTS, 9000, new AppClusteredService());
             fail("a term that is not a power of two must refuse the boot");
         } catch (final IllegalArgumentException expected) {
             assertTrue(expected.getMessage(), expected.getMessage().equals(

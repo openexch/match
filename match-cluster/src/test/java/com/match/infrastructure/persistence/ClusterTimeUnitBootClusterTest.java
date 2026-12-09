@@ -144,7 +144,7 @@ public class ClusterTimeUnitBootClusterTest {
         System.setProperty(ClusterTimeUnitSetting.AERON_CLOCK_PROP, NanosecondClusterClock.class.getName());
         try {
             final ClusterTimeUnitSetting.Refused refused = assertThrows(ClusterTimeUnitSetting.Refused.class,
-                    () -> ClusterConfig.create(0, List.of("localhost"), portBase(2), new AppClusteredService()));
+                    () -> ClusterConfig.create(TestAuth.memberEnv(), 0, List.of("localhost"), portBase(2), new AppClusteredService()));
             assertEquals(78, refused.exitCode());
             assertTrue(refused.getMessage(), refused.getMessage().startsWith("[CLUSTER-TIME] REFUSED -D"
                     + ClusterTimeUnitSetting.AERON_CLOCK_PROP + "='io.aeron.cluster.NanosecondClusterClock' is set"));
