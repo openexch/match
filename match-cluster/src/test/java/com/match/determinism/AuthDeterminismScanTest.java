@@ -86,6 +86,10 @@ public class AuthDeterminismScanTest {
         CLUSTER_ALLOWLIST.put("com/match/infrastructure/auth/AuthMetrics.java",
                 new Allowed(EnumSet.of(AuthRule.AUTHENTICATOR),
                         "renders the authenticator's counters for /metrics, built by ClusterConfig; the service gets text"));
+        CLUSTER_ALLOWLIST.put("com/match/MatchSettingNames.java",
+                new Allowed(EnumSet.of(AuthRule.AUTH_SETTING_NAME),
+                        "the boot's accepted-settings list: names the key table and credential settings so the"
+                                + " auth policy's own refusal fires for them; reads nothing"));
         CLUSTER_ALLOWLIST.put("com/match/infrastructure/auth/ArchiveAuthority.java",
                 new Allowed(EnumSet.of(AuthRule.KEY_TABLE, AuthRule.AUTHENTICATOR, AuthRule.CREDENTIAL,
                         AuthRule.CREDENTIALS_SUPPLIER, AuthRule.ARCHIVE_AUTHORITY),
