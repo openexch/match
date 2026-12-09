@@ -97,10 +97,6 @@ public class AuthDeterminismScanTest {
                 new Allowed(EnumSet.of(AuthRule.AUTH_POLICY),
                         "bundle capture process main: hands the policy to the kit so it presents its REPLICA"
                                 + " credential to the member archive"));
-        CLUSTER_ALLOWLIST.put("com/match/infrastructure/persistence/AppClusteredService.java",
-                new Allowed(EnumSet.of(AuthRule.CREDENTIALS_SUPPLIER),
-                        "holds the member's REPLICA credential only to hand it to the log pruner's follower floor,"
-                                + " which reads the leader's member archive in onStart; never read on log apply"));
     }
 
     @Rule

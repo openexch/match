@@ -324,15 +324,23 @@ public class AppClusteredService implements ClusteredService {
     boolean journalRetentionEnabled = true;
 
     /**
-     * This member's peer credential (ME_AUTH_CREDENTIAL, class REPLICA): what the log pruner's follower retention floor
-     * presents to the leader's member archive when it reads the leader's log start. Set by {@code ClusterConfig.create}
-     * before the container is launched; the pruner refuses to arm without it.
+     * Wires the log pruner's retention floor. A follower bounds its purge by the leader's log start, read from the
+     * leader's member archive as a REPLICA reader. {@code ClusterConfig.create} builds it around the member's peer
+     * credential, so the service never holds a credential; it only passes its pruner, the cluster and its role.
      */
-    private volatile io.aeron.security.CredentialsSupplier peerArchiveCredentials;
+    @FunctionalInterface
+    public interface RetentionFloor {
+        com.openexchange.cluster.SnapshotLogPruner wire(com.openexchange.cluster.SnapshotLogPruner pruner,
+                                                         io.aeron.cluster.service.Cluster cluster,
+                                                         java.util.function.BooleanSupplier isLeader);
+    }
 
-    /** Wired by {@code ClusterConfig.create} with the member's REPLICA credential. */
-    void peerArchiveCredentials(final io.aeron.security.CredentialsSupplier credentials) {
-        this.peerArchiveCredentials = java.util.Objects.requireNonNull(credentials, "credentials");
+    // Set by ClusterConfig.create before the container is launched; the pruner refuses to arm without it.
+    private volatile RetentionFloor retentionFloor;
+
+    /** Wired by {@code ClusterConfig.create}. */
+    void retentionFloor(final RetentionFloor floor) {
+        this.retentionFloor = java.util.Objects.requireNonNull(floor, "floor");
     }
 
     /** Wired at bootstrap with {@code SettlementJournalRuntime::archiveClientContext} when the journal is on. */
@@ -879,20 +887,17 @@ public class AppClusteredService implements ClusteredService {
 
             if (com.openexchange.cluster.SnapshotCadence.booleanFromEnv(
                     "SNAPSHOT_PRUNE_ENABLED", "snapshot.prune.enabled", true)) {
-                logPruner = new com.openexchange.cluster.SnapshotLogPruner(
+                final RetentionFloor floor = java.util.Objects.requireNonNull(retentionFloor,
+                        "retentionFloor: set by ClusterConfig.create; the leader's archive admits no session without"
+                                + " the member's peer credential");
+                // The retention floor: the purge never passes a position another member may still need
+                // (RETENTION_FLOOR, required: apply; report only logs it).
+                logPruner = floor.wire(new com.openexchange.cluster.SnapshotLogPruner(
                         cluster.context().clusterDir(),
                         cluster.context().archiveContext().clone(),
                         cluster.aeron().countersReader(),
                         clusterId,
-                        readiness::ready)
-                        // The retention floor: the purge never passes a position another
-                        // member may still need (RETENTION_FLOOR, required: apply; report
-                        // only logs it).
-                        .reportWatermark(
-                                com.openexchange.cluster.ClusterMemberPositions.from(
-                                        cluster.aeron(), cluster.context()),
-                                () -> isLeader,
-                                peerArchiveCredentials)
+                        readiness::ready), cluster, () -> isLeader)
                         // The off-box bound: one more minimum on top of the retention floor (RETENTION_OFFBOX,
                         // required; off: no bound). Under required it needs a recorded genesis id (a config).
                         .offBoxWatermark(offBoxWatermark(cluster.context().clusterDir(), clusterId));

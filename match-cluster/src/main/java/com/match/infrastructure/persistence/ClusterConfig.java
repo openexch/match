@@ -383,8 +383,12 @@ public final class ClusterConfig
         {
             config.engineService = engineService;
             // the follower retention floor reads the leader's log start from the leader's member archive as a REPLICA
-            // reader: the same credential this member's archive presents for replication
-            engineService.peerArchiveCredentials(peerCredentials.supplier());
+            // reader: the same credential this member's archive presents for replication. It stays in this closure;
+            // the service gets the wiring, never the credential.
+            final io.aeron.security.CredentialsSupplier floorCredentials = peerCredentials.supplier();
+            engineService.retentionFloor((pruner, cluster, isLeader) -> pruner.reportWatermark(
+                    com.openexchange.cluster.ClusterMemberPositions.from(cluster.aeron(), cluster.context()),
+                    isLeader, floorCredentials));
         }
         config.keys = keys;
         config.peerCredentials = peerCredentials;
