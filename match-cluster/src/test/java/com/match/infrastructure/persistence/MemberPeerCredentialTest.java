@@ -29,13 +29,11 @@ public class MemberPeerCredentialTest {
 
     @Before
     public void keys() {
-        TestAuth.install();
         ClusterPorts.resetStrideForTest();
     }
 
     @After
     public void tearDown() {
-        TestAuth.clear();
         ClusterPorts.resetStrideForTest();
     }
 
@@ -44,7 +42,7 @@ public class MemberPeerCredentialTest {
     }
 
     private static void assertRefused(final String what, final String credential, final String startsWith) {
-        final java.util.Map<String, String> env = new java.util.HashMap<>();
+        final java.util.Map<String, String> env = new java.util.HashMap<>(java.util.Map.of("ME_AUTH_KEYS", TestAuth.KEYS));
         if (credential != null) {
             env.put("ME_AUTH_CREDENTIAL", credential);
         }
@@ -81,7 +79,7 @@ public class MemberPeerCredentialTest {
             asked.add(name);
             return TestAuth.MEMBER_ENV.get(name);
         });
-        assertTrue(asked.toString(), asked.equals(List.of("ME_AUTH_CREDENTIAL")));
+        assertTrue(asked.toString(), asked.equals(List.of("ME_AUTH_KEYS", "ME_AUTH_CREDENTIAL")));
         assertTrue(Arrays.equals(TestAuth.credentialsOf(com.openexchange.cluster.auth.ClusterSessionClass.REPLICA)
                 .encode(), cfg.archiveContext().archiveClientContext().credentialsSupplier().encodedCredentials()));
     }
@@ -103,6 +101,29 @@ public class MemberPeerCredentialTest {
                 assertFalse(e.getMessage(), e.getMessage().contains(TestAuth.SECRET_REPLICA));
             } finally {
                 System.clearProperty(MatchAuth.POLICY.credentialProperty());
+            }
+        }
+    }
+
+    /**
+     * The key table is read from {@code ME_AUTH_KEYS} only: a set {@code -Dmatch.auth.keys} refuses the boot, whatever
+     * its value and even beside a valid environment, and the refusal names the property, never a value.
+     */
+    @Test
+    public void aSetKeysPropertyIsRefusedEvenWithAValidEnvironment() {
+        for (final String value : new String[] {TestAuth.KEYS, "", "x"}) {
+            System.setProperty("match.auth.keys", value);
+            try {
+                config(TestAuth.memberEnv());
+                fail("accepted a set -Dmatch.auth.keys '" + value + "'");
+            } catch (final ClusterConfig.SettingRefusedException e) {
+                assertTrue(e.getMessage(), e.getMessage().equals("-Dmatch.auth.keys is set; the match key table is"
+                        + " read only from the environment variable ME_AUTH_KEYS (a system property shows the secrets"
+                        + " in the process list): remove the property"));
+                assertFalse(e.getMessage(), e.getMessage().contains(TestAuth.SECRET_REPLICA));
+                assertFalse(e.getMessage(), e.getMessage().contains(TestAuth.SECRET_GATEWAY));
+            } finally {
+                System.clearProperty("match.auth.keys");
             }
         }
     }

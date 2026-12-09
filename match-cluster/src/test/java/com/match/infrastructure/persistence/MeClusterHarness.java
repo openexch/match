@@ -499,7 +499,6 @@ final class MeClusterHarness implements AutoCloseable {
         System.setProperty("snapshot.log.bytes", "0");
         System.setProperty("snapshot.interval.minutes", "0");
         System.setProperty("snapshot.prune.enabled", "false");
-        TestAuth.install(); // Every member authenticates against the test key table
         this.root = new File(System.getProperty("java.io.tmpdir"), "me3-" + name + "-" + portBase);
         IoUtil.delete(root, true);
         for (int i = 0; i < MEMBERS; i++) {
@@ -862,7 +861,6 @@ final class MeClusterHarness implements AutoCloseable {
         }
         CloseHelper.quietClose(clientDriver);
         IoUtil.delete(root, true);
-        TestAuth.clear();
         for (String p : new String[]{"cluster.port.stride", "match.engine.from.config", "transport.idle.mode",
                 "transport.driver.threading", "transport.snapshot.term.length", "snapshot.log.bytes",
                 "snapshot.interval.minutes", "snapshot.prune.enabled"}) {

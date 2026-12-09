@@ -168,6 +168,32 @@ public class MembershipRefusalProcessTest {
         }
     }
 
+    /**
+     * The key table is read from the environment only: a set {@code -Dmatch.auth.keys} beside a valid
+     * {@code ME_AUTH_KEYS} exits 78, naming the property and never its value.
+     */
+    @Test
+    public void aSetKeysPropertyExits78() throws Exception {
+        final String secret = "7e".repeat(32);
+        final Path state = Files.createTempDirectory("match-refusal-state-").resolve("state");
+        final Run r = run(Map.of("CLUSTER_NODE", "0", "CLUSTER_ADDRESSES", "localhost", "CLUSTER_PORT_BASE", "9300",
+                        "BASE_DIR", state.toString(),
+                        "ME_AUTH_KEYS", com.match.infrastructure.persistence.TestAuth.KEYS,
+                        "ME_AUTH_CREDENTIAL", com.match.infrastructure.persistence.TestAuth.MEMBER_CREDENTIAL,
+                        "CLUSTER_TIME_UNIT", "us"),
+                withOpens("-Dmatch.auth.keys=7:REPLICA:" + secret + "::users=*"));
+        assertRefused(r, "-Dmatch.auth.keys is set; the match key table is read only from the environment variable"
+                + " ME_AUTH_KEYS");
+        assertFalse("never the value: " + r.out + r.err, (r.out + r.err).contains(secret));
+    }
+
+    /** {@link #OPENS} (the engine's Aeron and Agrona start needs them) and {@code arg}. */
+    private static List<String> withOpens(final String arg) {
+        final List<String> args = new ArrayList<>(OPENS);
+        args.add(arg);
+        return args;
+    }
+
     @Test
     public void anEnvAndPropertyThatDisagreeExit78() throws Exception {
         assertRefused(run(Map.of("CLUSTER_NODE", "0", "CLUSTER_ADDRESSES", "localhost,localhost"),

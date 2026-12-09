@@ -24,12 +24,10 @@ public class NodePortAndConsensusTermTest {
 
     @Before
     public void keys() {
-        TestAuth.install(); // the key table and the member's REPLICA credential create requires
     }
 
     @After
     public void tearDown() {
-        TestAuth.clear();
         com.match.KitTestSettings.restore("cluster.port.stride");
         System.clearProperty("metrics.port");
         System.clearProperty("transport.consensus.term.length");
