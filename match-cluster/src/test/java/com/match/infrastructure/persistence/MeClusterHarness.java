@@ -199,7 +199,7 @@ final class MeClusterHarness implements AutoCloseable {
                 s.setSettlementJournal(j);
             }
             beforeLaunch.accept(this, s);
-            cfg = ClusterConfig.create(id, HOSTS, HOSTS, portBase, s);
+            cfg = ClusterConfig.create(TestAuth.memberEnv(), id, HOSTS, HOSTS, portBase, s);
             if (runtime != null) {
                 cfg.archiveAuthMetrics().journal(runtime.authority());
             }

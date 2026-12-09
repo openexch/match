@@ -39,17 +39,20 @@ public class MemberPeerCredentialTest {
         ClusterPorts.resetStrideForTest();
     }
 
-    private static void assertRefused(final String what, final String credential) {
-        if (credential == null) {
-            System.clearProperty(MatchAuth.POLICY.credentialProperty());
-        } else {
-            System.setProperty(MatchAuth.POLICY.credentialProperty(), credential);
+    private static ClusterConfig config(final java.util.function.Function<String, String> env) {
+        return ClusterConfig.create(env, 0, HOSTS, HOSTS, 9000, new AppClusteredService());
+    }
+
+    private static void assertRefused(final String what, final String credential, final String startsWith) {
+        final java.util.Map<String, String> env = new java.util.HashMap<>();
+        if (credential != null) {
+            env.put("ME_AUTH_CREDENTIAL", credential);
         }
         try {
-            ClusterConfig.create(0, HOSTS, HOSTS, 9000, new AppClusteredService());
+            config(env::get);
             fail(what + " was accepted");
         } catch (final ClusterConfig.SettingRefusedException e) {
-            assertTrue(what + ": " + e.getMessage(), e.getMessage().contains("ME_AUTH_CREDENTIAL"));
+            assertTrue(what + ": " + e.getMessage(), e.getMessage().startsWith(startsWith));
             for (final String secret : new String[] {TestAuth.SECRET_REPLICA, TestAuth.SECRET_GATEWAY, "ee".repeat(32)}) {
                 assertFalse(what + " echoes a secret: " + e.getMessage(), e.getMessage().contains(secret));
             }
@@ -58,15 +61,55 @@ public class MemberPeerCredentialTest {
 
     @Test
     public void aMemberWithoutItsReplicaCredentialIsRefused() {
-        assertRefused("no credential", null);
-        assertRefused("a GATEWAY credential", "1:GATEWAY:" + TestAuth.SECRET_GATEWAY);
-        assertRefused("a REPLICA credential with another secret", "7:REPLICA:" + "ee".repeat(32));
-        assertRefused("a REPLICA key the table does not hold", "9:REPLICA:" + TestAuth.SECRET_REPLICA);
+        assertRefused("no credential", null, "ME_AUTH_CREDENTIAL is not set");
+        assertRefused("a blank credential", "  ", "ME_AUTH_CREDENTIAL is not set");
+        assertRefused("a GATEWAY credential", "1:GATEWAY:" + TestAuth.SECRET_GATEWAY,
+                "ME_AUTH_CREDENTIAL claims class GATEWAY (keyId 1)");
+        assertRefused("a REPLICA credential with another secret", "7:REPLICA:" + "ee".repeat(32),
+                "ME_AUTH_CREDENTIAL (keyId 7) does not authenticate");
+        assertRefused("a REPLICA key the table does not hold", "9:REPLICA:" + TestAuth.SECRET_REPLICA,
+                "ME_AUTH_CREDENTIAL (keyId 9) does not authenticate");
+        assertRefused("a malformed credential", "7:REPLICA:" + TestAuth.SECRET_REPLICA.substring(2),
+                "ME_AUTH_CREDENTIAL is malformed");
+    }
+
+    /** The value is the environment lookup's, and only that variable is asked for. */
+    @Test
+    public void theEnvironmentValueIsUsed() {
+        final List<String> asked = new java.util.ArrayList<>();
+        final ClusterConfig cfg = config(name -> {
+            asked.add(name);
+            return TestAuth.MEMBER_ENV.get(name);
+        });
+        assertTrue(asked.toString(), asked.equals(List.of("ME_AUTH_CREDENTIAL")));
+        assertTrue(Arrays.equals(TestAuth.credentialsOf(com.openexchange.cluster.auth.ClusterSessionClass.REPLICA)
+                .encode(), cfg.archiveContext().archiveClientContext().credentialsSupplier().encodedCredentials()));
+    }
+
+    /**
+     * A set {@code -Dmatch.auth.credential} refuses the boot, whatever its value and even beside a valid environment
+     * value: a property puts the secret in the process arguments. The refusal names the property, never the value.
+     */
+    @Test
+    public void aSetCredentialPropertyIsRefusedEvenWithAValidEnvironment() {
+        for (final String value : new String[] {TestAuth.MEMBER_CREDENTIAL, "", "x"}) {
+            System.setProperty(MatchAuth.POLICY.credentialProperty(), value);
+            try {
+                config(TestAuth.memberEnv());
+                fail("accepted a set property '" + value + "'");
+            } catch (final ClusterConfig.SettingRefusedException e) {
+                assertTrue(e.getMessage(), e.getMessage().startsWith("-Dmatch.auth.credential is set; the client"
+                        + " credential is read only from the environment variable ME_AUTH_CREDENTIAL"));
+                assertFalse(e.getMessage(), e.getMessage().contains(TestAuth.SECRET_REPLICA));
+            } finally {
+                System.clearProperty(MatchAuth.POLICY.credentialProperty());
+            }
+        }
     }
 
     @Test
     public void theMembersArchiveClientsPresentTheirCredentials() {
-        final ClusterConfig cfg = ClusterConfig.create(0, HOSTS, HOSTS, 9000, new AppClusteredService());
+        final ClusterConfig cfg = config(TestAuth.memberEnv());
         final byte[] owner = cfg.aeronArchiveContext().credentialsSupplier().encodedCredentials();
         final byte[] peer = cfg.archiveContext().archiveClientContext().credentialsSupplier().encodedCredentials();
         assertTrue("the engine's own clients present the owner credential", owner.length > 0);

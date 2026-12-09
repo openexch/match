@@ -94,6 +94,7 @@ public class EmbeddedClusterTest {
         TestAuth.install(); // The real authenticator over the test key table
 
         ClusterConfig config = ClusterConfig.create(
+                TestAuth.memberEnv(),
                 0,       // startingMemberId
                 0,       // memberId
                 hostnames,

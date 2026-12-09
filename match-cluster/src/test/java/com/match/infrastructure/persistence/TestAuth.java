@@ -15,7 +15,8 @@ import java.util.HexFormat;
  * The ME test key table (one any-user key per ME class, written in the {@code ::users=*}) and
  * the client-side and service-side helpers the in-process and cluster tests use. {@link #install()} publishes
  * the table through the property the production ClusterConfig reads, so every test cluster runs the real
- * authenticator and authorisation service.
+ * authenticator and authorisation service. The member's own credential is never a system property (the kit refuses
+ * one): an in-process member gets it from {@link #memberEnv()}, its environment.
  */
 public final class TestAuth {
 
@@ -41,18 +42,25 @@ public final class TestAuth {
     /** The member's own REPLICA credential (ME_AUTH_CREDENTIAL): what it presents to its peers' archives. */
     public static final String MEMBER_CREDENTIAL = "7:REPLICA:" + SECRET_REPLICA;
 
+    /** An in-process member's environment: its own credential, {@code ME_AUTH_CREDENTIAL}, and nothing else. */
+    public static final java.util.Map<String, String> MEMBER_ENV =
+            java.util.Map.of(MatchAuth.POLICY.credentialEnv(), MEMBER_CREDENTIAL);
+
     private TestAuth() {
     }
 
-    /** Publish the test key table and the members' REPLICA credential where ClusterConfig reads them. Idempotent. */
+    /** {@link #MEMBER_ENV} as the lookup {@code ClusterConfig.create} takes. */
+    public static java.util.function.Function<String, String> memberEnv() {
+        return MEMBER_ENV::get;
+    }
+
+    /** Publish the test key table where ClusterConfig reads it. Idempotent. */
     public static void install() {
         System.setProperty(MatchAuth.POLICY.keysProperty(), KEYS);
-        System.setProperty(MatchAuth.POLICY.credentialProperty(), MEMBER_CREDENTIAL);
     }
 
     public static void clear() {
         System.clearProperty(MatchAuth.POLICY.keysProperty());
-        System.clearProperty(MatchAuth.POLICY.credentialProperty());
     }
 
     public static ClusterCredentials credentialsOf(final ClusterSessionClass c) {

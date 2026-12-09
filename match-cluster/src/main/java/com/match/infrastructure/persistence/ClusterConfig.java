@@ -145,9 +145,12 @@ public final class ClusterConfig
      * @param parentDir          directory under which the persistent directories will be created.
      * @param clusteredService   instance of the clustered service that will run with this configuration.
      * @param additionalServices instances of additional clustered services that will run with this configuration.
+     * @param env                the lookup of the member's credential ({@code ME_AUTH_CREDENTIAL}): {@code System::getenv}
+     *                           in production, a map of its own for an in-process test member
      * @return configuration that wraps all aeron service configuration.
      */
     public static ClusterConfig create(
+            final java.util.function.Function<String, String> env,
             final int startingMemberId,
             final int memberId,
             final List<String> ingressHostnames,
@@ -222,11 +225,12 @@ public final class ClusterConfig
         // cluster session by it, and both archives judge their remote readers by it. A malformed table throws here.
         final com.openexchange.cluster.auth.AuthKeyTable keys =
                 com.openexchange.cluster.auth.AuthKeyTable.fromEnvironment(com.match.infrastructure.auth.MatchAuth.POLICY);
-        // This member's REPLICA credential (ME_AUTH_CREDENTIAL, required): what its archive presents to a peer's
-        // archive when it replicates log or snapshots from it. Unset, another class or not in the table: exit 78.
+        // This member's REPLICA credential (ME_AUTH_CREDENTIAL from env only, required): what its archive presents to a
+        // peer's archive when it replicates log or snapshots from it. Unset, another class, not in the table or a set
+        // -Dmatch.auth.credential: exit 78.
         final com.openexchange.cluster.auth.ClusterCredentials peerCredentials;
         try {
-            peerCredentials = com.match.infrastructure.auth.MatchAuth.requirePeerCredential(keys);
+            peerCredentials = com.match.infrastructure.auth.MatchAuth.requirePeerCredential(env, keys);
         } catch (final IllegalStateException e) {
             throw new SettingRefusedException(e.getMessage());
         }
@@ -583,6 +587,7 @@ public final class ClusterConfig
      * @return configuration that wraps all aeron service configuration.
      */
     public static ClusterConfig create(
+            final java.util.function.Function<String, String> env,
             final int nodeId,
             final List<String> ingressHostnames,
             final List<String> clusterHostnames,
@@ -591,6 +596,7 @@ public final class ClusterConfig
             final ClusteredService... additionalServices)
     {
         return create(
+                env,
                 0,
                 nodeId,
                 ingressHostnames,
@@ -611,12 +617,13 @@ public final class ClusterConfig
      * @return configuration that wraps the detailed aeron service configuration.
      */
     public static ClusterConfig create(
+            final java.util.function.Function<String, String> env,
             final int nodeId,
             final List<String> hostnames,
             final int portBase,
             final ClusteredService clusteredService)
     {
-        return create(nodeId, hostnames, hostnames, portBase, clusteredService);
+        return create(env, nodeId, hostnames, hostnames, portBase, clusteredService);
     }
 
     /**

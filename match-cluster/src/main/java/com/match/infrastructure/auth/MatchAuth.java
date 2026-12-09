@@ -11,7 +11,8 @@ import com.openexchange.cluster.auth.ClusterSessionClass;
 /**
  * The matching engine's use of the shared cluster-kit v1 authority. Every session authenticates
  * against the node-local key table ({@code ME_AUTH_KEYS} / {@code -Dmatch.auth.keys}); ME clients present
- * {@code ME_AUTH_CREDENTIAL} / {@code -Dmatch.auth.credential}. Classes: GATEWAY (market data, sends no order
+ * {@code ME_AUTH_CREDENTIAL}, from the environment only (a set {@code -Dmatch.auth.credential} is refused: it would put
+ * the secret on the command line). Classes: GATEWAY (market data, sends no order
  * ingress), FORWARDER (the durable lane), ADMIN (EngineConfig, operator reads) and REPLICA (the backup:
  * BackupQuery and nothing else). The ME has no user scope: every key is {@code users=*} and an id
  * list fails the load (ownership is derived from the book).
@@ -60,21 +61,25 @@ public final class MatchAuth {
     }
 
     /**
-     * The member's own reader credential: {@code ME_AUTH_CREDENTIAL} / {@code -Dmatch.auth.credential}, class REPLICA,
-     * required (no default). A member presents it to its peers' archives when it replicates their log or snapshots
-     * (Aeron's archive replication) and when it reads their log start at boot; a peer's archive admits a REPLICA reader
-     * to replay and catalog reads only. It must authenticate against this member's own table ({@code keys}), the
-     * table every member carries.
+     * The member's own reader credential: {@code ME_AUTH_CREDENTIAL} from {@code env}, class REPLICA, required (no
+     * default). Production passes {@code System::getenv}; an in-process test member passes a map of its own. A set
+     * {@code -Dmatch.auth.credential} is refused (the kit's rule), whatever {@code env} holds.
+     * A member presents it to its peers' archives when it replicates their log or snapshots (Aeron's archive
+     * replication) and when it reads their log start at boot; a peer's archive admits a REPLICA reader to replay and
+     * catalog reads only. It must authenticate against this member's own table ({@code keys}), the table every member
+     * carries.
      *
-     * @throws IllegalStateException unset, malformed, another class, or not a key of {@code keys}; the message names
-     *                               the setting and the keyId, never the secret
+     * @throws IllegalStateException unset, malformed, another class, not a key of {@code keys}, or the property set;
+     *                               the message names the setting and at most the keyId, never the secret
      */
-    public static ClusterCredentials requirePeerCredential(final AuthKeyTable keys) {
-        final ClusterCredentials c =
-                ClusterCredentials.requireFromEnvironment(POLICY, ArchiveAuthority.MEMBER_ARCHIVE_READER);
+    public static ClusterCredentials requirePeerCredential(final java.util.function.Function<String, String> env,
+                                                           final AuthKeyTable keys) {
+        final ClusterCredentials c = ClusterCredentials.requireFrom(java.util.Objects.requireNonNull(env, "env"),
+                POLICY.credentialProperty(), POLICY.credentialEnv(), POLICY.engine(),
+                ArchiveAuthority.MEMBER_ARCHIVE_READER);
         if (keys.authenticate(c) == null) {
-            throw new IllegalStateException(POLICY.credentialEnv() + " (-D" + POLICY.credentialProperty() + ", keyId "
-                    + c.keyId() + ") does not authenticate against this member's " + POLICY.keysEnv()
+            throw new IllegalStateException(POLICY.credentialEnv() + " (keyId " + c.keyId()
+                    + ") does not authenticate against this member's " + POLICY.keysEnv()
                     + ": a member presents it to its peers' archives, which judge it by the same table");
         }
         return c;

@@ -34,18 +34,20 @@ public class MatchAuthNoEchoTest {
     private static final int WINDOW = 12;
 
     private String savedKeys;
-    private String savedCredential;
 
     @Before
     public void save() {
         savedKeys = System.getProperty(MatchAuth.POLICY.keysProperty());
-        savedCredential = System.getProperty(MatchAuth.POLICY.credentialProperty());
     }
 
     @After
     public void restore() {
         restore(MatchAuth.POLICY.keysProperty(), savedKeys);
-        restore(MatchAuth.POLICY.credentialProperty(), savedCredential);
+    }
+
+    /** The credential's environment: {@code ME_AUTH_CREDENTIAL} only (the kit refuses a set property). */
+    private static java.util.function.Function<String, String> env(final String spec) {
+        return java.util.Map.of(MatchAuth.POLICY.credentialEnv(), spec)::get;
     }
 
     private static void restore(final String property, final String value) {
@@ -88,10 +90,14 @@ public class MatchAuthNoEchoTest {
     public void aMisorderedBackupCredentialNeverEchoesTheSecret() {
         for (final String secret : SECRETS) {
             for (final String spec : misordered("7", "REPLICA", secret)) {
-                System.setProperty(MatchAuth.POLICY.credentialProperty(), spec);
-                // ClusterBackupApp's call
-                assertRefusedWithoutSecret(spec, secret, () -> ClusterCredentials.requireFromEnvironment(
-                        MatchAuth.POLICY, ClusterSessionClass.REPLICA));
+                // ClusterBackupApp's rule on an explicit environment
+                assertRefusedWithoutSecret(spec, secret, () -> ClusterCredentials.requireFrom(env(spec),
+                        MatchAuth.POLICY.credentialProperty(), MatchAuth.POLICY.credentialEnv(),
+                        MatchAuth.POLICY.engine(), ClusterSessionClass.REPLICA));
+                // the member's call (ClusterConfig.create)
+                assertRefusedWithoutSecret(spec, secret, () -> MatchAuth.requirePeerCredential(env(spec),
+                        com.openexchange.cluster.auth.AuthKeyTable.fromSpec("7:REPLICA:" + secret + "::users=*",
+                                MatchAuth.POLICY)));
             }
         }
     }
@@ -100,9 +106,8 @@ public class MatchAuthNoEchoTest {
     public void aMisorderedGatewayCredentialNeverEchoesTheSecret() {
         for (final String secret : SECRETS) {
             for (final String spec : misordered("1", "GATEWAY", secret)) {
-                System.setProperty(MatchAuth.POLICY.credentialProperty(), spec);
-                // a GATEWAY-class client's call
-                assertRefusedWithoutSecret(spec, secret, () -> ClusterCredentials.requireFromEnvironment(
+                // a GATEWAY-class client's rule on an explicit environment
+                assertRefusedWithoutSecret(spec, secret, () -> ClusterCredentials.requireFrom(env(spec),
                         "match.auth.credential", "ME_AUTH_CREDENTIAL", "match", ClusterSessionClass.GATEWAY));
             }
         }
@@ -112,8 +117,27 @@ public class MatchAuthNoEchoTest {
     public void theRightOrderStillLoads() {
         System.setProperty(MatchAuth.POLICY.keysProperty(), "5:REPLICA:" + SECRETS[0] + "::users=*");
         MatchAuth.authenticatorFromEnvironment(() -> 1L);
-        System.setProperty(MatchAuth.POLICY.credentialProperty(), "7:REPLICA:" + SECRETS[0]);
-        ClusterCredentials.requireFromEnvironment(MatchAuth.POLICY, ClusterSessionClass.REPLICA);
+        ClusterCredentials.requireFrom(env("7:REPLICA:" + SECRETS[0]), MatchAuth.POLICY.credentialProperty(),
+                MatchAuth.POLICY.credentialEnv(), MatchAuth.POLICY.engine(), ClusterSessionClass.REPLICA);
+        MatchAuth.requirePeerCredential(env("5:REPLICA:" + SECRETS[0]),
+                com.openexchange.cluster.auth.AuthKeyTable.fromSpec("5:REPLICA:" + SECRETS[0] + "::users=*",
+                        MatchAuth.POLICY));
+    }
+
+    /** A set -Dmatch.auth.credential is refused, naming the property and never its value (here a valid credential). */
+    @Test
+    public void aSetCredentialPropertyIsRefusedWithoutItsValue() {
+        for (final String secret : SECRETS) {
+            System.setProperty(MatchAuth.POLICY.credentialProperty(), "7:REPLICA:" + secret);
+            try {
+                // a valid environment value beside it changes nothing
+                assertRefusedWithoutSecret("7:REPLICA:" + secret, secret, () -> MatchAuth.requirePeerCredential(
+                        env("7:REPLICA:" + secret), com.openexchange.cluster.auth.AuthKeyTable.fromSpec("7:REPLICA:" + secret + "::users=*",
+                                MatchAuth.POLICY)));
+            } finally {
+                System.clearProperty(MatchAuth.POLICY.credentialProperty());
+            }
+        }
     }
 
     private static void assertRefusedWithoutSecret(final String input, final String secret, final Supplier<?> load) {

@@ -60,7 +60,7 @@ public class LaunchModeRemovedTest {
         System.setProperty("match.engine.from.config", "false");
         try {
             final ClusterConfig.SettingRefusedException e = assertThrows(ClusterConfig.SettingRefusedException.class,
-                    () -> ClusterConfig.create(0, List.of("localhost"), 29_900, new AppClusteredService()));
+                    () -> ClusterConfig.create(TestAuth.memberEnv(), 0, List.of("localhost"), 29_900, new AppClusteredService()));
             assertTrue(e.getMessage(), e.getMessage().startsWith("match.engine.from.config=false is no longer supported"));
         } finally {
             System.clearProperty("match.engine.from.config");
