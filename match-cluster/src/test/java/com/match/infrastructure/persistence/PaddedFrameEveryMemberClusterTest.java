@@ -39,7 +39,7 @@ public class PaddedFrameEveryMemberClusterTest {
     @Test
     public void theExactLayoutIsAGenerationBoundary() {
         final MemberCompat own = MatchMemberCompat.MEMBER_COMPAT;
-        assertEquals("the exact ingress layout is generation 3", 3, own.generation());
+        assertTrue("the exact ingress layout starts in generation 3", own.generation() >= 3);
         for (final int level : new int[] {0, 1, own.level(), own.level() + 1, MemberCompat.MAX_LEVEL}) {
             assertFalse("a g2 build (accepts a longer block) never shares a cluster with " + own,
                     own.compatibleWith(MemberCompat.of(2, level)));

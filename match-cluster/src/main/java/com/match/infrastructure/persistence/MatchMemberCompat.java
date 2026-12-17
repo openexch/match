@@ -17,6 +17,8 @@ import com.openexchange.cluster.MemberCompat;
 public final class MatchMemberCompat {
 
     /**
+     * g4.0 starts from a clean genesis. The quote floor can change trade, terminal and book state for the
+     * same order log. A g4 member must refuse earlier peers, log terms and snapshots. Wire layouts are unchanged.
      * g3.0: the ingress gate takes exactly one layout per version (root block, group entry and frame end exact; a
      * longer block or a trailing byte is refused). The gate runs where every member applies the log, so a g2 build,
      * which accepts a longer block and applies the command, and a g3 build, which refuses it, would apply the same log
@@ -24,7 +26,7 @@ public final class MatchMemberCompat {
      * log term or snapshot). Order schema 13 only, ME journal 2, cluster time in microseconds, behaviour 2 only and
      * snapshot layout 5, as g2.0. g2.0 was those at a clean genesis; g1.1 the first build after the S4 genesis.
      */
-    public static final MemberCompat MEMBER_COMPAT = MemberCompat.of(3, 0);
+    public static final MemberCompat MEMBER_COMPAT = MemberCompat.of(4, 0);
 
     /** The lowest order-schema version this build decodes (the wire floor). */
     public static final int WIRE_FLOOR = SbeDemuxer.MIN_SUPPORTED_SCHEMA_VERSION;

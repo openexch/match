@@ -5,6 +5,7 @@ import com.match.application.orderbook.ArrayMatchingEngine;
 import com.match.application.orderbook.DirectMatchingEngine;
 import com.match.application.orderbook.MatchingEngine;
 import com.match.application.orderbook.OrderRejectReason;
+import com.match.application.orderbook.QuoteFloor;
 import com.match.application.publisher.MatchEventSink;
 import com.match.application.publisher.OrderStatusType;
 import com.match.domain.FixedPoint;
@@ -948,7 +949,7 @@ public class Engine {
                 publishOrderStatus(marketId, timestamp, orderId, userId, OrderStatusType.FILLED,
                     0, filledQty, price, isBuy, omsOrderId, OrderRejectReason.NONE);
             } else {
-                // MATCH_LIMIT when the cap fired, IOC_REMAINDER otherwise (also for no match: an IOC
+                // MATCH_LIMIT or ZERO_QUOTE when blocked, IOC_REMAINDER otherwise (also for no match: an IOC
                 // that found no liquidity at its price is CANCELLED, never REJECTED).
                 iocRemainderCount = iocRemainderCount + 1;
                 publishOrderStatus(marketId, timestamp, orderId, userId, OrderStatusType.CANCELLED,
@@ -966,7 +967,11 @@ public class Engine {
                                             long userId, boolean isBuy, long price, long omsOrderId,
                                             int matchCount, long quantity, long filledQty) {
         final boolean makerSideEmpty = isBuy ? engine.isAskEmpty() : engine.isBidEmpty();
-        if (matchCount == 0) {
+        if (engine.getLastRestRejectReason() == OrderRejectReason.ZERO_QUOTE) {
+            publishOrderStatus(marketId, timestamp, orderId, userId,
+                    matchCount == 0 ? OrderStatusType.REJECTED : OrderStatusType.CANCELLED,
+                    0, filledQty, price, isBuy, omsOrderId, OrderRejectReason.ZERO_QUOTE);
+        } else if (matchCount == 0) {
             if (makerSideEmpty) {
                 publishOrderStatus(marketId, timestamp, orderId, userId, OrderStatusType.REJECTED,
                     0, 0, price, isBuy, omsOrderId, OrderRejectReason.NO_LIQUIDITY);                     // row 1
@@ -1243,6 +1248,14 @@ public class Engine {
                 }
                 placeQuantity = reduced;
             }
+        }
+
+        // Check the corrected resting quantity before forfeiting the old leg. A crossing sell may still
+        // execute at a better bid, so crossing pairs are checked at the actual price during the sweep.
+        if (!QuoteFloor.hasQuote(newPrice, placeQuantity) && !wouldCrossOpposite(engine, isBuy, newPrice)) {
+            publishAmendRejection(marketId, timestamp, oldOrderId, userId,
+                    newPrice, isBuy, omsOrderId, OrderRejectReason.ZERO_QUOTE);
+            return;
         }
 
         // 1. Cancel existing order
