@@ -45,8 +45,9 @@ the floor at its own price.
 If the next execution or its maker remainder would fall below the floor, the sweep stops at that maker.
 The maker keeps its full remaining quantity and queue position. A later taker can still fill it completely.
 A blocked taker cannot post a crossed remainder. Earlier executions stand and the unfilled remainder is
-cancelled with reason `ZERO_QUOTE` (17). A limit or market order with no executions is rejected for that
-reason. An immediate-or-cancel order receives a cancellation even when nothing traded. A fill-or-kill order
+cancelled with reason `ZERO_QUOTE` (17). A market order with no executions is rejected for that reason,
+including a market IOC. A limit IOC receives a cancellation even when nothing traded. Other unfilled
+resting-limit requests are rejected. A fill-or-kill order
 uses the same check in its read-only walk and keeps the `FOK_UNFILLABLE` outcome when it cannot fill.
 An unmarketable replacement below the floor is rejected before the old order is cancelled.
 
