@@ -124,9 +124,8 @@ public class DirectMatchingEngine implements MatchingEngine {
                 // through the existing rest-reject path so Engine publishes a terminal CANCELLED with
                 // the true filled quantity — never a resting, crossed remainder.
                 lastRestRejectReason = OrderRejectReason.MATCH_LIMIT;
-            } else {
-                DirectIndexOrderBook takerBook = isBuy ? bidBook : askBook;
-                lastRestRejectReason = takerBook.addOrder(orderId, userId, price, takerRemainingQty);
+            } else if (lastRestRejectReason == OrderRejectReason.NONE) {
+                lastRestRejectReason = addOrderNoMatch(orderId, userId, isBuy, price, takerRemainingQty);
             }
         }
 
@@ -136,7 +135,7 @@ public class DirectMatchingEngine implements MatchingEngine {
     /** The sweep of {@link #processLimitOrder}, then no rest. */
     public int processLimitOrderNoRest(long orderId, long userId, boolean isBuy, long price, long quantity) {
         sweepLimit(isBuy, price, quantity);
-        if (takerRemainingQty > 0) {
+        if (takerRemainingQty > 0 && lastRestRejectReason == OrderRejectReason.NONE) {
             lastRestRejectReason = matchLimitReached ? OrderRejectReason.MATCH_LIMIT : OrderRejectReason.IOC_REMAINDER;
         }
         return matchCount;
@@ -165,7 +164,7 @@ public class DirectMatchingEngine implements MatchingEngine {
 
                 // Match at this level
                 matchAtLevel(makerBook, priceIdx, levelPrice);
-                if (matchLimitReached) break; // cap fired mid-sweep — stop, do not walk further levels
+                if (matchLimitReached || lastRestRejectReason != OrderRejectReason.NONE) break;
 
                 // Move to next level
                 priceIdx = makerBook.nextPriceIndex(priceIdx);
@@ -202,6 +201,7 @@ public class DirectMatchingEngine implements MatchingEngine {
                     if (makers == maxMatchesPerOrder) return false;
                     makers++;
                     seen++;
+                    if (!QuoteFloor.canExecute(levelPrice, qty, Math.min(need, qty))) return false;
                     need -= qty;
                     if (need <= 0) return true;
                 }
@@ -226,6 +226,9 @@ public class DirectMatchingEngine implements MatchingEngine {
     public int processMarketOrder(long orderId, long userId, boolean isBuy, long quantity, long budget) {
         matchCount = 0;
         matchLimitReached = false;
+        lastRestRejectReason = OrderRejectReason.NONE;
+        takerRemainingQty = quantity;
+        takerRemainingBudget = isBuy ? budget : 0;
 
         DirectIndexOrderBook makerBook = isBuy ? askBook : bidBook;
 
@@ -235,10 +238,8 @@ public class DirectMatchingEngine implements MatchingEngine {
 
         if (isBuy) {
             // Market buy - spend budget
-            takerRemainingBudget = budget;
             // The quantity bounds the buy; the engine admits a market buy only with quantity > 0,
             // so a buy without one matches nothing.
-            takerRemainingQty = quantity;
             if (quantity <= 0) {
                 return 0;
             }
@@ -249,12 +250,11 @@ public class DirectMatchingEngine implements MatchingEngine {
                     (long) priceIdx * makerBook.getTickSize();
 
                 matchMarketBuyAtLevel(makerBook, priceIdx, levelPrice);
-                if (matchLimitReached) break; // cap fired mid-sweep
+                if (matchLimitReached || lastRestRejectReason != OrderRejectReason.NONE) break;
                 priceIdx = makerBook.nextPriceIndex(priceIdx);
             }
         } else {
             // Market sell - sell quantity
-            takerRemainingQty = quantity;
             int priceIdx = makerBook.getBestPriceIndex();
 
             while (priceIdx >= 0 && takerRemainingQty > 0) {
@@ -262,7 +262,7 @@ public class DirectMatchingEngine implements MatchingEngine {
                     (long) priceIdx * makerBook.getTickSize();
 
                 matchAtLevel(makerBook, priceIdx, levelPrice);
-                if (matchLimitReached) break; // cap fired mid-sweep
+                if (matchLimitReached || lastRestRejectReason != OrderRejectReason.NONE) break;
                 priceIdx = makerBook.nextPriceIndex(priceIdx);
             }
         }
@@ -294,6 +294,10 @@ public class DirectMatchingEngine implements MatchingEngine {
             long matchQty = Math.min(takerRemainingQty, makerQty);
 
             if (matchQty <= 0) break;
+            if (!QuoteFloor.canExecute(price, makerQty, matchQty)) {
+                lastRestRejectReason = OrderRejectReason.ZERO_QUOTE;
+                return;
+            }
 
             // Record match
             int idx = matchCount * MATCH_FIELDS;
@@ -345,6 +349,10 @@ public class DirectMatchingEngine implements MatchingEngine {
             matchQty = Math.min(matchQty, takerRemainingQty);
 
             if (matchQty <= 0) break;
+            if (!QuoteFloor.canExecute(price, makerQty, matchQty)) {
+                lastRestRejectReason = OrderRejectReason.ZERO_QUOTE;
+                return;
+            }
 
             // Cannot overflow: matchQty <= trunc(budget/price) so cost <= budget.
             long cost = FixedPoint.multiply(matchQty, price);
@@ -389,6 +397,7 @@ public class DirectMatchingEngine implements MatchingEngine {
      * @return OrderRejectReason.NONE on success, otherwise the reject reason
      */
     public int addOrderNoMatch(long orderId, long userId, boolean isBuy, long price, long quantity) {
+        if (!QuoteFloor.hasQuote(price, quantity)) return OrderRejectReason.ZERO_QUOTE;
         DirectIndexOrderBook book = isBuy ? bidBook : askBook;
         return book.addOrder(orderId, userId, price, quantity);
     }
@@ -620,7 +629,7 @@ public class DirectMatchingEngine implements MatchingEngine {
 
         // Restore bid orders (4 fields each: orderId, userId, price, qty)
         for (int i = 0; i < bidOrders.length; i += 4) {
-            int result = bidBook.addOrder(bidOrders[i], bidOrders[i + 1], bidOrders[i + 2], bidOrders[i + 3]);
+            int result = addOrderNoMatch(bidOrders[i], bidOrders[i + 1], true, bidOrders[i + 2], bidOrders[i + 3]);
             if (result != OrderRejectReason.NONE) {
                 rejected++;
                 System.err.println("ERROR: Snapshot restore dropped bid order " + bidOrders[i]
@@ -630,7 +639,7 @@ public class DirectMatchingEngine implements MatchingEngine {
 
         // Restore ask orders
         for (int i = 0; i < askOrders.length; i += 4) {
-            int result = askBook.addOrder(askOrders[i], askOrders[i + 1], askOrders[i + 2], askOrders[i + 3]);
+            int result = addOrderNoMatch(askOrders[i], askOrders[i + 1], false, askOrders[i + 2], askOrders[i + 3]);
             if (result != OrderRejectReason.NONE) {
                 rejected++;
                 System.err.println("ERROR: Snapshot restore dropped ask order " + askOrders[i]

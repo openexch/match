@@ -11,6 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 /**
@@ -21,6 +22,14 @@ import static org.junit.Assert.assertTrue;
 public class MemberCompatManifestTest {
 
     private static final MemberCompat OWN = MatchMemberCompat.MEMBER_COMPAT;
+
+    @Test
+    public void theQuoteFloorRequiresACleanGeneration() {
+        assertEquals(MemberCompat.of(4, 0), OWN);
+        for (int level : new int[]{0, 1, MemberCompat.MAX_LEVEL}) {
+            assertFalse(OWN.compatibleWith(MemberCompat.of(3, level)));
+        }
+    }
 
     static String committed(final MemberCompat version) throws IOException {
         try (InputStream in = MemberCompatManifestTest.class.getResourceAsStream(

@@ -102,9 +102,8 @@ public final class ArrayMatchingEngine implements MatchingEngine {
                 // through the existing rest-reject path so Engine publishes a terminal CANCELLED with
                 // the true filled quantity — never a resting, crossed remainder.
                 lastRestRejectReason = OrderRejectReason.MATCH_LIMIT;
-            } else {
-                ArrayOrderBook takerBook = isBuy ? bidBook : askBook;
-                lastRestRejectReason = takerBook.addOrder(orderId, userId, price, takerRemainingQty);
+            } else if (lastRestRejectReason == OrderRejectReason.NONE) {
+                lastRestRejectReason = addOrderNoMatch(orderId, userId, isBuy, price, takerRemainingQty);
             }
         }
         return matchCount;
@@ -113,7 +112,7 @@ public final class ArrayMatchingEngine implements MatchingEngine {
     /** The sweep of {@link #processLimitOrder}, then no rest. */
     public int processLimitOrderNoRest(long orderId, long userId, boolean isBuy, long price, long quantity) {
         sweepLimit(isBuy, price, quantity);
-        if (takerRemainingQty > 0) {
+        if (takerRemainingQty > 0 && lastRestRejectReason == OrderRejectReason.NONE) {
             lastRestRejectReason = matchLimitReached ? OrderRejectReason.MATCH_LIMIT : OrderRejectReason.IOC_REMAINDER;
         }
         return matchCount;
@@ -135,7 +134,7 @@ public final class ArrayMatchingEngine implements MatchingEngine {
                 // Price compatibility: buy crosses asks <= price; sell crosses bids >= price.
                 if (isBuy ? levelPrice > price : levelPrice < price) break;
                 matchAtLevel(makerBook, node, levelPrice);
-                if (matchLimitReached) break; // cap fired mid-sweep — stop, do not walk further levels
+                if (matchLimitReached || lastRestRejectReason != OrderRejectReason.NONE) break;
                 node = makerBook.nextLevel(levelPrice);
             }
         }
@@ -161,7 +160,9 @@ public final class ArrayMatchingEngine implements MatchingEngine {
             while (slot != -1) {
                 if (makers == maxMatchesPerOrder) return false;
                 makers++;
-                need -= makerBook.slotQuantity(slot);
+                final long qty = makerBook.slotQuantity(slot);
+                if (!QuoteFloor.canExecute(levelPrice, qty, Math.min(need, qty))) return false;
+                need -= qty;
                 if (need <= 0) return true;
                 slot = makerBook.slotNext(slot);
             }
@@ -173,6 +174,9 @@ public final class ArrayMatchingEngine implements MatchingEngine {
     public int processMarketOrder(long orderId, long userId, boolean isBuy, long quantity, long budget) {
         matchCount = 0;
         matchLimitReached = false;
+        lastRestRejectReason = OrderRejectReason.NONE;
+        takerRemainingQty = quantity;
+        takerRemainingBudget = isBuy ? budget : 0;
 
         ArrayOrderBook makerBook = isBuy ? askBook : bidBook;
         if (makerBook.isEmpty()) {
@@ -180,10 +184,8 @@ public final class ArrayMatchingEngine implements MatchingEngine {
         }
 
         if (isBuy) {
-            takerRemainingBudget = budget;
             // The quantity bounds the buy; the engine admits a market buy only with quantity > 0,
             // so a buy without one matches nothing.
-            takerRemainingQty = quantity;
             if (quantity <= 0) {
                 return 0;
             }
@@ -191,16 +193,15 @@ public final class ArrayMatchingEngine implements MatchingEngine {
             while (node != NIL && takerRemainingBudget > 0 && takerRemainingQty > 0) {
                 long levelPrice = makerBook.getLevelPrice(node);
                 matchMarketBuyAtLevel(makerBook, node, levelPrice);
-                if (matchLimitReached) break; // cap fired mid-sweep
+                if (matchLimitReached || lastRestRejectReason != OrderRejectReason.NONE) break;
                 node = makerBook.nextLevel(levelPrice);
             }
         } else {
-            takerRemainingQty = quantity;
             int node = makerBook.getBestLevel();
             while (node != NIL && takerRemainingQty > 0) {
                 long levelPrice = makerBook.getLevelPrice(node);
                 matchAtLevel(makerBook, node, levelPrice);
-                if (matchLimitReached) break; // cap fired mid-sweep
+                if (matchLimitReached || lastRestRejectReason != OrderRejectReason.NONE) break;
                 node = makerBook.nextLevel(levelPrice);
             }
         }
@@ -226,6 +227,10 @@ public final class ArrayMatchingEngine implements MatchingEngine {
             long makerQty = book.headOrderQuantity(node);
             long matchQty = Math.min(takerRemainingQty, makerQty);
             if (matchQty <= 0) break;
+            if (!QuoteFloor.canExecute(price, makerQty, matchQty)) {
+                lastRestRejectReason = OrderRejectReason.ZERO_QUOTE;
+                return;
+            }
 
             int idx = matchCount * MATCH_FIELDS;
             matchResults[idx] = makerOrderId;
@@ -271,6 +276,10 @@ public final class ArrayMatchingEngine implements MatchingEngine {
             long matchQty = Math.min(maxBuyQty, makerQty);
             matchQty = Math.min(matchQty, takerRemainingQty);
             if (matchQty <= 0) break;
+            if (!QuoteFloor.canExecute(price, makerQty, matchQty)) {
+                lastRestRejectReason = OrderRejectReason.ZERO_QUOTE;
+                return;
+            }
 
             // Cannot overflow: matchQty <= maxBuyQty = trunc(budget/price), so
             // cost = matchQty * price <= budget <= Long.MAX (multiply is exact
@@ -306,6 +315,7 @@ public final class ArrayMatchingEngine implements MatchingEngine {
     }
 
     public int addOrderNoMatch(long orderId, long userId, boolean isBuy, long price, long quantity) {
+        if (!QuoteFloor.hasQuote(price, quantity)) return OrderRejectReason.ZERO_QUOTE;
         return (isBuy ? bidBook : askBook).addOrder(orderId, userId, price, quantity);
     }
 
@@ -504,7 +514,7 @@ public final class ArrayMatchingEngine implements MatchingEngine {
             long price = orders[i + 2];
             int result = priceRules.validate(price);
             if (result == OrderRejectReason.NONE) {
-                result = book.addOrder(orders[i], orders[i + 1], price, orders[i + 3]);
+                result = addOrderNoMatch(orders[i], orders[i + 1], book == bidBook, price, orders[i + 3]);
             }
             if (result != OrderRejectReason.NONE) {
                 rejected++;

@@ -24,6 +24,7 @@ import re
 import shutil
 import subprocess
 import sys
+import zipfile
 
 ARTIFACT_TYPE = "application/vnd.openexchange.component.v1+json"
 MANIFEST_MEDIA_TYPE = "application/vnd.openexchange.manifest.v1+json"
@@ -155,6 +156,13 @@ def cmd_manifest(a):
         m["moneySchemaVersion"] = a.money_version
         m["moneySchemaSha256"] = a.money_sha256
         m["moneySchemaRef"] = a.money_ref
+    # Dispatch can use these scripts with an older build. Only the staged matching engine can attest its policy.
+    cluster = "match-cluster.jar-linux-all"
+    if a.repo == "match" and cluster in names:
+        marker = "nonzero-fill-quote-v1"
+        with zipfile.ZipFile(os.path.join(files_dir, cluster)) as jar:
+            if jar.namelist().count(marker) == 1 and jar.read(marker) == b"1\n":
+                m["features"] = [marker]
     m["artifacts"] = artifacts
 
     path = os.path.join(files_dir, MANIFEST)

@@ -34,6 +34,27 @@ Wire schemas live in `match-common/src/main/resources/sbe/`:
 
 Schema ids are unique across the repos: `sbe-schema-ids.txt` lists every id in use (the same file in core, match, cluster-tools, gateway and tools), and `SbeSchemaIdRegistryTest` (match-common) fails when an id is listed twice or a schema file here is missing from the list or disagrees with its line. Id 3 is the core money journal; the earlier match settlement journal that also used it is gone (nothing wrote it since the ME journal, schema 4). A new schema takes a free id in that file, in every repo, first.
 
+## Minimum trade value
+
+The engine requires each execution to transfer at least one quote atom. In the eight-decimal fixed-point
+representation the maker price times the executed quantity must be at least 100,000,000 before scaling.
+The check uses the actual quantity after the market buy budget and quantity bounds. The engine never rounds
+the debit up. Every resting quantity, including a displayed slice or a partial maker remainder, must also meet
+the floor at its own price.
+
+If the next execution or its maker remainder would fall below the floor, the sweep stops at that maker.
+The maker keeps its full remaining quantity and queue position. A later taker can still fill it completely.
+A blocked taker cannot post a crossed remainder. Earlier executions stand and the unfilled remainder is
+cancelled with reason `ZERO_QUOTE` (17). A limit or market order with no executions is rejected for that
+reason. An immediate-or-cancel order receives a cancellation even when nothing traded. A fill-or-kill order
+uses the same check in its read-only walk and keeps the `FOK_UNFILLABLE` outcome when it cannot fill.
+An unmarketable replacement below the floor is rejected before the old order is cancelled.
+
+This policy starts with member generation **g4.0** and requires a clean genesis. Earlier members, logs and
+snapshots are incompatible because the same commands can produce different trades and terminal records.
+Order and journal layouts are unchanged. Packages advertise `nonzero-fill-quote-v1` only when the staged
+matching engine jar carries the marker for this policy.
+
 ## Build and test
 
 Requirements: Linux, Java 21, Maven 3.9+.

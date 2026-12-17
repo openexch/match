@@ -139,7 +139,7 @@ public class LaunchModeRemovedTest {
 
     /** The member version this test's members carry is the build's. */
     @Test
-    public void theBuildsMemberVersionIsGenerationThreeLevelZero() {
-        assertEquals(MemberCompat.of(3, 0), MatchMemberCompat.MEMBER_COMPAT);
+    public void theBuildsMemberVersionIsGenerationFourLevelZero() {
+        assertEquals(MemberCompat.of(4, 0), MatchMemberCompat.MEMBER_COMPAT);
     }
 }
