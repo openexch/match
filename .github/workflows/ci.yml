@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
     tags: ['v*']
+  schedule:
+    - cron: '9 1 * * *'
+  workflow_dispatch:
   pull_request:
 
 # PR runs supersede each other: only the latest push to a branch is interesting.
@@ -18,6 +21,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Ordinary PRs test inside compile. Full runs require every downstream test job.
   # ---- build, then tests in parallel ----
   # compile builds every module once (tests skipped) and hands the result to the test jobs: unit runs every test
   # class except the cluster ones, cluster runs the cluster test classes (*ClusterTest, *ProcessTest) split over
@@ -27,8 +31,10 @@ jobs:
   # A failed test job is re-run on its own with "Re-run failed jobs": only the failed shard runs again, against the
   # same compile output. Tests are never retried automatically; a re-run is diagnosis, not a way to turn red green.
   compile:
+    env:
+      QUICK: ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci') && 5 || 20 }}
     permissions:
       contents: read
       packages: read
@@ -86,7 +92,14 @@ jobs:
 
       # install, not package: the test jobs run surefire directly (no lifecycle, so nothing recompiles), and a module
       # resolves its in-repo dependencies (match-common, the parent pom) from the local repository then.
+      - name: Fast unit tests
+        if: env.QUICK == 'true'
+        run: time make test MVN_FLAGS="-B -s .mvn-settings.xml"
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Build every module, tests skipped
+        if: env.QUICK != 'true'
         run: mvn -B -s .mvn-settings.xml clean install -DskipTests
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -95,6 +108,7 @@ jobs:
       # failed shard gets the same bytes, and nothing keyed by a cache key can hand a test job another run's build.
       # Jars stay out: no test reads a module's own jar, and the in-repo dependencies travel as installed artifacts.
       - name: Pack the build for the test jobs
+        if: env.QUICK != 'true'
         run: |
           set -euo pipefail
           tar -czf "$RUNNER_TEMP/build.tgz" --exclude='*/target/*.jar' */target \
@@ -102,6 +116,7 @@ jobs:
           ls -l "$RUNNER_TEMP/build.tgz"
 
       - name: Hand the build to the test jobs
+        if: env.QUICK != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: build-output
@@ -112,7 +127,7 @@ jobs:
 
       # A pull request's image-check job builds the container image from this jar.
       - name: Keep the engine jar for the image check
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'full-ci')
         uses: actions/upload-artifact@v4
         with:
           name: image-jar
@@ -126,7 +141,7 @@ jobs:
       # with the goals the test jobs run. The ls fails the job if that ever stops fetching it, rather than leaving
       # every test job to download it again.
       - name: Warm the Maven repository for the test jobs
-        if: steps.m2.outputs.cache-hit != 'true'
+        if: env.QUICK != 'true' && steps.m2.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           mvn -B -s .mvn-settings.xml dependency:go-offline
@@ -144,13 +159,14 @@ jobs:
         run: rm -rf ~/.m2/repository/com/match
 
       - name: Save the Maven repository
-        if: steps.m2.outputs.cache-hit != 'true'
+        if: env.QUICK != 'true' && steps.m2.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: ~/.m2/repository
           key: ${{ steps.m2.outputs.cache-primary-key }}
 
   unit:
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')
     needs: [compile]
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -216,6 +232,7 @@ jobs:
           retention-days: 7
 
   cluster:
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')
     needs: [compile]
     name: cluster (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-latest
@@ -296,8 +313,13 @@ jobs:
     steps:
       - name: Every test job passed
         env:
+          QUICK: ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci') }}
           RESULTS: ${{ toJSON(needs) }}
         run: |
+          if [ "$QUICK" = true ]; then
+            jq -e '.compile.result == "success" and .unit.result == "skipped" and .cluster.result == "skipped"' <<< "$RESULTS" || exit 1
+            exit 0
+          fi
           echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
           echo "$RESULTS" | jq -e 'all(.[]; .result == "success")' > /dev/null
 
@@ -686,7 +708,7 @@ jobs:
   # builds it for both platforms from the jar its build job made and pushes nothing; the token here can only read.
   image-check:
     needs: [build]
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'full-ci')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:

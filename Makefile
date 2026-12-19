@@ -223,3 +223,15 @@ help:
 	@echo "Testing:"
 	@echo "  make determinism        Fast determinism + snapshot/durability unit suite"
 	@echo "  make update-goldens     Regenerate determinism goldens (after intentional changes)"
+
+.PHONY: test
+test fast:
+	@excludes=$$(mktemp) || exit 1; trap 'rm -f "$$excludes"' EXIT; \
+	  python3 .github/ci/test-shards.py excludes "$$excludes" && \
+	  cat .github/ci/fast.excludes >> "$$excludes" && \
+	  mvn $(MVN_FLAGS) test -Dsurefire.reuseForks=true -Djacoco.skip=true -Dsurefire.excludesFile="$$excludes"
+
+full:
+	mvn $(MVN_FLAGS) test
+
+.PHONY: fast full

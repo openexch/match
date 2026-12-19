@@ -68,7 +68,9 @@ export GITHUB_TOKEN=<token with read:packages>
 mvn -B -s .mvn-settings.xml clean verify
 ```
 
-This is the same command CI runs. Alternatively, install that exact cluster-kit version into `~/.m2` from a cluster-kit checkout and build without `-s .mvn-settings.xml`.
+For the five-minute PR suite use `make test MVN_FLAGS="-B -s .mvn-settings.xml"` or `make fast`. It reuses the JVM within each module and skips cluster and process tests plus the scenarios in `.github/ci/fast.excludes`. Use `make full` for all Maven tests with isolated JVMs. Main, nightly, manual and release runs require all shards. Add `full-ci` before the next PR push to run them there too.
+
+For local dependencies, install that exact cluster-kit version into `~/.m2` from a cluster-kit checkout and build without `-s .mvn-settings.xml`.
 
 Useful targets:
 
