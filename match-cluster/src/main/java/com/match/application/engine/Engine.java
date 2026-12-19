@@ -700,16 +700,21 @@ public class Engine {
         long slots = current.bookCapacity;
         if (EngineConfigState.IMPL_DIRECT.equals(current.impl)) {
             long levels = (next.maxPrice - next.minPrice) / next.tickSize + 1;
-            slots = levels * current.maxOrdersPerLevel;
-            // DirectIndexOrderBook stores four longs per order and four per price level.
-            if (slots > Integer.MAX_VALUE / 4) {
-                throw new IllegalArgumentException("direct book exceeds array limits");
-            }
+            slots = directBookSlots(levels, current.maxOrdersPerLevel);
         }
         if (slots > reservedSlotsPerSide) {
             throw new IllegalArgumentException("insufficient reserved order slots");
         }
         return buildBook(current, next);
+    }
+
+    static long directBookSlots(long levels, long ordersPerLevel) {
+        // Four longs per slot. The pre-touch loop advances an int by 64 even on the last pass.
+        long maxSlots = (Integer.MAX_VALUE - 63L) / 4;
+        if (levels <= 0 || ordersPerLevel <= 0 || levels > maxSlots / ordersPerLevel) {
+            throw new IllegalArgumentException("direct book exceeds array limits");
+        }
+        return levels * ordersPerLevel;
     }
 
     private static MatchingEngine buildBook(EngineConfigState config, EngineConfigState.MarketDef m) {

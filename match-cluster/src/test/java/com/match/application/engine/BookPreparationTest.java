@@ -3,6 +3,7 @@ package com.match.application.engine;
 
 import com.match.application.engine.EngineConfigState.MarketDef;
 import com.match.application.orderbook.MatchingEngine;
+import com.match.application.orderbook.OrderRejectReason;
 import com.match.infrastructure.persistence.SnapshotCodec;
 import org.agrona.ExpandableArrayBuffer;
 import org.junit.Test;
@@ -18,7 +19,7 @@ public class BookPreparationTest {
     private static final MarketDef LIVE = new MarketDef(1, "BTC-USD", ONE, 10 * ONE, ONE);
     private static final MarketDef ETH = new MarketDef(2, "ETH-USD", ONE, 10 * ONE, ONE);
     private static final MarketDef CROSS = new MarketDef(3, "ETH-BTC", ONE, 10 * ONE, ONE);
-    private static final MarketDef NEXT = new MarketDef(4, "ADA-USD", ONE, 10 * ONE, ONE);
+    private static final MarketDef NEXT = new MarketDef(4, "ADA-USD", 2 * ONE, 12 * ONE, 2 * ONE);
 
     private static EngineConfigState config(String impl, long version, MarketDef... markets) {
         return TestEngines.config(version, impl, IMPL_ARRAY.equals(impl) ? 80 : 0,
@@ -49,8 +50,13 @@ public class BookPreparationTest {
             for (Engine engine : new Engine[]{live, restored}) {
                 MatchingEngine old = engine.getEngine(1);
                 EngineConfigState config = engine.getEngineConfig();
-                MatchingEngine next = Engine.prepareBook(config, NEXT, 80);
+                int slots = IMPL_ARRAY.equals(impl) ? 80 : 48; // six direct levels, eight orders per level
+                MatchingEngine next = Engine.prepareBook(config, NEXT, slots);
                 assertEquals(old.getClass(), next.getClass());
+                assertEquals(OrderRejectReason.PRICE_OUT_OF_RANGE, next.validateLimitPrice(ONE));
+                assertEquals(OrderRejectReason.PRICE_OFF_TICK, next.validateLimitPrice(3 * ONE));
+                assertEquals(OrderRejectReason.NONE, next.validateLimitPrice(12 * ONE));
+                assertEquals(OrderRejectReason.PRICE_OUT_OF_RANGE, next.validateLimitPrice(14 * ONE));
                 assertTrue(next.isBidEmpty());
                 assertTrue(next.isAskEmpty());
                 assertNull(engine.getEngine(NEXT.marketId));
@@ -87,7 +93,8 @@ public class BookPreparationTest {
     public void collisionGeometryAndReservationChecksPrecedeAllocation() {
         for (String impl : new String[]{IMPL_ARRAY, IMPL_DIRECT}) {
             EngineConfigState current = config(impl, 1, LIVE);
-            assertThrows(IllegalArgumentException.class, () -> Engine.prepareBook(current, NEXT, 79));
+            int shortByOne = IMPL_ARRAY.equals(impl) ? 79 : 47;
+            assertThrows(IllegalArgumentException.class, () -> Engine.prepareBook(current, NEXT, shortByOne));
             for (MarketDef bad : new MarketDef[]{
                     new MarketDef(1, NEXT.symbol, ONE, 10 * ONE, ONE),
                     new MarketDef(2, LIVE.symbol, ONE, 10 * ONE, ONE),
@@ -96,8 +103,8 @@ public class BookPreparationTest {
                 assertThrows(IllegalArgumentException.class, () -> Engine.prepareBook(current, bad, 80));
             }
         }
-        var huge = new MarketDef(2, NEXT.symbol, 1, 100_000_000, 1);
-        assertThrows(IllegalArgumentException.class, () ->
-                Engine.prepareBook(config(IMPL_DIRECT, 1, LIVE), huge, Integer.MAX_VALUE));
+        assertEquals(536_870_896L, Engine.directBookSlots(67_108_862, 8));
+        assertThrows(IllegalArgumentException.class, () -> Engine.directBookSlots(67_108_863, 8));
+        assertThrows(IllegalArgumentException.class, () -> Engine.directBookSlots(100_000_000, 8));
     }
 }
