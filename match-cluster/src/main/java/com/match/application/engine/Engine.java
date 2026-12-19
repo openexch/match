@@ -262,12 +262,10 @@ public class Engine {
             }
             return journalRejectionV2(c, timestamp, com.match.domain.commands.DurableCommandOutcome.CONFLICT);
         }
-        // B4: capacity.
-        if (ledger.size() >= ledger.capacity()) {
-            capacityCount = capacityCount + 1;
-            return journalRejectionV2(c, timestamp, com.match.domain.commands.DurableCommandOutcome.CAPACITY);
-        }
-        // B5 / B6 / B7: recorded.
+        // Resolve the command before capacity admission. UNKNOWN_MARKET, UNKNOWN_LEG and WRONG_OWNER
+        // are cheap for a forwarder to manufacture, so they may consume at most the lower half of C.
+        // Retained copies still have normal durable duplicate semantics; once the high-water mark is
+        // reached, CAPACITY is unrecorded and the upper half remains available to resolved commands.
         final MatchingEngine engine = engines.get(c.marketId());
         int reject = 0;
         if (engine == null) {
@@ -275,6 +273,12 @@ public class Engine {
         } else if (c.kind() != CMD_CREATE) {
             reject = derivedOwnership(engine, c);
         }
+        if ((reject != 0 && ledger.size() >= ledger.rejectionRetentionLimit())
+                || ledger.size() >= ledger.capacity()) {
+            capacityCount = capacityCount + 1;
+            return journalRejectionV2(c, timestamp, com.match.domain.commands.DurableCommandOutcome.CAPACITY);
+        }
+        // B5 / B6 / B7: recorded.
         if (reject != 0) {
             outcome.set(c, currentLogPosition, timestamp, 0L, -1, 0, false, reject);
         } else {
