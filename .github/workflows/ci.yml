@@ -104,7 +104,7 @@ jobs:
           ls -l "$RUNNER_TEMP/build.tgz"
 
       - name: Hand the build to the test jobs
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: build-output
           path: ${{ runner.temp }}/build.tgz
@@ -115,7 +115,7 @@ jobs:
       # A pull request's image-check job builds the container image from this jar.
       - name: Keep the engine jar for the image check
         if: github.event_name == 'pull_request'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: image-jar
           path: match-cluster/target/match-cluster.jar
@@ -208,7 +208,7 @@ jobs:
 
       - name: Keep the test reports
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: test-reports-unit-attempt-${{ github.run_attempt }}
           path: |
@@ -278,7 +278,7 @@ jobs:
 
       - name: Keep the test reports
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: test-reports-cluster-${{ matrix.shard }}-of-${{ strategy.job-total }}-attempt-${{ github.run_attempt }}
           path: |
@@ -518,7 +518,7 @@ jobs:
 
       - name: Keep the published engine jar for the image job
         if: steps.dest.outcome == 'success'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: image-jar
           path: match-cluster/target/match-cluster.jar
