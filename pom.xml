@@ -27,6 +27,7 @@
     </modules>
 
     <properties>
+        <surefire.reuseForks>false</surefire.reuseForks>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <maven.compiler.source>21</maven.compiler.source>
         <maven.compiler.target>21</maven.compiler.target>
@@ -162,7 +163,7 @@
                              single forked JVM across all classes in a module OOMs on smaller CI runners.
                              Use a fresh JVM per test class (releases media-driver/heap between classes)
                              with a deterministic heap so results don't depend on the runner's RAM. -->
-                        <reuseForks>false</reuseForks>
+                        <reuseForks>${surefire.reuseForks}</reuseForks>
                         <argLine>
                             ${argLine}
                             -Xmx2g
