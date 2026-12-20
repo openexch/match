@@ -1,0 +1,21 @@
+# Additional PR exclusions. Full CI runs these in its unit job.
+**/*IntegrationTest.java
+**/*FuzzTest.java
+**/*DrillTest.java
+**/JournalWriterReconnectTest.java
+**/MeRestoredEgressTest.java
+**/MeArchiveDurabilityBootTest.java
+**/MeFlushTimerSurvivesFailoverTest.java
+**/MeSnapshotStateReplicaTest.java
+**/FreshClusterFromConfigOnlyTest.java
+**/EmbeddedFreshClusterConfigTest.java
+**/NodeEndpointCapabilitiesServiceTest.java
+**/SnapshotChunkingTransportTest.java
+**/NodeEndpointBuildIdentityTest.java
+**/ZeroAlloc*Test.java
+**/EngineHeapFootprintTest.java
+**/LegIndexInvariantTest.java
+**/MeHostRestartJournalKindsTest.java
+**/LaunchModeRemovedTest.java
+# Holds three full engines at once. Full CI gives it an isolated JVM.
+**/CrossImplSnapshotTest.java
