@@ -2,7 +2,7 @@
 # passed on the very commit being packaged. The tests are not run again here: the gate is the green CI run of that sha.
 #
 #   A manual dispatch or a packaging pull request only tests a local OCI layout.
-#   A release requires an annotated vX.Y.Z tag on a commit with a successful main push run.
+#   A release requires an annotated vX.Y.Z or vX.Y.Z-rc.N tag on a commit with a successful main push run.
 #   Release (v* tag, automatic): when the CI run of the tag push completes green, a GitHub Release with every file and
 #      SHA256SUMS and manifest.json uploaded last, and the same files on GHCR under the tag's sha.
 #
@@ -95,7 +95,7 @@ jobs:
           PUSH_GHCR=false; RELEASE=false; TAG=""; VERSION=""
           case "$EVENT" in
             workflow_run)
-              # A release. A tag that is not vX.Y.Z is refused by the manifest step (package.py).
+              # A release. A tag that is not vX.Y.Z or vX.Y.Z-rc.N is refused by the manifest step (package.py).
               [ "${WR_CONCLUSION}" = "success" ] || refuse "the CI run ${WR_ID} of ${WR_BRANCH} concluded '${WR_CONCLUSION}'; no release"
               TAG="${WR_BRANCH}"; SHA="${WR_SHA}"; RUN="${WR_ID}"
               bash .github/scripts/release-gate.sh "refs/tags/$TAG" "$SHA"
@@ -421,7 +421,11 @@ jobs:
             exit 1
           fi
           bash .github/scripts/release-gate.sh "refs/tags/$TAG" "$SOURCE_SHA"
-          gh release create "${TAG}" --repo "${GITHUB_REPOSITORY}" --verify-tag --title "${TAG}" \
+          flags=()
+          if [[ "$TAG" == *-rc.* ]]; then
+            flags=(--prerelease --latest=false)
+          fi
+          gh release create "${TAG}" "${flags[@]}" --repo "${GITHUB_REPOSITORY}" --verify-tag --title "${TAG}" \
             --notes "Built from ${SOURCE_SHA} for linux/amd64 and linux/arm64. manifest.json lists every file with its sha256, size and architecture; SHA256SUMS carries the same checksums."
           FILES=$(jq -r '.artifacts[].name' dl/pkg/files/manifest.json)
           for f in ${FILES}; do
