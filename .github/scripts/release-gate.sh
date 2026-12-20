@@ -4,7 +4,7 @@ set -euo pipefail
 ref=$1 sha=$2
 refuse() { echo "::error::$*" >&2; exit 1; }
 number='(0|[1-9][0-9]*)'
-[[ $ref =~ ^refs/tags/v$number\.$number\.$number$ ]] || refuse "expected refs/tags/vX.Y.Z"
+[[ $ref =~ ^refs/tags/v$number\.$number\.$number(-rc\.[1-9][0-9]*)?$ ]] || refuse "expected refs/tags/vX.Y.Z or vX.Y.Z-rc.N"
 [[ $sha =~ ^[0-9a-f]{40}$ ]] || refuse "expected a full commit sha"
 repo="repos/$GITHUB_REPOSITORY"
 tag=${ref#refs/tags/}
