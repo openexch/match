@@ -68,7 +68,7 @@ public final class TestAuth {
     }
 
     public static CredentialsSupplier credentials(final ClusterSessionClass c) {
-        return credentialsOf(c).supplier();
+        return credentialsOf(c).sessionSupplier();
     }
 
     /** The second GATEWAY key (id 3), which is not a journal reader. */
@@ -83,12 +83,12 @@ public final class TestAuth {
 
     /** The FORWARDER key with a wrong secret. */
     public static CredentialsSupplier wrongSecret() {
-        return new ClusterCredentials(ClusterSessionClass.FORWARDER, 2, HexFormat.of().parseHex("ee".repeat(32))).supplier();
+        return new ClusterCredentials(ClusterSessionClass.FORWARDER, 2, HexFormat.of().parseHex("ee".repeat(32))).sessionSupplier();
     }
 
     /** The FORWARDER key presented as ADMIN. */
     public static CredentialsSupplier classMismatch() {
-        return new ClusterCredentials(ClusterSessionClass.ADMIN, 2, HexFormat.of().parseHex(SECRET_FORWARDER)).supplier();
+        return new ClusterCredentials(ClusterSessionClass.ADMIN, 2, HexFormat.of().parseHex(SECRET_FORWARDER)).sessionSupplier();
     }
 
     /** The principal the ME authenticator mints for the test key of class {@code c}. */

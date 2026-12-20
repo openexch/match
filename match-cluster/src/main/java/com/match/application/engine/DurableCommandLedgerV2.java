@@ -113,6 +113,15 @@ public final class DurableCommandLedgerV2 {
         return capacity;
     }
 
+    /**
+     * The total-size high-water mark for retaining business-level rejections. At least half of C
+     * remains available to commands that resolve to a configured market and, for CANCEL / UPDATE,
+     * a live owned leg. A capacity of one retains no such rejection.
+     */
+    public int rejectionRetentionLimit() {
+        return capacity / 2;
+    }
+
     /** Inflight entry count (record 3/4 {@code ledgerSize}). */
     public int size() {
         return size;

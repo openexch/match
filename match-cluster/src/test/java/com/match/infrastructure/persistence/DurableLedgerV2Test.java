@@ -387,6 +387,32 @@ public class DurableLedgerV2Test {
     }
 
     @Test
+    public void cheapBusinessRejectionsLeaveCapacityForResolvedCommands() {
+        try (Run r = fresh(6)) {
+            final long ownedLeg = appliedOrderId(r.send(create(520, 0, 100, 0, 58_999, 1)));
+            assertEquals(0, only4(r.send(releaseFrame(1, upTo(520, 0)))).ledgerSize());
+
+            final byte[] retained = createOn(2, 521, 0, 100, 0, 59_000, 1);
+            assertEquals(DurableCommandOutcome.UNKNOWN_MARKET, only3(r.send(retained)).result());
+            assertEquals(DurableCommandOutcome.UNKNOWN_LEG,
+                    only3(r.send(cancel(522, 0, 100, 777))).result());
+            assertEquals(DurableCommandOutcome.WRONG_OWNER,
+                    only3(r.send(cancel(523, 0, 999, ownedLeg))).result());
+            assertEquals("retained rejection high-water", 3, DurableLedgerProbe.ledgerSize(r.engine()));
+
+            assertEquals("another cheap rejection consumes no protected slot", DurableCommandOutcome.CAPACITY,
+                    only3(r.send(cancel(524, 0, 100, 778))).result());
+            assertEquals(3, DurableLedgerProbe.ledgerSize(r.engine()));
+            assertTrue("a retained rejection still suppresses an equal retry", r.send(retained).isEmpty());
+
+            appliedOrderId(r.send(create(525, 0, 100, 0, 59_001, 1)));
+            assertEquals("resolved CREATE uses protected capacity", 4, DurableLedgerProbe.ledgerSize(r.engine()));
+            assertEquals(DurableCommandOutcome.APPLIED, only3(r.send(cancel(520, 0, 100, ownedLeg))).result());
+            assertEquals("owned CANCEL uses protected capacity", 5, DurableLedgerProbe.ledgerSize(r.engine()));
+        }
+    }
+
+    @Test
     public void createIdReleasedWhileLegRestsStillAllowsOwnerCancel() {
         final long h = 514;
         try (Run r = fresh(1_000)) {
@@ -620,13 +646,16 @@ public class DurableLedgerV2Test {
         }
 
         /** -1 suppressed, else the result (record 3). Mutates the inflight set for recorded ones. */
-        int decide(long h, long l, byte[] frame) {
+        int decide(long h, long l, byte[] frame, boolean businessRejection) {
             if (covered(h, l)) {
                 return RELEASED;
             }
             final Map<Long, byte[]> ids = inflight.get(h);
             if (ids != null && ids.containsKey(l)) {
                 return java.util.Arrays.equals(ids.get(l), frame) ? -1 : DurableCommandOutcome.CONFLICT;
+            }
+            if (businessRejection && size >= capacity / 2) {
+                return DurableCommandOutcome.CAPACITY;
             }
             if (size >= capacity) {
                 return DurableCommandOutcome.CAPACITY;
@@ -761,7 +790,8 @@ public class DurableLedgerV2Test {
                 b, 0, new com.match.infrastructure.generated.MessageHeaderDecoder());
         final long h = d.commandIdHigh(), l = d.commandIdLow(), oldLeg = d.oldOrderId();
         final int kind = d.commandKind();
-        final int decision = m.decide(h, l, frame);
+        final boolean legRests = kind == CANCEL && m.legs.getOrDefault(h, Set.of()).contains(oldLeg);
+        final int decision = m.decide(h, l, frame, kind == CANCEL && !legRests);
         final List<byte[]> f = r.send(frame);
         if (decision == -1) {
             assertTrue("suppressed duplicate journals nothing", f.isEmpty());
@@ -774,7 +804,6 @@ public class DurableLedgerV2Test {
         }
         // Recorded: a CREATE rests (bids never cross); a CANCEL by the owner applies while its leg
         // rests and is UNKNOWN_LEG once it is gone (a late retry of a CAPACITY-refused cancel).
-        final boolean legRests = kind == CANCEL && m.legs.getOrDefault(h, Set.of()).contains(oldLeg);
         if (kind == CANCEL && !legRests) {
             assertEquals("recorded cancel of a gone leg (" + h + ", " + l + ")", DurableCommandOutcome.UNKNOWN_LEG, o.result());
             return f;

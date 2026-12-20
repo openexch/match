@@ -1,0 +1,33 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# Reserve one physical core for HTTP in the Maven test process tree.
+set -eu
+if [ -n "${NODE_HTTP_CPU_SET:-}" ]; then
+    exec mvn "$@"
+fi
+
+allowed=$(awk '/^Cpus_allowed_list:/ {print $2}' /proc/self/status)
+first=${allowed%%[,-]*}
+siblings=$(cat "/sys/devices/system/cpu/cpu$first/topology/thread_siblings_list")
+remaining=$(awk -v allowed="$allowed" -v siblings="$siblings" '
+    function expand(list, set, n, ranges, i, pair, cpu) {
+        n = split(list, ranges, ",")
+        for (i = 1; i <= n; i++) {
+            if (split(ranges[i], pair, "-") == 1) pair[2] = pair[1]
+            for (cpu = pair[1]; cpu <= pair[2]; cpu++) set[cpu] = 1
+        }
+    }
+    BEGIN {
+        expand(allowed, available)
+        expand(siblings, reserved)
+        for (cpu in available) if (!(cpu in reserved)) {
+            printf "%s%s", sep, cpu
+            sep = ","
+        }
+    }')
+if [ -z "$remaining" ]; then
+    echo "NodeEndpoint tests require at least two physical CPU cores" >&2
+    exit 1
+fi
+export NODE_HTTP_CPU_SET="$first"
+exec /usr/bin/taskset -c "$remaining" mvn "$@"
