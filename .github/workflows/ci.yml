@@ -199,7 +199,7 @@ jobs:
         run: |
           set -euo pipefail
           .github/ci/test-shards.py excludes "$RUNNER_TEMP/unit.excludes"
-          mvn -B -s .mvn-settings.xml --fail-at-end \
+          ./test-mvn -B -s .mvn-settings.xml --fail-at-end \
             org.jacoco:jacoco-maven-plugin:prepare-agent \
             org.apache.maven.plugins:maven-surefire-plugin:test \
             -Dsurefire.excludesFile="$RUNNER_TEMP/unit.excludes"
@@ -269,7 +269,7 @@ jobs:
           set -euo pipefail
           .github/ci/test-shards.py plan ${{ strategy.job-total }}
           .github/ci/test-shards.py shard ${{ matrix.shard }} ${{ strategy.job-total }} "$RUNNER_TEMP/shard.includes"
-          mvn -B -s .mvn-settings.xml --fail-at-end \
+          ./test-mvn -B -s .mvn-settings.xml --fail-at-end \
             org.jacoco:jacoco-maven-plugin:prepare-agent \
             org.apache.maven.plugins:maven-surefire-plugin:test \
             -Dsurefire.includesFile="$RUNNER_TEMP/shard.includes"

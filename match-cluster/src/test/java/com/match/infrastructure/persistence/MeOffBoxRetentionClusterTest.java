@@ -404,7 +404,7 @@ public class MeOffBoxRetentionClusterTest {
             final long rejected = leaderArchive.rejectedSessionCount();
             for (final io.aeron.security.CredentialsSupplier refused : new io.aeron.security.CredentialsSupplier[] {
                 new io.aeron.security.NullCredentialsSupplier(),
-                TestAuth.credentials(com.openexchange.cluster.auth.ClusterSessionClass.GATEWAY)}) {
+                TestAuth.credentialsOf(com.openexchange.cluster.auth.ClusterSessionClass.GATEWAY).supplier()}) {
                 try (io.aeron.archive.client.AeronArchive ignored = io.aeron.archive.client.AeronArchive.connect(
                         com.openexchange.cluster.LogExtent.remoteContext(null, follower.driverDir(), leaderEndpoint,
                                 host, 5_000, refused, t -> { }))) {
