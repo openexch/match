@@ -208,7 +208,7 @@ public class ArchiveAuthorityTest {
     }
 
     private static CredentialsSupplier creds(final ClusterSessionClass c) {
-        return TestAuth.credentials(c);
+        return TestAuth.credentialsOf(c).supplier();
     }
 
     @Test
