@@ -666,15 +666,67 @@ public class Engine {
      */
     public static Int2ObjectHashMap<MatchingEngine> buildEngines(EngineConfigState config) {
         final Int2ObjectHashMap<MatchingEngine> built = new Int2ObjectHashMap<>();
-        final boolean array = EngineConfigState.IMPL_ARRAY.equals(config.impl);
         for (EngineConfigState.MarketDef m : config.markets) {
-            built.put(m.marketId, array
-                    ? new ArrayMatchingEngine(m.minPrice, m.maxPrice, m.tickSize,
-                            (int) config.bookCapacity, (int) config.maxMatchesPerOrder)
-                    : new DirectMatchingEngine(m.minPrice, m.maxPrice, m.tickSize,
-                            (int) config.maxMatchesPerOrder, (int) config.maxOrdersPerLevel));
+            built.put(m.marketId, buildBook(config, m));
         }
         return built;
+    }
+
+    /**
+     * Build just the proposed book, outside the engine thread, from the captured creation values.
+     * The caller budgets the order slots per side before construction. This is a detached allocation,
+     * never a route or an EngineConfig decision. A future install must recheck the captured revision.
+     */
+    static MatchingEngine prepareBook(EngineConfigState current, EngineConfigState.MarketDef next,
+                                      int reservedSlotsPerSide) {
+        if (current == null || next == null || current.markets.length == 0 || reservedSlotsPerSide <= 0) {
+            throw new IllegalArgumentException("missing configuration, market or reservation");
+        }
+        if (next.marketId <= current.markets[current.markets.length - 1].marketId) {
+            throw new IllegalArgumentException("market ID must follow the installed IDs");
+        }
+        for (EngineConfigState.MarketDef live : current.markets) {
+            if (live.symbol.equals(next.symbol)) {
+                throw new IllegalArgumentException("market symbol already exists");
+            }
+        }
+        EngineConfigState candidate = EngineConfigState.of(current.configVersion, current.impl,
+                current.bookCapacity, current.maxMatchesPerOrder, current.maxOrdersPerLevel,
+                new EngineConfigState.MarketDef[]{next}, current.behaviorVersion,
+                current.commandLedgerCapacity, current.genesisId, current.maxWireVersion);
+        String invalid = candidate.invalidReason();
+        if (invalid != null) {
+            throw new IllegalArgumentException(invalid);
+        }
+        if (next.minPrice % next.tickSize != 0 || next.maxPrice % next.tickSize != 0) {
+            throw new IllegalArgumentException("price bounds must be on the tick grid");
+        }
+        long slots = current.bookCapacity;
+        if (EngineConfigState.IMPL_DIRECT.equals(current.impl)) {
+            long levels = (next.maxPrice - next.minPrice) / next.tickSize + 1;
+            slots = directBookSlots(levels, current.maxOrdersPerLevel);
+        }
+        if (slots > reservedSlotsPerSide) {
+            throw new IllegalArgumentException("insufficient reserved order slots");
+        }
+        return buildBook(current, next);
+    }
+
+    static long directBookSlots(long levels, long ordersPerLevel) {
+        // Four longs per slot. The pre-touch loop advances an int by 64 even on the last pass.
+        long maxSlots = (Integer.MAX_VALUE - 63L) / 4;
+        if (levels <= 0 || ordersPerLevel <= 0 || levels > maxSlots / ordersPerLevel) {
+            throw new IllegalArgumentException("direct book exceeds array limits");
+        }
+        return levels * ordersPerLevel;
+    }
+
+    private static MatchingEngine buildBook(EngineConfigState config, EngineConfigState.MarketDef m) {
+        return EngineConfigState.IMPL_ARRAY.equals(config.impl)
+                ? new ArrayMatchingEngine(m.minPrice, m.maxPrice, m.tickSize,
+                        (int) config.bookCapacity, (int) config.maxMatchesPerOrder)
+                : new DirectMatchingEngine(m.minPrice, m.maxPrice, m.tickSize,
+                        (int) config.maxMatchesPerOrder, (int) config.maxOrdersPerLevel);
     }
 
     /**
