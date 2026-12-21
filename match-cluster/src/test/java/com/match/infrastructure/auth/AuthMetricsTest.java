@@ -13,7 +13,9 @@ public class AuthMetricsTest {
 
     @Test
     public void rendersTheThreeSeriesFromTheLiveCounters() {
-        final ClusterAuthenticator authenticator = new ClusterAuthenticator(AuthKeyTable.empty(MatchAuth.POLICY));
+        final ClusterAuthenticator authenticator = ClusterAuthenticator.forSessions(
+                AuthKeyTable.empty(MatchAuth.POLICY), ClusterAuthenticator.DEFAULT_MAX_PENDING,
+                () -> ClusterAuthenticator.DEFAULT_BACKUP_REQUEST_WINDOW_MS);
         final AuthMetrics metrics = new AuthMetrics(authenticator, MatchAuth.authorisationService());
 
         final String before = metrics.render();

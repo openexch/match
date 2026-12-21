@@ -195,11 +195,12 @@ limit; Aeron's replication and the backup agent send `StopReplay` without waitin
 changes nothing for them. Any other credential, class or secret is rejected at connect.
 
 Remote readers send a six-byte hello containing the protocol version, class and key ID. They answer a fresh
-Archive challenge with HMAC-SHA256. Archive and ordinary cluster sessions use separate proof domains.
+Archive challenge with HMAC-SHA256. Archive sessions, ordinary cluster sessions and the backup agent's consensus
+queries use separate proof domains: a proof for one never answers another, and no secret is sent.
 Deploy members, archive clients, backup binaries and bundle tools together. Older static Archive credentials
-are rejected. Rotate the keys when upgrading. Archive traffic remains unencrypted. The backup agent's
-consensus query still sends its reusable REPLICA credential, which also grants Archive access. Isolate this
-path on the private network.
+are rejected, and members and a backup agent of different releases cannot complete a backup query with each other:
+replace them together. Rotate the keys when upgrading. Archive traffic remains unencrypted: keep it on the private
+network.
 
 Operator tools that purge or migrate
 through the archive control protocol from outside the member are refused; the member's own pruner and journal

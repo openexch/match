@@ -192,20 +192,26 @@ public class ClusterBackupApp {
     }
 
     /**
-     * The backup's ClusterBackup context, the one place it is built (main and the backup-authority cluster
-     * test use it). {@code credentials} are presented with every BackupQuery and to the member's archive: the ME's authenticator judges
-     * them and its class table lets REPLICA query, nobody else.
-     */
-    /**
      * The client context the backup's own archive replicates snapshots with: a session on the member's archive,
      * which admits the backup as a REPLICA reader (replay and catalog reads only).
      */
     static AeronArchive.Context replicationClientContext(
         final com.openexchange.cluster.auth.ClusterCredentials credentials) {
-        return new AeronArchive.Context().credentialsSupplier(credentials == null
-            ? new io.aeron.security.NullCredentialsSupplier() : credentials.archiveSupplier());
+        return new AeronArchive.Context().credentialsSupplier(requireCredentials(credentials).archiveSupplier());
     }
 
+    /** The REPLICA key every session of the backup proves: there is no backup without one. */
+    private static com.openexchange.cluster.auth.ClusterCredentials requireCredentials(
+        final com.openexchange.cluster.auth.ClusterCredentials credentials) {
+        return java.util.Objects.requireNonNull(credentials, com.match.infrastructure.auth.MatchAuth.POLICY.credentialEnv()
+            + " is required: the members admit no backup without a REPLICA key");
+    }
+
+    /**
+     * The backup's ClusterBackup context, the one place it is built (main and the backup-authority cluster
+     * test use it). {@code credentials} (required) prove their key to the member with every BackupQuery and to the
+     * member's archive: the ME's authenticator judges them and its class table lets REPLICA query, nobody else.
+     */
     static ClusterBackup.Context backupContext(
         final String aeronDirName,
         final File baseDir,
@@ -218,13 +224,13 @@ public class ClusterBackupApp {
         final String catchupChannel,
         final ClusterBackupEventsListener eventsListener,
         final com.openexchange.cluster.auth.ClusterCredentials credentials) {
+        requireCredentials(credentials);
         return new ClusterBackup.Context()
             .aeronDirectoryName(aeronDirName)
             .clusterDirectoryName(new File(baseDir, ClusterConfig.CLUSTER_SUB_DIR).getAbsolutePath())
             .archiveContext(localArchiveContext)
             // the member's archive admits the backup as a REPLICA reader (replay and catalog reads only)
-            .clusterArchiveContext(clusterArchiveContext.credentialsSupplier(credentials == null
-                ? new io.aeron.security.NullCredentialsSupplier() : credentials.archiveSupplier()))
+            .clusterArchiveContext(clusterArchiveContext.credentialsSupplier(credentials.archiveSupplier()))
             .clusterBackupIntervalNs(backupIntervalNs)
             .clusterConsensusEndpoints(clusterConsensusEndpoints)
             .consensusChannel(consensusChannel)
@@ -232,8 +238,8 @@ public class ClusterBackupApp {
             .catchupChannel(catchupChannel)
             .sourceType(ClusterBackup.SourceType.LEADER)
             .eventsListener(eventsListener)
-            .credentialsSupplier(credentials == null ? new io.aeron.security.NullCredentialsSupplier()
-                : credentials.supplier())
+            // every BackupQuery answers the member's challenge; the secret itself is never sent
+            .credentialsSupplier(credentials.backupSupplier())
             .deleteDirOnStart(true);
     }
 
