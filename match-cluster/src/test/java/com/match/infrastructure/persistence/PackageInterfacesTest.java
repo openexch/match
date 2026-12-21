@@ -46,10 +46,23 @@ public class PackageInterfacesTest {
         return Integer.parseInt(root.getAttribute("version"));
     }
 
-    private static Object kitChallenge(final String field) throws Exception {
-        final Field f = Class.forName("com.openexchange.cluster.auth.SessionChallenge").getDeclaredField(field);
+    private static Object kitChallengeVersion() throws Exception {
+        final Field f = Class.forName("com.openexchange.cluster.auth.SessionChallenge").getDeclaredField("VERSION");
         f.setAccessible(true);
         return f.get(null);
+    }
+
+    /** The first eight bytes of the kit's challenge for one kind of session. */
+    private static String kitChallengeDomain(final String name) throws Exception {
+        final Class<?> domain = Class.forName("com.openexchange.cluster.auth.SessionChallenge$Domain");
+        for (final Object d : domain.getEnumConstants()) {
+            if (((Enum<?>) d).name().equals(name)) {
+                final Field f = domain.getDeclaredField("bytes");
+                f.setAccessible(true);
+                return new String((byte[]) f.get(d), StandardCharsets.US_ASCII);
+            }
+        }
+        throw new AssertionError("the kit has no challenge domain " + name);
     }
 
     @Test
@@ -72,9 +85,10 @@ public class PackageInterfacesTest {
     @Test
     public void clusterAuthIsTheChallengeVersionOfTheKitThisJarCarries() throws Exception {
         final int v = PackageInterfaces.CLUSTER_AUTH;
-        assertEquals("the kit's challenge version moved: raise CLUSTER_AUTH with it", (byte) v, kitChallenge("VERSION"));
-        assertArrayEquals(("OE-AUTH" + v).getBytes(StandardCharsets.US_ASCII), (byte[]) kitChallenge("DOMAIN"));
-        assertArrayEquals(("OE-ARCH" + v).getBytes(StandardCharsets.US_ASCII), (byte[]) kitChallenge("ARCHIVE"));
+        assertEquals("the kit's challenge version moved: raise CLUSTER_AUTH with it", (byte) v, kitChallengeVersion());
+        assertEquals("OE-AUTH" + v, kitChallengeDomain("SESSION"));
+        assertEquals("OE-ARCH" + v, kitChallengeDomain("ARCHIVE"));
+        assertEquals("OE-BKUP" + v, kitChallengeDomain("BACKUP"));
     }
 
     @Test
