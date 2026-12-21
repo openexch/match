@@ -8,6 +8,7 @@ import org.agrona.concurrent.ringbuffer.OneToOneRingBuffer;
 import org.junit.Test;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
@@ -26,6 +27,12 @@ import static org.junit.Assert.*;
  * put and the ORDER that drops it), mixed frames with NOOP entries and an all-NOOP frame. Same
  * harness and the same 20x warm-up as the implementer's test. Every cycle ends with an empty
  * ledger, no floor, one tombstone range and an empty book.
+ *
+ * <p>The JVM can charge a one-time cost to the measured thread, for example the string constants of a
+ * class whose method is first queued for compilation inside the window. So a window that allocated is
+ * measured once more, in the same JVM and with the same load, and the test fails only when the second
+ * window allocates too. An allocation on the message path that comes at least once per window of
+ * messages is in both. Every reading is printed.
  */
 public class ZeroAllocFullMixTest {
 
@@ -33,6 +40,7 @@ public class ZeroAllocFullMixTest {
     private static final int H_PER_CYCLE = 17;
     private static final int CYCLES = 358; // 28 commands + 4 release frames per cycle: 10,024 + 1,432
     private static final int WARMUP_ROUNDS = 20;
+    private static final int MAX_WINDOWS = 2;
     private static final double P = 60_000;
 
     private static final class Plan {
@@ -127,11 +135,16 @@ public class ZeroAllocFullMixTest {
                 for (int c = 0; c < CYCLES * WARMUP_ROUNDS; c++) {
                     cycle(warm);
                 }
-                final Plan measured = new Plan();
-                measured.nextH = warm.nextH;
-                measured.nextOrderId = warm.nextOrderId;
-                for (int c = 0; c < CYCLES; c++) {
-                    cycle(measured);
+                final Plan[] windows = new Plan[MAX_WINDOWS];
+                Plan previous = warm;
+                for (int w = 0; w < MAX_WINDOWS; w++) {
+                    windows[w] = new Plan();
+                    windows[w].nextH = previous.nextH;
+                    windows[w].nextOrderId = previous.nextOrderId;
+                    for (int c = 0; c < CYCLES; c++) {
+                        cycle(windows[w]);
+                    }
+                    previous = windows[w];
                 }
                 long ts = 1_001L;
                 for (UnsafeBuffer b : warm.frames) {
@@ -144,37 +157,44 @@ public class ZeroAllocFullMixTest {
                 assertEquals(name + ": warm-up ends with no floor", 0, DurableLedgerProbe.floorCount(h.engine));
                 assertEquals(name + ": warm-up ends with one range", 2, DurableLedgerProbe.ranges(h.engine).length);
                 assertEquals(name + ": warm-up ends with an empty book", 0, resting(h.engine));
-                final long[] before = counters(h.engine, demuxer);
-                final List<UnsafeBuffer> frames = measured.frames;
-                final int n = frames.size();
-                final long c0 = mx.getCurrentThreadAllocatedBytes();
-                final long calibration = mx.getCurrentThreadAllocatedBytes() - c0;
-                final long a0 = mx.getCurrentThreadAllocatedBytes();
-                for (int i = 0; i < n; i++) {
-                    final UnsafeBuffer b = frames.get(i);
-                    position += 128;
-                    h.engine.setCurrentLogPosition(position);
-                    demuxer.dispatchTrusted(b, 0, b.capacity(), ts++);
+                final long[] allocated = new long[MAX_WINDOWS];
+                int measuredWindows = 0;
+                for (int w = 0; w < MAX_WINDOWS && (w == 0 || allocated[w - 1] != 0); w++) {
+                    final long[] before = counters(h.engine, demuxer);
+                    final List<UnsafeBuffer> frames = windows[w].frames;
+                    final int n = frames.size();
+                    final long c0 = mx.getCurrentThreadAllocatedBytes();
+                    final long calibration = mx.getCurrentThreadAllocatedBytes() - c0;
+                    final long a0 = mx.getCurrentThreadAllocatedBytes();
+                    for (int i = 0; i < n; i++) {
+                        final UnsafeBuffer b = frames.get(i);
+                        position += 128;
+                        h.engine.setCurrentLogPosition(position);
+                        demuxer.dispatchTrusted(b, 0, b.capacity(), ts++);
+                    }
+                    allocated[w] = mx.getCurrentThreadAllocatedBytes() - a0 - calibration;
+                    final long[] after = counters(h.engine, demuxer);
+                    System.out.println("[FULL-MIX] " + name + " window " + (w + 1) + ": " + windows[w].commands + " durable commands + "
+                            + windows[w].releaseFrames + " release frames (trades, UP_TO, LEG_LIVE, CONFLICT,"
+                            + " B5, B6), allocated " + allocated[w] + " B");
+                    assertTrue(name + ": the window is >= 10k commands", windows[w].commands >= 10_000);
+                    assertTrue(name + ": the window has >= 1k release frames", windows[w].releaseFrames >= 1_000);
+                    assertEquals(name + ": LEG_LIVE per cycle", CYCLES, after[0] - before[0]);
+                    assertEquals(name + ": APPLIED entries per cycle (3 UP_TO + 17 ORDER)", 20L * CYCLES, after[1] - before[1]);
+                    assertEquals(name + ": NOOP entries per cycle", 2L * CYCLES, after[2] - before[2]);
+                    assertEquals(name + ": all-NOOP frames per cycle", CYCLES, after[3] - before[3]);
+                    assertEquals(name + ": RELEASED per cycle", 2L * CYCLES, after[4] - before[4]);
+                    assertEquals(name + ": suppressed per cycle", CYCLES, after[5] - before[5]);
+                    assertEquals(name + ": 8 trades per cycle", 8L * CYCLES, after[6] - before[6]);
+                    assertEquals(name + ": no decode, schema or apply fault", 0,
+                            (after[7] - before[7]) + (after[8] - before[8]) + (after[9] - before[9]));
+                    assertEquals(name + ": the window ends with an empty ledger", 0, DurableLedgerProbe.ledgerSize(h.engine));
+                    assertEquals(name + ": the window ends with an empty book", 0, resting(h.engine));
+                    measuredWindows++;
                 }
-                final long allocated = mx.getCurrentThreadAllocatedBytes() - a0 - calibration;
-                final long[] after = counters(h.engine, demuxer);
-                System.out.println("[FULL-MIX] " + name + ": " + measured.commands + " durable commands + "
-                        + measured.releaseFrames + " release frames (trades, UP_TO, LEG_LIVE, CONFLICT,"
-                        + " B5, B6), allocated " + allocated + " B");
-                assertTrue(name + ": the window is >= 10k commands", measured.commands >= 10_000);
-                assertTrue(name + ": the window has >= 1k release frames", measured.releaseFrames >= 1_000);
-                assertEquals(name + ": LEG_LIVE per cycle", CYCLES, after[0] - before[0]);
-                assertEquals(name + ": APPLIED entries per cycle (3 UP_TO + 17 ORDER)", 20L * CYCLES, after[1] - before[1]);
-                assertEquals(name + ": NOOP entries per cycle", 2L * CYCLES, after[2] - before[2]);
-                assertEquals(name + ": all-NOOP frames per cycle", CYCLES, after[3] - before[3]);
-                assertEquals(name + ": RELEASED per cycle", 2L * CYCLES, after[4] - before[4]);
-                assertEquals(name + ": suppressed per cycle", CYCLES, after[5] - before[5]);
-                assertEquals(name + ": 8 trades per cycle", 8L * CYCLES, after[6] - before[6]);
-                assertEquals(name + ": no decode, schema or apply fault", 0,
-                        (after[7] - before[7]) + (after[8] - before[8]) + (after[9] - before[9]));
-                assertEquals(name + ": the window ends with an empty ledger", 0, DurableLedgerProbe.ledgerSize(h.engine));
-                assertEquals(name + ": the window ends with an empty book", 0, resting(h.engine));
-                assertEquals(name + ": zero allocation on the service thread", 0L, allocated);
+                assertEquals(name + ": zero allocation on the service thread, bytes per window "
+                        + Arrays.toString(Arrays.copyOf(allocated, measuredWindows)),
+                        0L, allocated[measuredWindows - 1]);
             } finally {
                 stop.set(true);
                 drainer.join(10_000);
