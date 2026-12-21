@@ -1,7 +1,8 @@
 # Publishes the engine jars as a package the console deploys, in two ways, both only after the gates of the CI workflow
 # passed on the very commit being packaged. The tests are not run again here: the gate is the green CI run of that sha.
 #
-#   A manual dispatch or a packaging pull request only tests a local OCI layout.
+#   A PR or default dispatch verifies a local OCI layout. A manual main dispatch may explicitly
+#   publish an Edge package to GHCR by full SHA. Only release tags create GitHub Releases.
 #   A release requires an annotated vX.Y.Z or vX.Y.Z-rc.N tag on a commit with a successful main push run.
 #   Release (v* tag, automatic): when the CI run of the tag push completes green, a GitHub Release with every file and
 #      SHA256SUMS and manifest.json uploaded last, and the same files on GHCR under the tag's sha.
@@ -16,12 +17,12 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: Branch, tag or full commit sha to test without publishing; it must be on main's history with a green CI push run
+        description: Full main commit SHA for Edge publication. Dry runs also accept branches and tags.
         required: true
         default: main
         type: string
       dry_run:
-        description: Must be true. Dispatches only verify packages. Push an annotated version tag to publish.
+        description: Verify only (default). Uncheck to publish a public Edge package to GHCR from main.
         required: true
         default: true
         type: boolean
@@ -35,6 +36,8 @@ on:
     paths:
       - .github/workflows/package.yml
       - .github/scripts/release-gate.sh
+      - .github/scripts/edge-gate.sh
+      - .github/scripts/test-release-gate.sh
       - .github/scripts/package.py
       - .github/scripts/install-oras.sh
 
@@ -118,7 +121,10 @@ jobs:
                 --jq '.workflow_runs | sort_by(.created_at) | last | .id // empty')
               [ -n "${RUN}" ] || refuse "${SHA} has no CI run of a push to main; only a commit CI gated on main is published"
               REF=refs/heads/main; CHANNEL=edge
-              [ "${DRY_RUN}" = "true" ] || refuse "manual publication is disabled; push an annotated version tag"
+              if [ "${DRY_RUN}" != "true" ]; then
+                bash .github/scripts/edge-gate.sh "$SHA" "$RUN"
+                PUSH_GHCR=true
+              fi
               ;;
             *) refuse "unexpected event ${EVENT}" ;;
           esac
@@ -322,13 +328,20 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  # GHCR: a verified release. One OCI manifest, so the tag exists only when every layer is in. A sha is
+  # GHCR: a verified Edge build or release. One OCI manifest, so the tag exists only when every layer is in. A sha is
   # published once: a tag that already exists is left as it is (a re-dispatch, or a release of a commit already on the
   # edge channel) and only verified. Then the package is pulled back with NO credentials and every file checked against
   # its manifest: that is the proof the package is public and whole.
   ghcr:
     needs: [resolve, package]
-    if: ${{ !cancelled() && needs.package.result == 'success' && needs.resolve.outputs.push_ghcr == 'true' }}
+    if: >-
+      !cancelled() && needs.package.result == 'success' && needs.resolve.outputs.push_ghcr == 'true' &&
+      ((github.event_name == 'workflow_run' && needs.resolve.outputs.channel == 'release') ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+        inputs.dry_run == false && needs.resolve.outputs.channel == 'edge'))
+    concurrency:
+      group: match-package-ghcr-${{ needs.resolve.outputs.sha }}
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -355,10 +368,22 @@ jobs:
       - name: Push to GHCR
         id: push
         env:
+          CHANNEL: ${{ needs.resolve.outputs.channel }}
+          CI_RUN: ${{ needs.resolve.outputs.ci_run }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_REF: ${{ inputs.ref }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          GH_TOKEN="$GITHUB_TOKEN" bash .github/scripts/release-gate.sh "refs/tags/$TAG" "$SOURCE_SHA"
+          case "$CHANNEL" in
+            edge)
+              GH_TOKEN="$GITHUB_TOKEN" bash .github/scripts/edge-gate.sh "$SOURCE_SHA" "$CI_RUN"
+              jq -e --arg sha "$SOURCE_SHA" '.repo == "match" and .sha == $sha and .contract == 2 and .channel == "edge" and
+                .ref == "refs/heads/main" and .tag == "" and .version == ""' dl/pkg/files/manifest.json >/dev/null
+              ;;
+            release) GH_TOKEN="$GITHUB_TOKEN" bash .github/scripts/release-gate.sh "refs/tags/$TAG" "$SOURCE_SHA" ;;
+            *) exit 1 ;;
+          esac
           AUTH="${RUNNER_TEMP}/ghcr-auth.json"
           printf '%s' "${GITHUB_TOKEN}" | oras login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin --registry-config "${AUTH}"
           STATE=$(python3 -I .github/scripts/package.py exists --repository "${REPOSITORY}" --registry-config "${AUTH}" --tag "${SOURCE_SHA}")

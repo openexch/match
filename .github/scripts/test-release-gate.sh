@@ -16,7 +16,7 @@ gh() {
             echo "{\"merge_base_commit\":{\"sha\":\"${base:-$commit}\"}}" ;;
         */actions/workflows/*.yml/runs\?event=push\&branch=main\&head_sha="$commit"\&per_page=1)
             [[ $2 != *"/${missing:-none}.yml/"* ]] || return 1
-            echo "{\"workflow_runs\":[{\"event\":\"push\",\"head_branch\":\"main\",\"head_sha\":\"${built:-$commit}\",\"status\":\"completed\",\"conclusion\":\"${result:-success}\"}]}" ;;
+            echo "{\"workflow_runs\":[{\"id\":123,\"event\":\"${trigger:-push}\",\"head_branch\":\"${branch:-main}\",\"head_sha\":\"${built:-$commit}\",\"status\":\"${state:-completed}\",\"conclusion\":\"${result:-success}\"}]}" ;;
         *) return 2 ;;
     esac
 }
@@ -53,3 +53,26 @@ for version in ("1.2.3", "1.0.0-rc.1", "1.2.3-rc.10"):
 for version in ("1.2.3-rc1", "1.2.3-rc.0", "1.2.3-rc.01", "1.2.3-rc.1.extra", "1.2.3-nightly.1"):
     assert not pattern.fullmatch(version), version
 PYTEST
+
+# Manual Edge publication uses a different gate and never accepts a tag or a PR.
+export GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REF=refs/heads/main DRY_RUN=false INPUT_REF="$commit"
+edge() { bash .github/scripts/edge-gate.sh "$commit" "${1:-123}"; }
+deny_edge() { if edge "$@" >/dev/null 2>&1; then echo "unexpected Edge approval on line ${BASH_LINENO[0]}"; exit 1; fi; }
+edge
+GITHUB_EVENT_NAME=pull_request deny_edge
+GITHUB_EVENT_NAME=workflow_run deny_edge
+GITHUB_REF=refs/heads/other deny_edge
+DRY_RUN=true deny_edge
+DRY_RUN='' deny_edge
+INPUT_REF=main deny_edge
+INPUT_REF=v1.0.0-rc.1 deny_edge
+INPUT_REF="${commit:0:7}" deny_edge
+INPUT_REF=$objectID deny_edge
+base=$objectID deny_edge
+built=$objectID deny_edge
+trigger=pull_request deny_edge
+branch=other deny_edge
+state=in_progress deny_edge
+result=failure deny_edge
+missing=ci deny_edge
+deny_edge 124
