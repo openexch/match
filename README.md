@@ -179,11 +179,16 @@ or env file names that directory or binds to the member's driver unit. A reader 
 included (a replay session id is not bound to the session that started it, so a reader could otherwise stop another
 reader's replay). A reader's replay ends when it closes its replay subscription or reaches the bounded replay's
 limit; Aeron's replication and the backup agent send `StopReplay` without waiting for the answer, so its refusal
-changes nothing for them. Any other credential, class or secret is rejected at connect. A reader presents its
-credential in the archive client's connect request (`keyId:CLASS:secretHex`, the 38-byte cluster-kit v1 frame, the
-same bytes it presents to the cluster). The archive control channel is not encrypted: whoever captures a reader's
-connect request can replay that credential, and read what the reader may read, until the key is rotated out of
-`ME_AUTH_KEYS`; the cluster's own session authentication has the same property. Operator tools that purge or migrate
+changes nothing for them. Any other credential, class or secret is rejected at connect.
+
+Remote readers send a six-byte hello containing the protocol version, class and key ID. They answer a fresh
+Archive challenge with HMAC-SHA256. Archive and ordinary cluster sessions use separate proof domains.
+Deploy members, archive clients, backup binaries and bundle tools together. Older static Archive credentials
+are rejected. Rotate the keys when upgrading. Archive traffic remains unencrypted. The backup agent's
+consensus query still sends its reusable REPLICA credential, which also grants Archive access. Isolate this
+path on the private network.
+
+Operator tools that purge or migrate
 through the archive control protocol from outside the member are refused; the member's own pruner and journal
 retention do that work.
 
