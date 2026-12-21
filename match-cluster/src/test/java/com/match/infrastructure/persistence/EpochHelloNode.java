@@ -109,7 +109,9 @@ final class EpochHelloNode {
 
     /** One leader flush with egress having flowed just now (keep-warm suppressed), as MeEpochHelloTest. */
     void busyFlush() {
-        set("lastEgressSendMs", System.currentTimeMillis());
+        final long now = System.currentTimeMillis();
+        set("lastEgressSendMs", now);
+        set("lastBroadcastEgressMs", now); // the stream every session gets, which times the keep-warm
         s.onTimerEvent(s.currentFlushTimerId(), cluster.time);
     }
 
