@@ -66,8 +66,6 @@ jobs:
       push_ghcr: ${{ steps.r.outputs.push_ghcr }}
       release: ${{ steps.r.outputs.release }}
       built_at: ${{ steps.r.outputs.built_at }}
-      money_version: ${{ steps.r.outputs.money_version }}
-      money_ref: ${{ steps.r.outputs.money_ref }}
       ci_run: ${{ steps.r.outputs.ci_run }}
     steps:
       - uses: actions/checkout@v7
@@ -136,8 +134,6 @@ jobs:
             echo "gate $g: success (CI run ${RUN})"
           done
 
-          # match speaks no money schema: its manifest carries no moneySchemaVersion/moneySchemaRef (the console exempts it)
-          MONEY_VERSION=""; MONEY_REF=""
           {
             echo "sha=${SHA}"
             echo "short_sha=$(git rev-parse --short=7 "${SHA}")"
@@ -150,8 +146,6 @@ jobs:
             echo "push_ghcr=${PUSH_GHCR}"
             echo "release=${RELEASE}"
             echo "built_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-            echo "money_version=${MONEY_VERSION}"
-            echo "money_ref=${MONEY_REF}"
             echo "ci_run=${RUN}"
           } | tee -a "$GITHUB_OUTPUT"
 
@@ -247,6 +241,15 @@ jobs:
           done
           python3 -I .ci/.github/scripts/package.py stage --dist dist --out package --files "${FILES}" --goarch all
 
+      # What the build speaks, for the manifest: the interfaces it provides and the settings it accepts, printed by the
+      # engine jar just staged from its own constants, and the ranges it requires from this commit's interfaces.json.
+      - name: State the interfaces of the build
+        run: |
+          set -euo pipefail
+          java -cp dist/match-cluster.jar com.match.infrastructure.persistence.PackageInterfaces > package/describe.json
+          cp interfaces.json package/interfaces.json
+          cat package/describe.json package/interfaces.json
+
       - name: Hand the package to the publishing jobs
         uses: actions/upload-artifact@v4
         with:
@@ -299,7 +302,7 @@ jobs:
           python3 -I .github/scripts/package.py manifest --pkg pkg "${ARCH_ARGS[@]}" \
             --repo "${COMPONENT}" --sha "${SOURCE_SHA}" --short-sha "${SHORT_SHA}" --ref "${REF}" --tag "${TAG}" \
             --channel "${CHANNEL}" --version "${VERSION}" --built-at "${BUILT_AT}" --run-id "${GITHUB_RUN_ID}" \
-            --no-money-schema
+            --describe pkg/describe.json --interfaces pkg/interfaces.json
           python3 -I .github/scripts/package.py sums pkg/files --out SHA256SUMS
 
       - name: Round-trip through a local OCI layout
