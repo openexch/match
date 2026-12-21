@@ -48,15 +48,15 @@ import java.util.concurrent.atomic.AtomicLong;
  *       {@code Authenticator} sees only the presented bytes, so no code here can close it. The deploy rule: the
  *       member's media driver directory is used by the member only (no other process, unit or tool attaches to it;
  *       {@code deploy/render-verify.sh} fails a render where another unit or env names it).</li>
- *   <li><b>Readers</b>: a remote process presenting a {@code ME_AUTH_KEYS} credential ({@code keyId:CLASS:secretHex})
+ *   <li><b>Readers</b>: a remote process proving possession of a {@code ME_AUTH_KEYS} key
  *       of the archive's reader class (GATEWAY on the journal archive, REPLICA on the member archive), judged by
  *       the kit's {@link ClusterAuthenticator} over the member's key table. Another class is rejected at connect.
  *       On the journal archive only the keys named in {@code SETTLEMENT_JOURNAL_READER_KEY_IDS} are admitted; any
  *       other GATEWAY key is rejected at connect. Readers may only replay and read the catalog:
  *       {@link #READ_ACTIONS}. Every mutating request (start, stop or extend a recording, truncate, purge, detach,
  *       delete, attach, migrate, replicate, stop a replay or every replay) is refused with Aeron's
- *       {@code UNAUTHORISED_ACTION}. A captured reader credential can be replayed by whoever holds it until the key
- *       is rotated out of {@code ME_AUTH_KEYS}, as on the cluster's own ingress. The kit's leader log-start reads
+ *       {@code UNAUTHORISED_ACTION}. The reader sends a public hello and answers a fresh Archive challenge.
+ *       The key stays local. The kit's leader log-start reads
  *       (the catch-up watchdog and the follower retention floor, {@code LogExtent.remoteContext}) are REPLICA readers
  *       of a peer's member archive: they present the member's {@code ME_AUTH_CREDENTIAL}.</li>
  * </ul>
@@ -145,7 +145,7 @@ public final class ArchiveAuthority {
         new SecureRandom().nextBytes(secret);
         this.ownerCredential = Arrays.copyOf(OWNER_TAG, OWNER_TAG.length + secret.length);
         System.arraycopy(secret, 0, ownerCredential, OWNER_TAG.length, secret.length);
-        this.readers = new ClusterAuthenticator(keys);
+        this.readers = ClusterAuthenticator.forArchive(keys);
         final ClassAuthorisationService.Builder b = ClassAuthorisationService.builder();
         for (final int action : READ_ACTIONS) {
             b.allow(readerClass, ARCHIVE_PROTOCOL_ID, action);
@@ -338,16 +338,17 @@ public final class ArchiveAuthority {
                 // the key table, for the archive's reader class and admitted keys only: any other class or key (and
                 // no, an unknown or a malformed credential) is handed over as none, which clears an earlier entry and
                 // leaves no pending one, so the session is rejected when it connects
-                final ClusterCredentials presented = ClusterCredentials.decode(encodedCredentials);
-                final boolean admitted = presented != null && presented.sessionClass() == readerClass
-                        && (readerKeyIds == null || contains(readerKeyIds, presented.keyId()));
+                final boolean admitted = encodedCredentials != null && encodedCredentials.length == 6
+                        && encodedCredentials[0] == 2 && encodedCredentials[1] == readerClass.code()
+                        && (readerKeyIds == null || contains(readerKeyIds, java.nio.ByteBuffer.wrap(encodedCredentials)
+                                .order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt(2)));
                 readers.onConnectRequest(sessionId, admitted ? encodedCredentials : null, nowMs);
             }
         }
 
         @Override
         public void onChallengeResponse(final long sessionId, final byte[] encodedCredentials, final long nowMs) {
-            pendingOwner.remove(sessionId); // never challenged: a response is foreign input
+            pendingOwner.remove(sessionId);
             readers.onChallengeResponse(sessionId, encodedCredentials, nowMs);
         }
 

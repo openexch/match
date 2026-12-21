@@ -81,7 +81,7 @@ public class MemberPeerCredentialTest {
         });
         assertTrue(asked.toString(), asked.equals(List.of("ME_AUTH_KEYS", "ME_AUTH_CREDENTIAL")));
         assertTrue(Arrays.equals(TestAuth.credentialsOf(com.openexchange.cluster.auth.ClusterSessionClass.REPLICA)
-                .encode(), cfg.archiveContext().archiveClientContext().credentialsSupplier().encodedCredentials()));
+                .archiveSupplier().encodedCredentials(), cfg.archiveContext().archiveClientContext().credentialsSupplier().encodedCredentials()));
     }
 
     /**
@@ -138,7 +138,7 @@ public class MemberPeerCredentialTest {
                 cfg.consensusModuleContext().archiveContext().credentialsSupplier().encodedCredentials()));
         assertTrue("the replication client presents the member's REPLICA credential",
                 Arrays.equals(peer, TestAuth.credentialsOf(
-                        com.openexchange.cluster.auth.ClusterSessionClass.REPLICA).encode()));
+                        com.openexchange.cluster.auth.ClusterSessionClass.REPLICA).archiveSupplier().encodedCredentials()));
         assertFalse(Arrays.equals(owner, peer));
         assertFalse(cfg.aeronArchiveContext().credentialsSupplier() instanceof NullCredentialsSupplier);
         assertNotNull("the member archive carries its authority", cfg.archiveContext().authenticatorSupplier());

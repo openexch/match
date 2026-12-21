@@ -395,7 +395,7 @@ public class MeOffBoxRetentionClusterTest {
                     io.aeron.cluster.ClusterMember.findMember(members, 1).archiveEndpoint());
             try (io.aeron.archive.client.AeronArchive leader = io.aeron.archive.client.AeronArchive.connect(
                     com.openexchange.cluster.LogExtent.remoteContext(null, follower.driverDir(), leaderEndpoint, host,
-                            5_000, follower.cfg.peerCredentials().supplier(), t -> { }))) {
+                            5_000, follower.cfg.peerCredentials().archiveSupplier(), t -> { }))) {
                 assertEquals("the leader's log start, read with the REPLICA credential", base(1),
                         com.openexchange.cluster.LogExtent.byStream(leader, cm.logStreamId()).startPosition);
             }
@@ -404,7 +404,7 @@ public class MeOffBoxRetentionClusterTest {
             final long rejected = leaderArchive.rejectedSessionCount();
             for (final io.aeron.security.CredentialsSupplier refused : new io.aeron.security.CredentialsSupplier[] {
                 new io.aeron.security.NullCredentialsSupplier(),
-                TestAuth.credentialsOf(com.openexchange.cluster.auth.ClusterSessionClass.GATEWAY).supplier()}) {
+                TestAuth.credentialsOf(com.openexchange.cluster.auth.ClusterSessionClass.GATEWAY).archiveSupplier()}) {
                 try (io.aeron.archive.client.AeronArchive ignored = io.aeron.archive.client.AeronArchive.connect(
                         com.openexchange.cluster.LogExtent.remoteContext(null, follower.driverDir(), leaderEndpoint,
                                 host, 5_000, refused, t -> { }))) {
