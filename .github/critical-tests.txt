@@ -1,0 +1,11 @@
+# Cluster, restore and journal tests that run on every pull request, beside the unit tests. Keep the job under five
+# minutes: everything else of this kind runs in the daily full suite.
+EmbeddedClusterTest                # orders match through a real cluster
+EnginePublisherIntegrationTest     # every fill reaches the publisher
+JournalWriterIntegrationTest       # settlement records are written as they were produced
+FokFeasibilityFuzzTest             # fill-or-kill never fills in part
+DurableLedgerRetentionClusterTest  # settlements not yet consumed survive retention
+MeSnapshotStateReplicaTest         # a snapshot restores the same book and ledger
+MeRestoredEgressTest               # a restored member emits the same events
+CrossImplSnapshotTest              # both book implementations read the same snapshot
+MeJournalHoleAfterSnapshotDrillTest # a hole in the settlement journal is detected
