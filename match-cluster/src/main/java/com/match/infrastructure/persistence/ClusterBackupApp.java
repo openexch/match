@@ -203,7 +203,7 @@ public class ClusterBackupApp {
     static AeronArchive.Context replicationClientContext(
         final com.openexchange.cluster.auth.ClusterCredentials credentials) {
         return new AeronArchive.Context().credentialsSupplier(credentials == null
-            ? new io.aeron.security.NullCredentialsSupplier() : credentials.supplier());
+            ? new io.aeron.security.NullCredentialsSupplier() : credentials.archiveSupplier());
     }
 
     static ClusterBackup.Context backupContext(
@@ -224,7 +224,7 @@ public class ClusterBackupApp {
             .archiveContext(localArchiveContext)
             // the member's archive admits the backup as a REPLICA reader (replay and catalog reads only)
             .clusterArchiveContext(clusterArchiveContext.credentialsSupplier(credentials == null
-                ? new io.aeron.security.NullCredentialsSupplier() : credentials.supplier()))
+                ? new io.aeron.security.NullCredentialsSupplier() : credentials.archiveSupplier()))
             .clusterBackupIntervalNs(backupIntervalNs)
             .clusterConsensusEndpoints(clusterConsensusEndpoints)
             .consensusChannel(consensusChannel)

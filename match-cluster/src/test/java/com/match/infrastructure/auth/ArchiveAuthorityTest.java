@@ -208,7 +208,7 @@ public class ArchiveAuthorityTest {
     }
 
     private static CredentialsSupplier creds(final ClusterSessionClass c) {
-        return TestAuth.credentialsOf(c).supplier();
+        return TestAuth.credentialsOf(c).archiveSupplier();
     }
 
     @Test
@@ -337,12 +337,12 @@ public class ArchiveAuthorityTest {
         final long rejected = journal.rejectedSessionCount();
         assertRejectedAtConnect("no credential", journalPort, 4010, new NullCredentialsSupplier());
         assertRejectedAtConnect("a wrong secret", journalPort, 4010, new ClusterCredentials(
-                ClusterSessionClass.GATEWAY, 1, HexFormat.of().parseHex("ee".repeat(32))).supplier());
+                ClusterSessionClass.GATEWAY, 1, HexFormat.of().parseHex("ee".repeat(32))).archiveSupplier());
         assertRejectedAtConnect("a REPLICA key", journalPort, 4010, creds(ClusterSessionClass.REPLICA));
         assertRejectedAtConnect("a FORWARDER key", journalPort, 4010, creds(ClusterSessionClass.FORWARDER));
         assertRejectedAtConnect("another archive's owner credential", journalPort, 4010, member.ownerCredentials());
         assertRejectedAtConnect("a GATEWAY key not named in SETTLEMENT_JOURNAL_READER_KEY_IDS", journalPort, 4010,
-                TestAuth.otherGateway().supplier());
+                TestAuth.otherGateway().archiveSupplier());
         assertTrue("the rejections are counted", journal.rejectedSessionCount() >= rejected + 4);
         assertEquals(0, journal.readerSessionCount());
     }
