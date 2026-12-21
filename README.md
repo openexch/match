@@ -63,8 +63,9 @@ Each published package carries a `manifest.json` (contract 2) that states what t
 - `provides`: the interface versions the jars serve, printed by
   `java -cp match-cluster.jar com.match.infrastructure.persistence.PackageInterfaces` from the code's own constants
   (order schema 13, ME journal schema 2, behaviour 2, config status format 1, and the rest).
-- `requires`: the inclusive version range of each interface the jars read, from `interfaces.json`. A test holds each
-  range to the decoder's floor and ceiling in the code.
+- `requires`: the inclusive version range of each interface the jars read or replay, from `interfaces.json`
+  (order schema 13..13, behaviour 2..2, Aeron protocol 1..1). A test holds each range to the decoder's floor and
+  ceiling, or the supported behaviour versions, in the code.
 - `settings`: the environment variables the member accepts under its `MATCH_` and `ME_` prefixes, from the same
   list its unknown-setting refusal uses.
 

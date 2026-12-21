@@ -106,7 +106,14 @@ public class PackageInterfacesTest {
     @Test
     public void interfacesJsonRangesAreTheDecodersFloorAndCeiling() throws Exception {
         final Map<String, int[]> r = requires();
-        assertEquals(List.of("aeron-protocol", "order-wire"), new ArrayList<>(r.keySet()));
+        assertEquals(List.of("aeron-protocol", "match-behaviour", "order-wire"), new ArrayList<>(r.keySet()));
+        // match-behaviour: the behaviour versions this jar can replay, a contiguous range from the recorded floor
+        final int[] behaviours = MatchMemberCompat.behaviors();
+        final int lo = behaviours[0];
+        final int hi = behaviours[behaviours.length - 1];
+        assertEquals("the supported behaviours are not one contiguous range", hi - lo + 1, behaviours.length);
+        assertEquals(com.match.application.engine.EngineConfigState.MIN_BEHAVIOR_VERSION, lo);
+        assertArrayEquals(new int[] {lo, hi}, r.get("match-behaviour"));
         // order-wire: the ingress gate's range, the same the member compat states
         assertArrayEquals(new int[] {SbeDemuxer.MIN_SUPPORTED_SCHEMA_VERSION,
                 EngineConfigStateMachine.SUPPORTED_MAX_WIRE_VERSION}, r.get("order-wire"));
