@@ -42,7 +42,9 @@ final class ConfigStatusWriter implements AutoCloseable {
 
     static final String FILE_NAME = "config-status.json";
     static final String TMP_NAME = FILE_NAME + ".tmp";
-    static final String FORMAT = "oe-config-status/1";
+    /** The file format version, the {@code config-status} interface version of the package manifest. */
+    static final int FORMAT_VERSION = 1;
+    static final String FORMAT = "oe-config-status/" + FORMAT_VERSION;
     static final String ENGINE = "match";
 
     /** 2^53: integers of this magnitude or more are written as JSON strings, smaller ones as numbers. */

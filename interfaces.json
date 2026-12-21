@@ -1,0 +1,6 @@
+{
+  "requires": {
+    "aeron-protocol": [1, 1],
+    "order-wire": [13, 13]
+  }
+}

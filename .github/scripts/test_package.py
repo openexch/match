@@ -1,37 +1,105 @@
 # SPDX-License-Identifier: Apache-2.0
+"""package.py manifest: contract 2 from the jar's statement and interfaces.json, and its refusals."""
 import json
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
-import zipfile
 
 SCRIPT = Path(__file__).with_name("package.py")
-FEATURE = "nonzero-fill-quote-v1"
+REPO_INTERFACES = Path(__file__).resolve().parents[2] / "interfaces.json"
+
+PROVIDES = {"order-wire": 13, "me-journal": 2, "nonzero-fill-quote": 1}
+SETTINGS = ["MATCH_EGRESS_DRAIN_MAX", "ME_AUTH_CREDENTIAL", "ME_AUTH_KEYS"]
+REQUIRES = {"aeron-protocol": [1, 1], "order-wire": [13, 13]}
 
 
-class QuoteFloorPackageTest(unittest.TestCase):
-    def test_feature_comes_from_staged_engine_only(self):
-        for marker in (None, b"0\n", b"1\n"):
-            with self.subTest(marker=marker), tempfile.TemporaryDirectory() as tmp:
-                directory = Path(tmp)
-                for name, payload in (("match-cluster.jar", marker), ("match-common.jar", b"1\n")):
-                    with zipfile.ZipFile(directory / name, "w") as jar:
-                        if payload is not None:
-                            jar.writestr(FEATURE, payload)
-                command = [sys.executable, "-I", str(SCRIPT)]
-                subprocess.run(command + ["stage", "--dist", tmp, "--out", tmp, "--files",
-                               "match-cluster.jar match-common.jar", "--goarch", "all"], check=True)
-                subprocess.run(command + ["manifest", "--pkg", tmp, "--arch", "all", "--repo", "match",
-                               "--sha", "a" * 40, "--short-sha", "a" * 7, "--ref", "refs/heads/main",
-                               "--channel", "edge", "--built-at", "2026-01-01T00:00:00Z", "--run-id", "1",
-                               "--no-money-schema"], check=True)
-                manifest = json.loads((directory / "files" / "manifest.json").read_text())
-                if marker == b"1\n":
-                    self.assertEqual([FEATURE], manifest["features"])
-                else:
-                    self.assertNotIn("features", manifest)
+class ManifestTest(unittest.TestCase):
+    def manifest(self, provides=None, settings=None, requires=None, interfaces=None, extra=()):
+        """Stage two jars and write the manifest; returns (exit code, stderr, manifest or None)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            for name in ("match-cluster.jar", "match-common.jar"):
+                (d / name).write_bytes(name.encode())
+            describe = d / "describe.json"
+            describe.write_text(json.dumps({"provides": PROVIDES if provides is None else provides,
+                                            "settings": SETTINGS if settings is None else settings}))
+            if interfaces is None:
+                interfaces = d / "interfaces.json"
+                interfaces.write_text(json.dumps({"requires": REQUIRES if requires is None else requires}))
+            command = [sys.executable, "-I", str(SCRIPT)]
+            subprocess.run(command + ["stage", "--dist", tmp, "--out", tmp, "--files",
+                                      "match-cluster.jar match-common.jar", "--goarch", "all"],
+                           check=True, capture_output=True)
+            r = subprocess.run(command + ["manifest", "--pkg", tmp, "--arch", "all", "--repo", "match",
+                                          "--sha", "a" * 40, "--short-sha", "a" * 7, "--ref", "refs/heads/main",
+                                          "--channel", "edge", "--built-at", "2026-01-01T00:00:00Z", "--run-id", "1",
+                                          "--describe", str(describe), "--interfaces", str(interfaces)]
+                               + list(extra), capture_output=True, text=True)
+            path = d / "files" / "manifest.json"
+            return r.returncode, r.stderr, json.loads(path.read_text()) if path.exists() else None
+
+    def refused(self, needle, **kw):
+        code, err, m = self.manifest(**kw)
+        self.assertNotEqual(0, code)
+        self.assertIsNone(m)
+        self.assertIn(needle, err)
+
+    def test_manifest_is_contract_2(self):
+        code, err, m = self.manifest(settings=list(reversed(SETTINGS)))
+        self.assertEqual(0, code, err)
+        self.assertEqual(["contract", "repo", "sha", "shortSha", "ref", "tag", "channel", "version", "builtAt",
+                          "runId", "provides", "requires", "settings", "artifacts"], list(m))
+        self.assertEqual(2, m["contract"])
+        self.assertEqual(PROVIDES, m["provides"])
+        self.assertEqual(REQUIRES, m["requires"])
+        self.assertEqual(SETTINGS, m["settings"], "sorted")
+        self.assertEqual(["match-cluster.jar-linux-all", "match-common.jar-linux-all"],
+                         [e["name"] for e in m["artifacts"]])
+
+    def test_the_repository_interfaces_json_is_accepted(self):
+        code, err, m = self.manifest(interfaces=REPO_INTERFACES)
+        self.assertEqual(0, code, err)
+        self.assertEqual(json.loads(REPO_INTERFACES.read_text())["requires"], m["requires"])
+
+    def test_unknown_interface_names_are_refused(self):
+        self.refused("provides names an unknown interface 'order-wires'", provides={"order-wires": 13})
+        self.refused("requires names an unknown interface 'aeron'", requires={"aeron": [1, 1]})
+        self.refused("provides names an unknown interface 'nonzero-fill-quote-v1'",
+                     provides={"nonzero-fill-quote-v1": 1})
+
+    def test_a_range_with_min_above_max_is_refused(self):
+        self.refused("requires order-wire has min 14 above max 13", requires={"order-wire": [14, 13]})
+
+    def test_malformed_versions_and_ranges_are_refused(self):
+        self.refused("provides order-wire must be a positive integer", provides={"order-wire": 0})
+        self.refused("provides order-wire must be a positive integer", provides={"order-wire": True})
+        self.refused("provides order-wire must be a positive integer", provides={"order-wire": "13"})
+        self.refused("requires order-wire must be [min, max]", requires={"order-wire": [13]})
+        self.refused("requires order-wire must be [min, max]", requires={"order-wire": [13, 13, 13]})
+        self.refused("requires order-wire must be [min, max]", requires={"order-wire": 13})
+        self.refused("provides must be a non-empty object", provides={})
+
+    def test_settings_must_be_unique_env_names(self):
+        self.refused("settings lists a name twice", settings=["ME_AUTH_KEYS", "ME_AUTH_KEYS"])
+        self.refused("settings must be a list of environment variable names", settings=["match.auth.keys"])
+
+    def test_the_money_schema_sha_rides_only_with_money_wire(self):
+        sha = "b" * 64
+        self.refused("neither provides nor requires money-wire", extra=("--money-sha256", sha))
+        requires = dict(REQUIRES, **{"money-wire": [12, 12]})
+        self.refused("money-wire needs --money-sha256", requires=requires)
+        code, err, m = self.manifest(requires=requires, extra=("--money-sha256", sha))
+        self.assertEqual(0, code, err)
+        self.assertEqual(sha, m["moneySchemaSha256"])
+        self.assertEqual("moneySchemaSha256", list(m)[list(m).index("requires") + 1])
+
+    def test_the_retired_fields_are_gone(self):
+        code, err, m = self.manifest()
+        self.assertEqual(0, code, err)
+        for field in ("features", "moneySchemaVersion", "moneySchemaRef", "moneySchemaSha256"):
+            self.assertNotIn(field, m)
 
 
 if __name__ == "__main__":
