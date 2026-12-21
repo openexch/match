@@ -53,8 +53,21 @@ An unmarketable replacement below the floor is rejected before the old order is 
 
 This policy starts with member generation **g4.0** and requires a clean genesis. Earlier members, logs and
 snapshots are incompatible because the same commands can produce different trades and terminal records.
-Order and journal layouts are unchanged. Packages advertise `nonzero-fill-quote-v1` only when the staged
-matching engine jar carries the marker for this policy.
+Order and journal layouts are unchanged. The package manifest lists this policy as `nonzero-fill-quote: 1`
+under `provides`.
+
+## Package manifest
+
+Each published package carries a `manifest.json` (contract 2) that states what the build speaks at run time:
+
+- `provides`: the interface versions the jars serve, printed by
+  `java -cp match-cluster.jar com.match.infrastructure.persistence.PackageInterfaces` from the code's own constants
+  (order schema 13, ME journal schema 2, behaviour 2, config status format 1, and the rest).
+- `requires`: the inclusive version range of each interface the jars read or replay, from `interfaces.json`
+  (order schema 13..13, behaviour 2..2, Aeron protocol 1..1). A test holds each range to the decoder's floor and
+  ceiling, or the supported behaviour versions, in the code.
+- `settings`: the environment variables the member accepts under its `MATCH_` and `ME_` prefixes, from the same
+  list its unknown-setting refusal uses.
 
 ## Build and test
 
