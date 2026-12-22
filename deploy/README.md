@@ -60,6 +60,27 @@ who reaches them:
 - offset 1, the member's cluster archive, listens on the member's cluster address. Open it only to the other members
   and the backup host; they present a `REPLICA` key.
 
+## Network and trust
+
+The cluster network and every host with access to the cluster's ingress are trusted. Aeron traffic is neither
+encrypted nor signed per message, by design, for latency. Login to the cluster is authenticated
+([trust model](https://github.com/openexch/cluster-kit/blob/main/docs/auth.md#trust-model)). Run the members on a private network:
+they never face users, only the [gateway](https://github.com/openexch/gateway/blob/main/deploy/README.md#network-and-trust) does.
+
+Who must reach each port (offsets as above):
+
+| Port on a member | Reached by |
+|---|---|
+| +1 UDP, member archive | the other members, the backup host, the bundle capture |
+| +2 UDP, ingress | cluster clients: `ct-forwarder`, `oe-marketdata`, `ct-genesis` and other admin tools |
+| +3 UDP, consensus | the other members, the backup host |
+| +4 and +5 UDP, log and catch-up | the other members |
+| +6 TCP, `/health`, `/ready`, `/metrics` (no credential) | monitoring, `oe-stream` (engine status), `ct-genesis` |
+| +10 UDP, ME journal archive | the hosts of `ct-bridge`, `oe-marketdata` and `ct-journal-tail` |
+
+Traffic also flows back over UDP, often to driver-assigned ports: members must reach each other, the response and
+replay addresses of their clients and archive readers, and the backup host (its consensus port, 9876, included).
+
 ## Driver modes and restarts
 
 - External: the member unit `BindsTo=` and is ordered `After=` its driver, `aeronmd@match.service`, which turns active
