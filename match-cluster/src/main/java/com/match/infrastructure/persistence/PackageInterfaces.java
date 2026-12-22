@@ -16,7 +16,7 @@ import java.util.TreeMap;
  *
  * <p>Every value comes from the constant the code runs with: the order and ME journal schema versions from the
  * generated codecs, the behaviour from the versions this jar runs, the config status format from its writer, the
- * settings from the member's own unknown-setting refusal. The four constants below have no other home in the code;
+ * settings from the member's own unknown-setting refusal. The constants below have no other home in the code;
  * {@code PackageInterfacesTest} ties cluster-auth to the pinned cluster-kit and aeron-protocol to the pinned Aeron.</p>
  */
 public final class PackageInterfaces {
@@ -39,6 +39,13 @@ public final class PackageInterfaces {
     /** nonzero-fill-quote: no fill or resting remainder worth less than one quote atom (member generation g4.0). */
     public static final int NONZERO_FILL_QUOTE = 1;
 
+    /**
+     * market-worst-price-bound: a MARKET create trades at most at the worst price in its {@code price}, and one without
+     * it is refused (member generation g6.0). The core must send it ({@code market-worst-price-sent}, required in
+     * {@code interfaces.json}): with one that does not, every market order is refused.
+     */
+    public static final int MARKET_WORST_PRICE_BOUND = 1;
+
     private PackageInterfaces() {
     }
 
@@ -53,6 +60,7 @@ public final class PackageInterfaces {
         p.put("aeron-protocol", AERON_PROTOCOL);
         p.put("engine-http", ENGINE_HTTP);
         p.put("nonzero-fill-quote", NONZERO_FILL_QUOTE);
+        p.put("market-worst-price-bound", MARKET_WORST_PRICE_BOUND);
         return p;
     }
 

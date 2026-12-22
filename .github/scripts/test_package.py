@@ -10,7 +10,7 @@ import unittest
 SCRIPT = Path(__file__).with_name("package.py")
 REPO_INTERFACES = Path(__file__).resolve().parents[2] / "interfaces.json"
 
-PROVIDES = {"order-wire": 13, "me-journal": 2, "nonzero-fill-quote": 1}
+PROVIDES = {"order-wire": 13, "me-journal": 2, "nonzero-fill-quote": 1, "market-worst-price-bound": 1}
 SETTINGS = ["MATCH_EGRESS_DRAIN_MAX", "ME_AUTH_CREDENTIAL", "ME_AUTH_KEYS"]
 REQUIRES = {"aeron-protocol": [1, 1], "order-wire": [13, 13]}
 
