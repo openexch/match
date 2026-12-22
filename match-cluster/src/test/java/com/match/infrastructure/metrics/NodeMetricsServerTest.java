@@ -41,6 +41,23 @@ public class NodeMetricsServerTest {
                 out.contains("match_order_latency_seconds_bucket{le=\"6.5536E-5\"} 1"));
     }
 
+    /** The time belongs to the change of role: on the leader, when it was elected. */
+    @Test
+    public void rendersWhenThePresentRoleWasTaken() {
+        NodeMetrics metrics = new NodeMetrics();
+        NodeMetricsServer server = new NodeMetricsServer(metrics);
+        assertTrue(server.render(), server.render().contains("\nmatch_cluster_role_since_ms -1\n"));
+        metrics.setRole(0, 1_000L);
+        metrics.setRole(2, 1_798_000_000_123L);
+        metrics.setRole(2, 1_798_000_009_999L); // told again: the same leadership
+        String out = server.render();
+        assertTrue(out, out.contains("# TYPE match_cluster_role_since_ms gauge\n"));
+        assertTrue(out, out.contains("\nmatch_cluster_role_since_ms 1798000000123\n"));
+        metrics.setRole(0, 1_798_000_010_000L);
+        metrics.setRole(2, 1_798_000_020_000L); // elected again in the next term
+        assertTrue(server.render().contains("\nmatch_cluster_role_since_ms 1798000020000\n"));
+    }
+
     /** The three parts of the last snapshot as the service thread timed them: -1 before one, seconds after. */
     @Test
     public void rendersTheLastSnapshotsTimings() {
