@@ -8,7 +8,8 @@ JVM jar) has goarch "all" and is published once, for every architecture.
 
 Subcommands (all refuse rather than guess; a refusal exits non-zero with the reason on stderr):
   stage      copy dist/<f> to <out>/files/<f>-<goos>-<goarch> and record its entry in <out>/entries/<goarch>.json
-  manifest   merge the staged entries into <pkg>/files/manifest.json with the build's identity and schema pin
+  manifest   merge the staged entries into <pkg>/files/manifest.json (contract 2) with the build's identity, the
+             interfaces it provides and requires, and the settings it accepts
   verify     check a directory against its manifest.json: exactly the listed files, each sha256 and size
   sums       write SHA256SUMS for the artifact files of a package
   push       oras push a package directory as one OCI artifact (to a registry or a local OCI layout)
@@ -36,8 +37,19 @@ MANIFEST = "manifest.json"
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 ARCHES = ("amd64", "arm64", "all")
 CHANNELS = ("edge", "release")
-VERSION_RE = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
+VERSION_RE = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-rc\.[1-9][0-9]*)?$")
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]*$")
+SETTING_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
+
+CONTRACT = 2
+# Every interface name a manifest may carry, in provides or requires. A name outside this list is refused.
+INTERFACES = frozenset((
+    "money-wire", "order-wire", "me-journal", "order-journal", "cluster-auth", "core-behaviour", "match-behaviour",
+    "aeron-protocol", "config-status", "genesis-input", "genesis-activation", "bridge-cli", "engine-http",
+    "money-read-db", "market-history-db", "projection-db", "gateway-api",
+    "market-catalog", "reserved-position-limit", "nonzero-fill-quote", "ready-edge", "ready-edge-environment",
+    "market-sim-catalog",
+))
 
 
 def refuse(msg):
@@ -56,6 +68,53 @@ def sha256_of(path):
 def check_sha(value, what):
     if not SHA_RE.match(value or ""):
         refuse(f"{what} must be a full 40-hex commit sha, got {value!r}")
+
+
+def is_version(v):
+    return type(v) is int and v >= 1
+
+
+def load_json(path, what):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (OSError, ValueError) as e:
+        refuse(f"{what} {path}: {e}")
+
+
+def read_provides_settings(path):
+    """The jar's own statement (PackageInterfaces): {"provides": {name: version}, "settings": [ENV_KEY, ...]}."""
+    d = load_json(path, "--describe")
+    if not isinstance(d, dict) or set(d) != {"provides", "settings"}:
+        refuse(f"--describe {path} must hold exactly provides and settings")
+    provides, settings = d["provides"], d["settings"]
+    if not isinstance(provides, dict) or not provides:
+        refuse("provides must be a non-empty object")
+    for name, v in provides.items():
+        if name not in INTERFACES:
+            refuse(f"provides names an unknown interface {name!r}")
+        if not is_version(v):
+            refuse(f"provides {name} must be a positive integer, got {v!r}")
+    if not isinstance(settings, list) or not all(isinstance(k, str) and SETTING_RE.match(k) for k in settings):
+        refuse(f"settings must be a list of environment variable names, got {settings!r}")
+    if len(set(settings)) != len(settings):
+        refuse(f"settings lists a name twice: {settings}")
+    return dict(sorted(provides.items())), sorted(settings)
+
+
+def read_requires(path):
+    """interfaces.json: {"requires": {name: [min, max]}}, each range inclusive."""
+    d = load_json(path, "--interfaces")
+    if not isinstance(d, dict) or set(d) != {"requires"} or not isinstance(d["requires"], dict):
+        refuse(f"--interfaces {path} must hold exactly a requires object")
+    for name, r in d["requires"].items():
+        if name not in INTERFACES:
+            refuse(f"requires names an unknown interface {name!r}")
+        if not (isinstance(r, list) and len(r) == 2 and all(is_version(v) for v in r)):
+            refuse(f"requires {name} must be [min, max] of positive integers, got {r!r}")
+        if r[0] > r[1]:
+            refuse(f"requires {name} has min {r[0]} above max {r[1]}")
+    return dict(sorted(d["requires"].items()))
 
 
 def cmd_stage(a):
@@ -105,8 +164,8 @@ def cmd_manifest(a):
     if a.channel not in CHANNELS:
         refuse(f"--channel must be one of {CHANNELS}, got {a.channel!r}")
     if a.channel == "release":
-        if not VERSION_RE.match(a.version or ""):
-            refuse(f"a release needs a version X.Y.Z, got {a.version!r}")
+        if not VERSION_RE.fullmatch(a.version or ""):
+            refuse(f"a release needs a version X.Y.Z or X.Y.Z-rc.N, got {a.version!r}")
         if a.tag != f"v{a.version}":
             refuse(f"a release's tag must be v{a.version}, got {a.tag!r}")
     elif a.version or a.tag:
@@ -132,7 +191,11 @@ def cmd_manifest(a):
     if len(set(names)) != len(names) or MANIFEST in names:
         refuse("artifact names collide")
 
+    provides, settings = read_provides_settings(a.describe)
+    requires = read_requires(a.interfaces)
+
     m = {
+        "contract": CONTRACT,
         "repo": a.repo,
         "sha": a.sha,
         "shortSha": a.short_sha,
@@ -143,18 +206,16 @@ def cmd_manifest(a):
         "builtAt": a.built_at,
         "runId": a.run_id,
     }
-    if a.no_money_schema:
-        if a.money_version is not None or a.money_ref or a.money_sha256:
-            refuse("--no-money-schema with a money schema pin")
-    else:
-        if a.money_version is None or a.money_version < 1:
-            refuse("--money-version must be a positive integer")
-        check_sha(a.money_ref, "--money-ref")
+    m["provides"] = provides
+    m["requires"] = requires
+    # The money schema's sha256 sits beside money-wire only: the console compares it across the set.
+    if "money-wire" in provides or "money-wire" in requires:
         if not re.match(r"^[0-9a-f]{64}$", a.money_sha256 or ""):
-            refuse(f"--money-sha256 must be 64 hex, got {a.money_sha256!r}")
-        m["moneySchemaVersion"] = a.money_version
+            refuse(f"money-wire needs --money-sha256 of 64 hex, got {a.money_sha256!r}")
         m["moneySchemaSha256"] = a.money_sha256
-        m["moneySchemaRef"] = a.money_ref
+    elif a.money_sha256:
+        refuse("--money-sha256 given but the package neither provides nor requires money-wire")
+    m["settings"] = settings
     m["artifacts"] = artifacts
 
     path = os.path.join(files_dir, MANIFEST)
@@ -307,10 +368,9 @@ def main():
     s.add_argument("--version", default="")
     s.add_argument("--built-at", required=True)
     s.add_argument("--run-id", required=True)
-    s.add_argument("--money-version", type=int)
-    s.add_argument("--money-ref")
-    s.add_argument("--money-sha256")
-    s.add_argument("--no-money-schema", action="store_true")
+    s.add_argument("--describe", required=True, help="the jar's PackageInterfaces output: provides and settings")
+    s.add_argument("--interfaces", required=True, help="interfaces.json of the packaged commit: requires")
+    s.add_argument("--money-sha256", help="only when the package provides or requires money-wire")
     s.set_defaults(fn=cmd_manifest)
 
     s = sub.add_parser("verify")

@@ -5,6 +5,7 @@ import com.match.application.orderbook.ArrayMatchingEngine;
 import com.match.application.orderbook.DirectMatchingEngine;
 import com.match.application.orderbook.MatchingEngine;
 import com.match.application.orderbook.OrderRejectReason;
+import com.match.application.orderbook.QuoteFloor;
 import com.match.application.publisher.MatchEventSink;
 import com.match.application.publisher.OrderStatusType;
 import com.match.domain.FixedPoint;
@@ -261,12 +262,10 @@ public class Engine {
             }
             return journalRejectionV2(c, timestamp, com.match.domain.commands.DurableCommandOutcome.CONFLICT);
         }
-        // B4: capacity.
-        if (ledger.size() >= ledger.capacity()) {
-            capacityCount = capacityCount + 1;
-            return journalRejectionV2(c, timestamp, com.match.domain.commands.DurableCommandOutcome.CAPACITY);
-        }
-        // B5 / B6 / B7: recorded.
+        // Resolve the command before capacity admission. UNKNOWN_MARKET, UNKNOWN_LEG and WRONG_OWNER
+        // are cheap for a forwarder to manufacture, so they may consume at most the lower half of C.
+        // Retained copies still have normal durable duplicate semantics; once the high-water mark is
+        // reached, CAPACITY is unrecorded and the upper half remains available to resolved commands.
         final MatchingEngine engine = engines.get(c.marketId());
         int reject = 0;
         if (engine == null) {
@@ -274,6 +273,12 @@ public class Engine {
         } else if (c.kind() != CMD_CREATE) {
             reject = derivedOwnership(engine, c);
         }
+        if ((reject != 0 && ledger.size() >= ledger.rejectionRetentionLimit())
+                || ledger.size() >= ledger.capacity()) {
+            capacityCount = capacityCount + 1;
+            return journalRejectionV2(c, timestamp, com.match.domain.commands.DurableCommandOutcome.CAPACITY);
+        }
+        // B5 / B6 / B7: recorded.
         if (reject != 0) {
             outcome.set(c, currentLogPosition, timestamp, 0L, -1, 0, false, reject);
         } else {
@@ -661,15 +666,67 @@ public class Engine {
      */
     public static Int2ObjectHashMap<MatchingEngine> buildEngines(EngineConfigState config) {
         final Int2ObjectHashMap<MatchingEngine> built = new Int2ObjectHashMap<>();
-        final boolean array = EngineConfigState.IMPL_ARRAY.equals(config.impl);
         for (EngineConfigState.MarketDef m : config.markets) {
-            built.put(m.marketId, array
-                    ? new ArrayMatchingEngine(m.minPrice, m.maxPrice, m.tickSize,
-                            (int) config.bookCapacity, (int) config.maxMatchesPerOrder)
-                    : new DirectMatchingEngine(m.minPrice, m.maxPrice, m.tickSize,
-                            (int) config.maxMatchesPerOrder, (int) config.maxOrdersPerLevel));
+            built.put(m.marketId, buildBook(config, m));
         }
         return built;
+    }
+
+    /**
+     * Build just the proposed book, outside the engine thread, from the captured creation values.
+     * The caller budgets the order slots per side before construction. This is a detached allocation,
+     * never a route or an EngineConfig decision. A future install must recheck the captured revision.
+     */
+    static MatchingEngine prepareBook(EngineConfigState current, EngineConfigState.MarketDef next,
+                                      int reservedSlotsPerSide) {
+        if (current == null || next == null || current.markets.length == 0 || reservedSlotsPerSide <= 0) {
+            throw new IllegalArgumentException("missing configuration, market or reservation");
+        }
+        if (next.marketId <= current.markets[current.markets.length - 1].marketId) {
+            throw new IllegalArgumentException("market ID must follow the installed IDs");
+        }
+        for (EngineConfigState.MarketDef live : current.markets) {
+            if (live.symbol.equals(next.symbol)) {
+                throw new IllegalArgumentException("market symbol already exists");
+            }
+        }
+        EngineConfigState candidate = EngineConfigState.of(current.configVersion, current.impl,
+                current.bookCapacity, current.maxMatchesPerOrder, current.maxOrdersPerLevel,
+                new EngineConfigState.MarketDef[]{next}, current.behaviorVersion,
+                current.commandLedgerCapacity, current.genesisId, current.maxWireVersion);
+        String invalid = candidate.invalidReason();
+        if (invalid != null) {
+            throw new IllegalArgumentException(invalid);
+        }
+        if (next.minPrice % next.tickSize != 0 || next.maxPrice % next.tickSize != 0) {
+            throw new IllegalArgumentException("price bounds must be on the tick grid");
+        }
+        long slots = current.bookCapacity;
+        if (EngineConfigState.IMPL_DIRECT.equals(current.impl)) {
+            long levels = (next.maxPrice - next.minPrice) / next.tickSize + 1;
+            slots = directBookSlots(levels, current.maxOrdersPerLevel);
+        }
+        if (slots > reservedSlotsPerSide) {
+            throw new IllegalArgumentException("insufficient reserved order slots");
+        }
+        return buildBook(current, next);
+    }
+
+    static long directBookSlots(long levels, long ordersPerLevel) {
+        // Four longs per slot. The pre-touch loop advances an int by 64 even on the last pass.
+        long maxSlots = (Integer.MAX_VALUE - 63L) / 4;
+        if (levels <= 0 || ordersPerLevel <= 0 || levels > maxSlots / ordersPerLevel) {
+            throw new IllegalArgumentException("direct book exceeds array limits");
+        }
+        return levels * ordersPerLevel;
+    }
+
+    private static MatchingEngine buildBook(EngineConfigState config, EngineConfigState.MarketDef m) {
+        return EngineConfigState.IMPL_ARRAY.equals(config.impl)
+                ? new ArrayMatchingEngine(m.minPrice, m.maxPrice, m.tickSize,
+                        (int) config.bookCapacity, (int) config.maxMatchesPerOrder)
+                : new DirectMatchingEngine(m.minPrice, m.maxPrice, m.tickSize,
+                        (int) config.maxMatchesPerOrder, (int) config.maxOrdersPerLevel);
     }
 
     /**
@@ -948,7 +1005,7 @@ public class Engine {
                 publishOrderStatus(marketId, timestamp, orderId, userId, OrderStatusType.FILLED,
                     0, filledQty, price, isBuy, omsOrderId, OrderRejectReason.NONE);
             } else {
-                // MATCH_LIMIT when the cap fired, IOC_REMAINDER otherwise (also for no match: an IOC
+                // MATCH_LIMIT or ZERO_QUOTE when blocked, IOC_REMAINDER otherwise (also for no match: an IOC
                 // that found no liquidity at its price is CANCELLED, never REJECTED).
                 iocRemainderCount = iocRemainderCount + 1;
                 publishOrderStatus(marketId, timestamp, orderId, userId, OrderStatusType.CANCELLED,
@@ -966,7 +1023,11 @@ public class Engine {
                                             long userId, boolean isBuy, long price, long omsOrderId,
                                             int matchCount, long quantity, long filledQty) {
         final boolean makerSideEmpty = isBuy ? engine.isAskEmpty() : engine.isBidEmpty();
-        if (matchCount == 0) {
+        if (engine.getLastRestRejectReason() == OrderRejectReason.ZERO_QUOTE) {
+            publishOrderStatus(marketId, timestamp, orderId, userId,
+                    matchCount == 0 ? OrderStatusType.REJECTED : OrderStatusType.CANCELLED,
+                    0, filledQty, price, isBuy, omsOrderId, OrderRejectReason.ZERO_QUOTE);
+        } else if (matchCount == 0) {
             if (makerSideEmpty) {
                 publishOrderStatus(marketId, timestamp, orderId, userId, OrderStatusType.REJECTED,
                     0, 0, price, isBuy, omsOrderId, OrderRejectReason.NO_LIQUIDITY);                     // row 1
@@ -1243,6 +1304,14 @@ public class Engine {
                 }
                 placeQuantity = reduced;
             }
+        }
+
+        // Check the corrected resting quantity before forfeiting the old leg. A crossing sell may still
+        // execute at a better bid, so crossing pairs are checked at the actual price during the sweep.
+        if (!QuoteFloor.hasQuote(newPrice, placeQuantity) && !wouldCrossOpposite(engine, isBuy, newPrice)) {
+            publishAmendRejection(marketId, timestamp, oldOrderId, userId,
+                    newPrice, isBuy, omsOrderId, OrderRejectReason.ZERO_QUOTE);
+            return;
         }
 
         // 1. Cancel existing order

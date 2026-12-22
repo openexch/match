@@ -361,7 +361,7 @@ public class AeronCluster {
                                                final MatchArchiveBoot archiveBoot, final ClusterConfig clusterConfig) {
         // with the member archive: a member that cut its log after a host restart and can no longer catch up exits
         // 78 naming the cut (a restart cannot bring the cut range back)
-        lifecycle.watchQuorum(module.context(), archiveBoot.archiveDir(), clusterConfig.peerCredentials().supplier());
+        lifecycle.watchQuorum(module.context(), archiveBoot.archiveDir(), clusterConfig.peerCredentials().archiveSupplier());
         return module;
     }
 
@@ -370,7 +370,7 @@ public class AeronCluster {
                                                     final MatchArchiveBoot archiveBoot,
                                                     final ClusterConfig clusterConfig) {
         lifecycle.watchQuorum(driver.consensusModule().context(), archiveBoot.archiveDir(),
-                clusterConfig.peerCredentials().supplier());
+                clusterConfig.peerCredentials().archiveSupplier());
         return driver;
     }
 

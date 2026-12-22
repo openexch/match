@@ -250,7 +250,7 @@ public final class ClusterConfig
 
         final AeronArchive.Context replicationArchiveContext = new AeronArchive.Context()
                 .controlResponseChannel("aeron:udp?endpoint=" + hostname + ":0")
-                .credentialsSupplier(peerCredentials.supplier());
+                .credentialsSupplier(peerCredentials.archiveSupplier());
 
         // ==================== ULTRA-LOW LATENCY ARCHIVE CONFIG ====================
         final Archive.Context archiveContext = new Archive.Context()
@@ -398,7 +398,7 @@ public final class ClusterConfig
             // the follower retention floor reads the leader's log start from the leader's member archive as a REPLICA
             // reader: the same credential this member's archive presents for replication. It stays in this closure;
             // the service gets the wiring, never the credential.
-            final io.aeron.security.CredentialsSupplier floorCredentials = peerCredentials.supplier();
+            final io.aeron.security.CredentialsSupplier floorCredentials = peerCredentials.archiveSupplier();
             engineService.retentionFloor((pruner, cluster, isLeader) -> pruner.reportWatermark(
                     com.openexchange.cluster.ClusterMemberPositions.from(cluster.aeron(), cluster.context()),
                     isLeader, floorCredentials));

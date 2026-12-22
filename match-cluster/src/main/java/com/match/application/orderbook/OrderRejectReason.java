@@ -93,6 +93,9 @@ public final class OrderRejectReason {
      */
     public static final int AMEND_REMAINING_MISMATCH = 16;
 
+    /** The proposed fill or a resting quantity would be worth less than one quote atom. */
+    public static final int ZERO_QUOTE = 17;
+
     private OrderRejectReason() {} // Constants only
 
     public static String describe(int reason) {
@@ -113,6 +116,7 @@ public final class OrderRejectReason {
             case BUDGET_EXHAUSTED: return "BUDGET_EXHAUSTED";
             case AMEND_NO_REMAINDER: return "AMEND_NO_REMAINDER";
             case AMEND_REMAINING_MISMATCH: return "AMEND_REMAINING_MISMATCH";
+            case ZERO_QUOTE: return "ZERO_QUOTE";
             default: return "UNKNOWN(" + reason + ")";
         }
     }

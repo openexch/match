@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
     tags: ['v*']
+  schedule:
+    - cron: '9 1 * * *'
+  workflow_dispatch:
   pull_request:
 
 # PR runs supersede each other: only the latest push to a branch is interesting.
@@ -18,6 +21,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Ordinary PRs test inside compile. Full runs require every downstream test job.
   # ---- build, then tests in parallel ----
   # compile builds every module once (tests skipped) and hands the result to the test jobs: unit runs every test
   # class except the cluster ones, cluster runs the cluster test classes (*ClusterTest, *ProcessTest) split over
@@ -27,8 +31,10 @@ jobs:
   # A failed test job is re-run on its own with "Re-run failed jobs": only the failed shard runs again, against the
   # same compile output. Tests are never retried automatically; a re-run is diagnosis, not a way to turn red green.
   compile:
+    env:
+      QUICK: ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci') && 5 || 20 }}
     permissions:
       contents: read
       packages: read
@@ -36,6 +42,10 @@ jobs:
       m2-key: ${{ steps.m2.outputs.cache-primary-key }}
     steps:
       - uses: actions/checkout@v7
+      - name: Test release policy
+        run: bash .github/scripts/test-release-gate.sh
+      - name: Test the package manifest
+        run: python3 -I .github/scripts/test_package.py
 
       - name: Set up Java 21
         uses: actions/setup-java@v6
@@ -86,7 +96,14 @@ jobs:
 
       # install, not package: the test jobs run surefire directly (no lifecycle, so nothing recompiles), and a module
       # resolves its in-repo dependencies (match-common, the parent pom) from the local repository then.
+      - name: Fast unit tests
+        if: env.QUICK == 'true'
+        run: time make test MVN_FLAGS="-B -s .mvn-settings.xml"
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Build every module, tests skipped
+        if: env.QUICK != 'true'
         run: mvn -B -s .mvn-settings.xml clean install -DskipTests
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -95,6 +112,7 @@ jobs:
       # failed shard gets the same bytes, and nothing keyed by a cache key can hand a test job another run's build.
       # Jars stay out: no test reads a module's own jar, and the in-repo dependencies travel as installed artifacts.
       - name: Pack the build for the test jobs
+        if: env.QUICK != 'true'
         run: |
           set -euo pipefail
           tar -czf "$RUNNER_TEMP/build.tgz" --exclude='*/target/*.jar' */target \
@@ -102,6 +120,7 @@ jobs:
           ls -l "$RUNNER_TEMP/build.tgz"
 
       - name: Hand the build to the test jobs
+        if: env.QUICK != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: build-output
@@ -112,7 +131,7 @@ jobs:
 
       # A pull request's image-check job builds the container image from this jar.
       - name: Keep the engine jar for the image check
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'full-ci')
         uses: actions/upload-artifact@v4
         with:
           name: image-jar
@@ -126,7 +145,7 @@ jobs:
       # with the goals the test jobs run. The ls fails the job if that ever stops fetching it, rather than leaving
       # every test job to download it again.
       - name: Warm the Maven repository for the test jobs
-        if: steps.m2.outputs.cache-hit != 'true'
+        if: env.QUICK != 'true' && steps.m2.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           mvn -B -s .mvn-settings.xml dependency:go-offline
@@ -144,13 +163,14 @@ jobs:
         run: rm -rf ~/.m2/repository/com/match
 
       - name: Save the Maven repository
-        if: steps.m2.outputs.cache-hit != 'true'
+        if: env.QUICK != 'true' && steps.m2.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: ~/.m2/repository
           key: ${{ steps.m2.outputs.cache-primary-key }}
 
   unit:
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')
     needs: [compile]
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -197,7 +217,7 @@ jobs:
         run: |
           set -euo pipefail
           .github/ci/test-shards.py excludes "$RUNNER_TEMP/unit.excludes"
-          mvn -B -s .mvn-settings.xml --fail-at-end \
+          ./test-mvn -B -s .mvn-settings.xml --fail-at-end \
             org.jacoco:jacoco-maven-plugin:prepare-agent \
             org.apache.maven.plugins:maven-surefire-plugin:test \
             -Dsurefire.excludesFile="$RUNNER_TEMP/unit.excludes"
@@ -216,6 +236,7 @@ jobs:
           retention-days: 7
 
   cluster:
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')
     needs: [compile]
     name: cluster (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-latest
@@ -267,7 +288,7 @@ jobs:
           set -euo pipefail
           .github/ci/test-shards.py plan ${{ strategy.job-total }}
           .github/ci/test-shards.py shard ${{ matrix.shard }} ${{ strategy.job-total }} "$RUNNER_TEMP/shard.includes"
-          mvn -B -s .mvn-settings.xml --fail-at-end \
+          ./test-mvn -B -s .mvn-settings.xml --fail-at-end \
             org.jacoco:jacoco-maven-plugin:prepare-agent \
             org.apache.maven.plugins:maven-surefire-plugin:test \
             -Dsurefire.includesFile="$RUNNER_TEMP/shard.includes"
@@ -296,8 +317,13 @@ jobs:
     steps:
       - name: Every test job passed
         env:
+          QUICK: ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci') }}
           RESULTS: ${{ toJSON(needs) }}
         run: |
+          if [ "$QUICK" = true ]; then
+            jq -e '.compile.result == "success" and .unit.result == "skipped" and .cluster.result == "skipped"' <<< "$RESULTS" || exit 1
+            exit 0
+          fi
           echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
           echo "$RESULTS" | jq -e 'all(.[]; .result == "success")' > /dev/null
 
@@ -305,11 +331,13 @@ jobs:
   # private repo without GitHub Advanced Security; triaged findings go in .trivyignore.
   security:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v7
 
       - name: Trivy scan (dependencies + secrets)
-        uses: aquasecurity/trivy-action@v0.36.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: fs
           scanners: vuln,secret
@@ -317,18 +345,8 @@ jobs:
           exit-code: 1
           ignore-unfixed: true
 
-  # Puts the shaded engine jar in S3 under its commit sha, so the demo box
-  # deploys by downloading rather than by compiling.
-  #
-  # Why the box does not build it: it is a 15 GB machine running the live money
-  # path with the matching engine busy-spinning on pinned cores, and a Maven
-  # build there takes RAM and CPU from it. And a bundle records the buildSha of
-  # the jar that wrote it, so replaying an old incident means booting that exact
-  # jar — which only works if it still exists somewhere other than a working
-  # tree that has since moved on.
-  #
-  # A job here rather than its own workflow so `needs` is a real gate: two
-  # workflows cannot depend on each other.
+  # Main publishes pinned Maven dependencies for downstream builds. Only verified
+  # version tags publish runtime jars and images.
   publish:
     # compile for the key of the Maven repository it restores (build already waits for it).
     needs: [compile, build, security]
@@ -337,19 +355,13 @@ jobs:
     # infrastructure turns main red for a reason unrelated to the code. Turn it on
     # with: gh variable set ARTIFACT_PUBLISH --body true
     if: github.event_name == 'push' && vars.ARTIFACT_PUBLISH == 'true'
-    # One publish at a time per repo, the next one queues. Serialising the writes
-    # is what keeps them ordered.
-    #
-    # Worth knowing the limit: GitHub keeps ONE pending run per group, so a third
-    # publish arriving while one runs and one waits displaces the waiting one.
-    # That is why the pointer move below is also written to only ever go forward,
-    # rather than trusting the queue to deliver in order.
     concurrency:
-      group: publish-${{ github.repository }}
+      group: publish-${{ github.repository }}-${{ github.ref }}
       cancel-in-progress: false
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: read # verify main CI for release tags
       packages: write # deploys match-common (the cross-repo wire artifact) to GitHub Packages
       id-token: write # OIDC: no long-lived AWS keys in this repo
     env:
@@ -408,32 +420,21 @@ jobs:
             }
           done
 
-      # Where this build belongs. A branch push is addressed by commit sha and is
-      # fetchable but not deployable in production; a tag push is addressed by
-      # the tag under releases/ and is the only thing the release channel will
-      # install. Both are published: replaying an old incident needs the commit
-      # build that produced its state, whether or not it was ever released.
-      - name: Work out where this build belongs
+      - name: Verify release tag and main CI
+        if: github.ref_type == 'tag'
         id: dest
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
-            TAG="${GITHUB_REF#refs/tags/}"
-            echo "prefix=${ARTIFACT}/releases/${TAG}" >> "$GITHUB_OUTPUT"
-            echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-            echo "release=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "prefix=${ARTIFACT}/${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
-            echo "tag=" >> "$GITHUB_OUTPUT"
-            echo "release=false" >> "$GITHUB_OUTPUT"
-          fi
-          # Stamped once here and reused, so the value in the manifest is the same
-          # one the pointer comparison sorts on. Two calls to date would be two
-          # different answers to "when was this built".
+          bash .github/scripts/release-gate.sh "$GITHUB_REF" "$GITHUB_SHA"
+          echo "prefix=${ARTIFACT}/releases/${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
           echo "builtAt=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
 
       - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@v6
+        if: steps.dest.outcome == 'success'
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           role-to-assume: arn:aws:iam::675715936685:role/openexch-ci-artifact-publisher
           aws-region: eu-central-1
@@ -447,7 +448,7 @@ jobs:
       # see CONTRIBUTING.md), which would otherwise leave the jar unable to say
       # which release it belongs to. Stamped here rather than guessed later.
       - name: Stamp the release version into the jar
-        if: steps.dest.outputs.release == 'true'
+        if: steps.dest.outcome == 'success'
         env:
           TAG: ${{ steps.dest.outputs.tag }}
         run: |
@@ -475,6 +476,7 @@ jobs:
           done
 
       - name: Publish
+        if: steps.dest.outcome == 'success'
         env:
           DEST: ${{ steps.dest.outputs.prefix }}
           TAG: ${{ steps.dest.outputs.tag }}
@@ -521,6 +523,7 @@ jobs:
       # that says yes. cluster-kit's first publish reported success having
       # uploaded nothing, and only the consumers' builds noticed.
       - name: Verify the uploads landed
+        if: steps.dest.outcome == 'success'
         env:
           DEST: ${{ steps.dest.outputs.prefix }}
         run: |
@@ -533,49 +536,14 @@ jobs:
             echo "$m round-tripped"
           done
 
-      # Branch pushes only. The pointer moves after the payload is verified
-      # readable, so "latest" can never name a prefix that is not fully there.
-      #
-      # Releases deliberately have NO pointer: the newest release is computed by
-      # listing the prefixes. A pointer would be moved by whichever run finished
-      # last, and two tags' runs can finish out of order, which would leave the
-      # release channel installing an older version than it had.
-      - name: Move the latest pointer
-        if: steps.dest.outputs.release == 'false'
-        env:
-          BUILT_AT: ${{ steps.dest.outputs.builtAt }}
-        run: |
-          set -euo pipefail
-
-          # Compare before writing. Serialising publishes makes them ordered in
-          # the common case, but a displaced pending run or a retried old one can
-          # still arrive late, and a pointer that went backwards would hand the
-          # box an older build than it already had. ISO-8601 UTC sorts
-          # lexicographically, so the string comparison IS a time comparison.
-          CURRENT=$(aws s3 cp "s3://${BUCKET}/${ARTIFACT}/latest" - 2>/dev/null || true)
-          if [ -n "$CURRENT" ] && [ "$CURRENT" != "${GITHUB_SHA}" ]; then
-            CURRENT_AT=$(aws s3 cp "s3://${BUCKET}/${ARTIFACT}/${CURRENT}/manifest.json" - \
-              2>/dev/null | jq -r '.builtAt // ""' || true)
-            if [ -n "$CURRENT_AT" ] && [ "$CURRENT_AT" \> "$BUILT_AT" ]; then
-              echo "latest already names ${CURRENT} built at ${CURRENT_AT}, which is newer than"
-              echo "this build (${BUILT_AT}); leaving the pointer alone."
-              exit 0
-            fi
-          fi
-
-          printf '%s' "${GITHUB_SHA}" > latest
-          aws s3 cp latest "s3://${BUCKET}/${ARTIFACT}/latest" \
-            --content-type text/plain --no-progress
-
       - name: Say what was published
+        if: steps.dest.outcome == 'success'
         env:
           DEST: ${{ steps.dest.outputs.prefix }}
         run: echo "published s3://${BUCKET}/${DEST}"
 
-      # The image job builds the container image from this exact jar: the one just verified in S3. Main only; a tag
-      # publishes no image.
       - name: Keep the published engine jar for the image job
-        if: github.ref == 'refs/heads/main'
+        if: steps.dest.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: image-jar
@@ -594,6 +562,7 @@ jobs:
       # it still fails the job loudly (a wire artifact that silently did not publish
       # is how consumers drift).
       - name: Deploy match-common to GitHub Packages
+        if: github.ref == 'refs/heads/main'
         id: wire
         env:
           GITHUB_ACTOR: ${{ github.actor }}
@@ -629,6 +598,7 @@ jobs:
       # PR is always exactly this bump on top of current main: never stale, never
       # conflicting with its own base, and never more than one per producer.
       - name: Open consumer bump PRs
+        if: steps.wire.outcome == 'success'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.CONSUMER_BUMP_TOKEN }}
@@ -686,7 +656,7 @@ jobs:
   # builds it for both platforms from the jar its build job made and pushes nothing; the token here can only read.
   image-check:
     needs: [build]
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'full-ci')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -704,11 +674,11 @@ jobs:
       - name: Stage the build context
         run: cp LICENSE NOTICE image-context/
 
-      - uses: docker/setup-qemu-action@v4
-      - uses: docker/setup-buildx-action@v4
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Build the image for linux/amd64 and linux/arm64 (not pushed)
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: image-context
           file: deploy/oci/Dockerfile
@@ -718,16 +688,13 @@ jobs:
           provenance: false
           sbom: false
 
-  # On main, after the publish job: the image is built from the very jar that job verified and published, pushed to
-  # the GitHub container registry under the full commit sha, given a build provenance attestation (keyless: an OIDC
-  # token per run, no signing key anywhere in CI), and `nightly` is moved to it. Gated by the publish job, so it runs
-  # only where publishing is switched on, and never for a tag or a fork.
+  # Build the release image from the exact jar verified above.
   image:
     needs: [publish]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    # One image publish at a time; the nightly move below is also written to only ever go forward.
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    # Serialise publication of the same version.
     concurrency:
-      group: image-${{ github.repository }}
+      group: image-${{ github.repository }}-${{ github.ref }}
       cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -739,7 +706,6 @@ jobs:
     env:
       IMAGE: ghcr.io/openexch/match
     steps:
-      # Full history: the nightly move compares commits.
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
@@ -765,11 +731,11 @@ jobs:
           cp LICENSE NOTICE image-context/
           echo "BUILT_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
 
-      - uses: docker/setup-qemu-action@v4
-      - uses: docker/setup-buildx-action@v4
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Log in to the GitHub container registry
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -777,7 +743,7 @@ jobs:
 
       - name: Build and push the image for linux/amd64 and linux/arm64
         id: push
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: image-context
           file: deploy/oci/Dockerfile
@@ -787,7 +753,9 @@ jobs:
           outputs: type=image,oci-mediatypes=true,push=true
           provenance: false
           sbom: false
-          tags: ${{ env.IMAGE }}:${{ github.sha }}
+          tags: |
+            ${{ env.IMAGE }}:${{ github.sha }}
+            ${{ env.IMAGE }}:${{ github.ref_name }}
           labels: |
             org.opencontainers.image.title=Open Exchange matching engine
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
@@ -810,32 +778,6 @@ jobs:
           subject-digest: ${{ steps.push.outputs.digest }}
           push-to-registry: true
           create-storage-record: false
-
-      # Same rule as the S3 latest pointer: never backwards. A displaced or retried older run can finish after a newer
-      # one, so nightly moves only when the commit it names now is an ancestor of this one (or it does not exist yet).
-      # A single-source imagetools create copies the index unchanged, so nightly carries the digest the attestation
-      # names; the last check proves it.
-      - name: Move nightly
-        env:
-          DIGEST: ${{ steps.push.outputs.digest }}
-        run: |
-          set -euo pipefail
-          CURRENT=$(docker buildx imagetools inspect --raw "${IMAGE}:nightly" 2>/dev/null \
-            | jq -r '.annotations["org.opencontainers.image.revision"] // ""' || true)
-          if [ -n "$CURRENT" ] && [ "$CURRENT" != "${GITHUB_SHA}" ]; then
-            if ! git cat-file -e "${CURRENT}^{commit}" 2>/dev/null \
-              || ! git merge-base --is-ancestor "$CURRENT" "${GITHUB_SHA}"; then
-              echo "nightly names ${CURRENT}, which is not an ancestor of ${GITHUB_SHA}; leaving it alone."
-              exit 0
-            fi
-          fi
-          docker buildx imagetools create --tag "${IMAGE}:nightly" "${IMAGE}@${DIGEST}"
-          MOVED=$(docker buildx imagetools inspect "${IMAGE}:nightly" --format '{{json .Manifest}}' | jq -r .digest)
-          [ "$MOVED" = "$DIGEST" ] || {
-            echo "::error::nightly is ${MOVED}, expected ${DIGEST}"
-            exit 1
-          }
-          echo "nightly -> ${IMAGE}@${DIGEST} (${GITHUB_SHA})"
 
       - name: Say what was pushed
         env:

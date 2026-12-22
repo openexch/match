@@ -1,12 +1,9 @@
 # Publishes the engine jars as a package the console deploys, in two ways, both only after the gates of the CI workflow
 # passed on the very commit being packaged. The tests are not run again here: the gate is the green CI run of that sha.
 #
-#   GHCR edge (workflow_dispatch ONLY): ghcr.io/openexch/match-package:<full sha>, one OCI artifact holding every file
-#      and manifest.json. A merge is never a deploy: dispatching this workflow is the deliberate act that makes a main
-#      commit deployable on the edge channel. Input `ref` (default main) resolves to a full sha that must be on main's
-#      history and must have a CI run of its push to main whose gate jobs (compile build security) succeeded.
-#      `dry_run` packages into a local OCI layout and pushes nothing; a pull request that changes this workflow or its
-#      scripts runs the same dry run on main's tip.
+#   A PR or default dispatch verifies a local OCI layout. A manual main dispatch may explicitly
+#   publish an Edge package to GHCR by full SHA. Only release tags create GitHub Releases.
+#   A release requires an annotated vX.Y.Z or vX.Y.Z-rc.N tag on a commit with a successful main push run.
 #   Release (v* tag, automatic): when the CI run of the tag push completes green, a GitHub Release with every file and
 #      SHA256SUMS and manifest.json uploaded last, and the same files on GHCR under the tag's sha.
 #
@@ -20,14 +17,14 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: Branch, tag or full commit sha to publish on the edge channel; it must be on main's history with a green CI push run
+        description: Full main commit SHA for Edge publication. Dry runs also accept branches and tags.
         required: true
         default: main
         type: string
       dry_run:
-        description: Package into a local OCI layout only; push nothing to GHCR
+        description: Verify only (default). Uncheck to publish a public Edge package to GHCR from main.
         required: true
-        default: false
+        default: true
         type: boolean
   # The release path: CI runs the full gate on a tag push; this workflow starts when that run completes.
   workflow_run:
@@ -38,6 +35,9 @@ on:
   pull_request:
     paths:
       - .github/workflows/package.yml
+      - .github/scripts/release-gate.sh
+      - .github/scripts/edge-gate.sh
+      - .github/scripts/test-release-gate.sh
       - .github/scripts/package.py
       - .github/scripts/install-oras.sh
 
@@ -69,8 +69,6 @@ jobs:
       push_ghcr: ${{ steps.r.outputs.push_ghcr }}
       release: ${{ steps.r.outputs.release }}
       built_at: ${{ steps.r.outputs.built_at }}
-      money_version: ${{ steps.r.outputs.money_version }}
-      money_ref: ${{ steps.r.outputs.money_ref }}
       ci_run: ${{ steps.r.outputs.ci_run }}
     steps:
       - uses: actions/checkout@v7
@@ -98,10 +96,10 @@ jobs:
           PUSH_GHCR=false; RELEASE=false; TAG=""; VERSION=""
           case "$EVENT" in
             workflow_run)
-              # A release. A tag that is not vX.Y.Z is refused by the manifest step (package.py).
+              # A release. A tag that is not vX.Y.Z or vX.Y.Z-rc.N is refused by the manifest step (package.py).
               [ "${WR_CONCLUSION}" = "success" ] || refuse "the CI run ${WR_ID} of ${WR_BRANCH} concluded '${WR_CONCLUSION}'; no release"
               TAG="${WR_BRANCH}"; SHA="${WR_SHA}"; RUN="${WR_ID}"
-              [[ "${TAG}" =~ ^v[A-Za-z0-9._-]+$ ]] || refuse "'${TAG}' is not a v* tag name"
+              bash .github/scripts/release-gate.sh "refs/tags/$TAG" "$SHA"
               TAG_SHA=$(git rev-parse --verify --quiet "refs/tags/${TAG}^{commit}") || refuse "tag ${TAG} does not exist"
               [ "${TAG_SHA}" = "${SHA}" ] || refuse "tag ${TAG} names ${TAG_SHA}, the CI run built ${SHA}"
               VERSION="${TAG#v}"; REF="refs/tags/${TAG}"; CHANNEL=release; PUSH_GHCR=true; RELEASE=true
@@ -123,7 +121,10 @@ jobs:
                 --jq '.workflow_runs | sort_by(.created_at) | last | .id // empty')
               [ -n "${RUN}" ] || refuse "${SHA} has no CI run of a push to main; only a commit CI gated on main is published"
               REF=refs/heads/main; CHANNEL=edge
-              [ "${DRY_RUN}" = "true" ] || PUSH_GHCR=true
+              if [ "${DRY_RUN}" != "true" ]; then
+                bash .github/scripts/edge-gate.sh "$SHA" "$RUN"
+                PUSH_GHCR=true
+              fi
               ;;
             *) refuse "unexpected event ${EVENT}" ;;
           esac
@@ -139,8 +140,6 @@ jobs:
             echo "gate $g: success (CI run ${RUN})"
           done
 
-          # match speaks no money schema: its manifest carries no moneySchemaVersion/moneySchemaRef (the console exempts it)
-          MONEY_VERSION=""; MONEY_REF=""
           {
             echo "sha=${SHA}"
             echo "short_sha=$(git rev-parse --short=7 "${SHA}")"
@@ -153,8 +152,6 @@ jobs:
             echo "push_ghcr=${PUSH_GHCR}"
             echo "release=${RELEASE}"
             echo "built_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-            echo "money_version=${MONEY_VERSION}"
-            echo "money_ref=${MONEY_REF}"
             echo "ci_run=${RUN}"
           } | tee -a "$GITHUB_OUTPUT"
 
@@ -250,6 +247,15 @@ jobs:
           done
           python3 -I .ci/.github/scripts/package.py stage --dist dist --out package --files "${FILES}" --goarch all
 
+      # What the build speaks, for the manifest: the interfaces it provides and the settings it accepts, printed by the
+      # engine jar just staged from its own constants, and the ranges it requires from this commit's interfaces.json.
+      - name: State the interfaces of the build
+        run: |
+          set -euo pipefail
+          java -cp dist/match-cluster.jar com.match.infrastructure.persistence.PackageInterfaces > package/describe.json
+          cp interfaces.json package/interfaces.json
+          cat package/describe.json package/interfaces.json
+
       - name: Hand the package to the publishing jobs
         uses: actions/upload-artifact@v4
         with:
@@ -302,7 +308,7 @@ jobs:
           python3 -I .github/scripts/package.py manifest --pkg pkg "${ARCH_ARGS[@]}" \
             --repo "${COMPONENT}" --sha "${SOURCE_SHA}" --short-sha "${SHORT_SHA}" --ref "${REF}" --tag "${TAG}" \
             --channel "${CHANNEL}" --version "${VERSION}" --built-at "${BUILT_AT}" --run-id "${GITHUB_RUN_ID}" \
-            --no-money-schema
+            --describe pkg/describe.json --interfaces pkg/interfaces.json
           python3 -I .github/scripts/package.py sums pkg/files --out SHA256SUMS
 
       - name: Round-trip through a local OCI layout
@@ -322,19 +328,28 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  # GHCR: a dispatched edge build or a release. One OCI manifest, so the tag exists only when every layer is in. A sha is
+  # GHCR: a verified Edge build or release. One OCI manifest, so the tag exists only when every layer is in. A sha is
   # published once: a tag that already exists is left as it is (a re-dispatch, or a release of a commit already on the
   # edge channel) and only verified. Then the package is pulled back with NO credentials and every file checked against
   # its manifest: that is the proof the package is public and whole.
   ghcr:
     needs: [resolve, package]
-    if: ${{ !cancelled() && needs.package.result == 'success' && needs.resolve.outputs.push_ghcr == 'true' }}
+    if: >-
+      !cancelled() && needs.package.result == 'success' && needs.resolve.outputs.push_ghcr == 'true' &&
+      ((github.event_name == 'workflow_run' && needs.resolve.outputs.channel == 'release') ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+        inputs.dry_run == false && needs.resolve.outputs.channel == 'edge'))
+    concurrency:
+      group: match-package-ghcr-${{ needs.resolve.outputs.sha }}
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       contents: read
       packages: write
+      actions: read
     env:
+      TAG: ${{ needs.resolve.outputs.tag }}
       REPOSITORY: ghcr.io/openexch/match-package
       SOURCE_SHA: ${{ needs.resolve.outputs.sha }}
     steps:
@@ -353,9 +368,22 @@ jobs:
       - name: Push to GHCR
         id: push
         env:
+          CHANNEL: ${{ needs.resolve.outputs.channel }}
+          CI_RUN: ${{ needs.resolve.outputs.ci_run }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_REF: ${{ inputs.ref }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          case "$CHANNEL" in
+            edge)
+              GH_TOKEN="$GITHUB_TOKEN" bash .github/scripts/edge-gate.sh "$SOURCE_SHA" "$CI_RUN"
+              jq -e --arg sha "$SOURCE_SHA" '.repo == "match" and .sha == $sha and .contract == 2 and .channel == "edge" and
+                .ref == "refs/heads/main" and .tag == "" and .version == ""' dl/pkg/files/manifest.json >/dev/null
+              ;;
+            release) GH_TOKEN="$GITHUB_TOKEN" bash .github/scripts/release-gate.sh "refs/tags/$TAG" "$SOURCE_SHA" ;;
+            *) exit 1 ;;
+          esac
           AUTH="${RUNNER_TEMP}/ghcr-auth.json"
           printf '%s' "${GITHUB_TOKEN}" | oras login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin --registry-config "${AUTH}"
           STATE=$(python3 -I .github/scripts/package.py exists --repository "${REPOSITORY}" --registry-config "${AUTH}" --tag "${SOURCE_SHA}")
@@ -394,6 +422,7 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: write
+      actions: read
     env:
       TAG: ${{ needs.resolve.outputs.tag }}
       SOURCE_SHA: ${{ needs.resolve.outputs.sha }}
@@ -419,7 +448,12 @@ jobs:
             echo "::error::cannot tell whether a release for ${TAG} exists: ${OUT}"
             exit 1
           fi
-          gh release create "${TAG}" --repo "${GITHUB_REPOSITORY}" --verify-tag --title "${TAG}" \
+          bash .github/scripts/release-gate.sh "refs/tags/$TAG" "$SOURCE_SHA"
+          flags=()
+          if [[ "$TAG" == *-rc.* ]]; then
+            flags=(--prerelease --latest=false)
+          fi
+          gh release create "${TAG}" "${flags[@]}" --repo "${GITHUB_REPOSITORY}" --verify-tag --title "${TAG}" \
             --notes "Built from ${SOURCE_SHA} for linux/amd64 and linux/arm64. manifest.json lists every file with its sha256, size and architecture; SHA256SUMS carries the same checksums."
           FILES=$(jq -r '.artifacts[].name' dl/pkg/files/manifest.json)
           for f in ${FILES}; do

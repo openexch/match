@@ -29,7 +29,8 @@ public interface MatchingEngine {
      * The sweep of {@link #processLimitOrder}, unchanged (same level loop,
      * same per-level match, same cap), and then NO rest: the taker side is never touched. Afterwards
      * {@link #getLastRestRejectReason()} is MATCH_LIMIT when the cap fired with a remainder,
-     * IOC_REMAINDER for any other remainder, NONE when the taker filled. Returns match count.
+     * ZERO_QUOTE for a blocked execution or maker remainder, IOC_REMAINDER for any other remainder,
+     * NONE when the taker filled. Returns match count.
      */
     int processLimitOrderNoRest(long orderId, long userId, boolean isBuy, long price, long quantity);
 
@@ -72,7 +73,7 @@ public interface MatchingEngine {
     /** Validate a limit price against this market's rules. Returns an OrderRejectReason code. */
     int validateLimitPrice(long price);
 
-    /** Reason the most recent processLimitOrder remainder failed to rest (NONE if it rested/filled). */
+    /** Reason a limit remainder did not rest, or ZERO_QUOTE if the most recent market sweep hit the quote floor. */
     int getLastRestRejectReason();
 
     /**

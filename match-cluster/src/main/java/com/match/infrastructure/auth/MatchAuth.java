@@ -46,7 +46,7 @@ public final class MatchAuth {
     /** The consensus module's authenticator over {@code keys} (the table the member's archives also judge readers by). */
     public static ClusterAuthenticator authenticator(final AuthKeyTable keys,
                                                      final java.util.function.LongSupplier sessionTimeoutNs) {
-        return new ClusterAuthenticator(keys, ClusterAuthenticator.DEFAULT_MAX_PENDING,
+        return ClusterAuthenticator.forSessions(keys, ClusterAuthenticator.DEFAULT_MAX_PENDING,
                 () -> ClusterAuthenticator.backupWindowMsFor(sessionTimeoutNs.getAsLong()));
     }
 

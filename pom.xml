@@ -27,10 +27,11 @@
     </modules>
 
     <properties>
+        <surefire.reuseForks>false</surefire.reuseForks>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <maven.compiler.source>21</maven.compiler.source>
         <maven.compiler.target>21</maven.compiler.target>
-        <cluster-kit.version>0.1.57-runtime.20261209.keysenv.geb1e34b</cluster-kit.version>
+        <cluster-kit.version>0.1.65-runtime.20261222.durablehold</cluster-kit.version>
         <aeron.version>1.54.3</aeron.version>
         <agrona.version>2.7.2</agrona.version>
         <sbe.version>1.40.1</sbe.version>
@@ -162,7 +163,7 @@
                              single forked JVM across all classes in a module OOMs on smaller CI runners.
                              Use a fresh JVM per test class (releases media-driver/heap between classes)
                              with a deterministic heap so results don't depend on the runner's RAM. -->
-                        <reuseForks>false</reuseForks>
+                        <reuseForks>${surefire.reuseForks}</reuseForks>
                         <argLine>
                             ${argLine}
                             -Xmx2g

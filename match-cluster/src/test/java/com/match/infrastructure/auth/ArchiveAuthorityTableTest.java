@@ -68,14 +68,18 @@ public class ArchiveAuthorityTableTest {
     private static byte[] principalOf(final ArchiveAuthority authority, final byte[] credentials) {
         final byte[][] minted = {null};
         final long sessionId = 42;
-        authority.authenticator().onConnectRequest(sessionId, credentials, 0);
-        authority.authenticator().onConnectedSession(new SessionProxy() {
+        final var decoded = com.openexchange.cluster.auth.ClusterCredentials.decode(credentials);
+        final var client = decoded == null ? null : decoded.archiveSupplier();
+        final byte[][] challenge = {null};
+        authority.authenticator().onConnectRequest(sessionId, client == null ? credentials : client.encodedCredentials(), 0);
+        final SessionProxy proxy = new SessionProxy() {
             public long sessionId() {
                 return sessionId;
             }
 
             public boolean challenge(final byte[] encodedChallenge) {
-                return false;
+                challenge[0] = encodedChallenge;
+                return true;
             }
 
             public boolean authenticate(final byte[] encodedPrincipal) {
@@ -85,7 +89,12 @@ public class ArchiveAuthorityTableTest {
 
             public void reject() {
             }
-        }, 0);
+        };
+        authority.authenticator().onConnectedSession(proxy, 0);
+        if (challenge[0] != null) {
+            authority.authenticator().onChallengeResponse(sessionId, client.onChallenge(challenge[0]), 1);
+            authority.authenticator().onChallengedSession(proxy, 2);
+        }
         return minted[0];
     }
 

@@ -34,6 +34,41 @@ Wire schemas live in `match-common/src/main/resources/sbe/`:
 
 Schema ids are unique across the repos: `sbe-schema-ids.txt` lists every id in use (the same file in core, match, cluster-tools, gateway and tools), and `SbeSchemaIdRegistryTest` (match-common) fails when an id is listed twice or a schema file here is missing from the list or disagrees with its line. Id 3 is the core money journal; the earlier match settlement journal that also used it is gone (nothing wrote it since the ME journal, schema 4). A new schema takes a free id in that file, in every repo, first.
 
+## Minimum trade value
+
+The engine requires each execution to transfer at least one quote atom. In the eight-decimal fixed-point
+representation the maker price times the executed quantity must be at least 100,000,000 before scaling.
+The check uses the actual quantity after the market buy budget and quantity bounds. The engine never rounds
+the debit up. Every resting quantity, including a displayed slice or a partial maker remainder, must also meet
+the floor at its own price.
+
+If the next execution or its maker remainder would fall below the floor, the sweep stops at that maker.
+The maker keeps its full remaining quantity and queue position. A later taker can still fill it completely.
+A blocked taker cannot post a crossed remainder. Earlier executions stand and the unfilled remainder is
+cancelled with reason `ZERO_QUOTE` (17). A market order with no executions is rejected for that reason,
+including a market IOC. A limit IOC receives a cancellation even when nothing traded. Other unfilled
+resting-limit requests are rejected. A fill-or-kill order
+uses the same check in its read-only walk and keeps the `FOK_UNFILLABLE` outcome when it cannot fill.
+An unmarketable replacement below the floor is rejected before the old order is cancelled.
+
+This policy starts with member generation **g4.0** and requires a clean genesis. Earlier members, logs and
+snapshots are incompatible because the same commands can produce different trades and terminal records.
+Order and journal layouts are unchanged. The package manifest lists this policy as `nonzero-fill-quote: 1`
+under `provides`.
+
+## Package manifest
+
+Each published package carries a `manifest.json` (contract 2) that states what the build speaks at run time:
+
+- `provides`: the interface versions the jars serve, printed by
+  `java -cp match-cluster.jar com.match.infrastructure.persistence.PackageInterfaces` from the code's own constants
+  (order schema 13, ME journal schema 2, behaviour 2, config status format 1, and the rest).
+- `requires`: the inclusive version range of each interface the jars read or replay, from `interfaces.json`
+  (order schema 13..13, behaviour 2..2, Aeron protocol 1..1). A test holds each range to the decoder's floor and
+  ceiling, or the supported behaviour versions, in the code.
+- `settings`: the environment variables the member accepts under its `MATCH_` and `ME_` prefixes, from the same
+  list its unknown-setting refusal uses.
+
 ## Build and test
 
 Requirements: Linux, Java 21, Maven 3.9+.
@@ -46,7 +81,9 @@ export GITHUB_TOKEN=<token with read:packages>
 mvn -B -s .mvn-settings.xml clean verify
 ```
 
-This is the same command CI runs. Alternatively, install that exact cluster-kit version into `~/.m2` from a cluster-kit checkout and build without `-s .mvn-settings.xml`.
+For the five-minute PR suite use `make test MVN_FLAGS="-B -s .mvn-settings.xml"` or `make fast`. It reuses the JVM within each module and skips cluster and process tests plus the scenarios in `.github/ci/fast.excludes`. Use `make full` for all Maven tests with isolated JVMs. Main, nightly, manual and release runs require all shards. Add `full-ci` before the next PR push to run them there too.
+
+For local dependencies, install that exact cluster-kit version into `~/.m2` from a cluster-kit checkout and build without `-s .mvn-settings.xml`.
 
 Useful targets:
 
@@ -155,11 +192,17 @@ or env file names that directory or binds to the member's driver unit. A reader 
 included (a replay session id is not bound to the session that started it, so a reader could otherwise stop another
 reader's replay). A reader's replay ends when it closes its replay subscription or reaches the bounded replay's
 limit; Aeron's replication and the backup agent send `StopReplay` without waiting for the answer, so its refusal
-changes nothing for them. Any other credential, class or secret is rejected at connect. A reader presents its
-credential in the archive client's connect request (`keyId:CLASS:secretHex`, the 38-byte cluster-kit v1 frame, the
-same bytes it presents to the cluster). The archive control channel is not encrypted: whoever captures a reader's
-connect request can replay that credential, and read what the reader may read, until the key is rotated out of
-`ME_AUTH_KEYS`; the cluster's own session authentication has the same property. Operator tools that purge or migrate
+changes nothing for them. Any other credential, class or secret is rejected at connect.
+
+Remote readers send a six-byte hello containing the protocol version, class and key ID. They answer a fresh
+Archive challenge with HMAC-SHA256. Archive sessions, ordinary cluster sessions and the backup agent's consensus
+queries use separate proof domains: a proof for one never answers another, and no secret is sent.
+Deploy members, archive clients, backup binaries and bundle tools together. Older static Archive credentials
+are rejected, and members and a backup agent of different releases cannot complete a backup query with each other:
+replace them together. Rotate the keys when upgrading. Archive traffic remains unencrypted: keep it on the private
+network.
+
+Operator tools that purge or migrate
 through the archive control protocol from outside the member are refused; the member's own pruner and journal
 retention do that work.
 
