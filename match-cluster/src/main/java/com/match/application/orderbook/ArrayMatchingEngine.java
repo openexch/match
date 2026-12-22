@@ -171,7 +171,7 @@ public final class ArrayMatchingEngine implements MatchingEngine {
         return false;
     }
 
-    public int processMarketOrder(long orderId, long userId, boolean isBuy, long quantity, long budget) {
+    public int processMarketOrder(long orderId, long userId, boolean isBuy, long worstPrice, long quantity, long budget) {
         matchCount = 0;
         matchLimitReached = false;
         lastRestRejectReason = OrderRejectReason.NONE;
@@ -192,6 +192,7 @@ public final class ArrayMatchingEngine implements MatchingEngine {
             int node = makerBook.getBestLevel();
             while (node != NIL && takerRemainingBudget > 0 && takerRemainingQty > 0) {
                 long levelPrice = makerBook.getLevelPrice(node);
+                if (beyond(true, levelPrice, worstPrice)) break;
                 matchMarketBuyAtLevel(makerBook, node, levelPrice);
                 if (matchLimitReached || lastRestRejectReason != OrderRejectReason.NONE) break;
                 node = makerBook.nextLevel(levelPrice);
@@ -200,12 +201,23 @@ public final class ArrayMatchingEngine implements MatchingEngine {
             int node = makerBook.getBestLevel();
             while (node != NIL && takerRemainingQty > 0) {
                 long levelPrice = makerBook.getLevelPrice(node);
+                if (beyond(false, levelPrice, worstPrice)) break;
                 matchAtLevel(makerBook, node, levelPrice);
                 if (matchLimitReached || lastRestRejectReason != OrderRejectReason.NONE) break;
                 node = makerBook.nextLevel(levelPrice);
             }
         }
+        // Nothing left on this side is inside the worst price: the bound ended the sweep, not the budget.
+        if (takerRemainingQty > 0 && !matchLimitReached && lastRestRejectReason == OrderRejectReason.NONE
+                && !makerBook.isEmpty() && beyond(isBuy, makerBook.getBestPrice(), worstPrice)) {
+            lastRestRejectReason = OrderRejectReason.PROTECTION_PRICE;
+        }
         return matchCount;
+    }
+
+    /** Is {@code levelPrice} worse for the taker than {@code worstPrice}? */
+    private static boolean beyond(boolean isBuy, long levelPrice, long worstPrice) {
+        return isBuy ? levelPrice > worstPrice : levelPrice < worstPrice;
     }
 
     /** Match the taker (quantity-based) against orders at one level, FIFO. */

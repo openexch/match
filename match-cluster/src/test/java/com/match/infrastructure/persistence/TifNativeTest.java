@@ -338,6 +338,124 @@ public class TifNativeTest {
         }
     }
 
+    // ==================== market worst price ====================
+
+    /** The makers of the bound tests: asks 60000..60003 or bids 60003..60000, 1 each (best first). */
+    private static Run ladder(boolean direct, int cap, int takerSide) {
+        final Run r = freshWith(TifFrames.config(direct, cap, 16));
+        for (int j = 0; j < 4; j++) {
+            rest(r, 1 + j, 100 + j, 1 - takerSide, takerSide == BID ? 60_000 + j : 60_003 - j, 1);
+        }
+        return r;
+    }
+
+    /** Send a market order of 10 with a large budget; expect the first {@code levels} levels and the given end. */
+    private static void bounded(Run r, int side, long worst, int levels, int status, int reason) {
+        final List<byte[]> f = r.send(marketAt(9, 0, 200, side, worst, 10, side == BID ? 10_000_000 : 0, GTC));
+        final CommandOutcomeDecoder o = outcome(f);
+        final List<byte[]> trades = of(f, 1);
+        assertEquals("trades", levels, trades.size());
+        for (int i = 0; i < levels; i++) {
+            assertEquals("level " + i, fp(side == BID ? 60_000 + i : 60_003 - i), trade(trades.get(i)).price());
+        }
+        assertEquals("status", status, o.status());
+        assertEquals("reason", reason, o.reason());
+        assertEquals("result", status == REJECTED ? DurableCommandOutcome.REJECTED : DurableCommandOutcome.APPLIED,
+                o.result());
+        assertEquals("terminal status", status, terminalOf(f, o.orderId()).statusRaw());
+        assertEquals("terminal reason", reason, terminalOf(f, o.orderId()).rejectReason());
+        assertEquals("the makers beyond the bound still rest", 4 - levels,
+                (side == BID ? book(r).getAskOrders() : book(r).getBidOrders()).length / 4);
+        assertEquals("nothing of the taker rests", 0,
+                (side == BID ? book(r).getBidOrders() : book(r).getAskOrders()).length);
+    }
+
+    @Test
+    public void marketOrderTakesNoLevelBeyondItsWorstPrice() {
+        for (boolean direct : new boolean[]{false, true}) {
+            for (int side : new int[]{BID, ASK}) {
+                final int dir = side == BID ? 1 : -1;
+                final long best = fp(side == BID ? 60_000 : 60_003);
+                final long tick = fp(1);
+                try (Run r = ladder(direct, 100, side)) {       // one raw unit better than the first level
+                    bounded(r, side, best - dir, 0, REJECTED, PROTECTION_PRICE);
+                }
+                try (Run r = ladder(direct, 100, side)) {       // at the first level
+                    bounded(r, side, best, 1, CANCELLED, PROTECTION_PRICE);
+                }
+                try (Run r = ladder(direct, 100, side)) {       // between the second and the third
+                    bounded(r, side, best + dir * (tick + tick / 2), 2, CANCELLED, PROTECTION_PRICE);
+                }
+                try (Run r = ladder(direct, 100, side)) {       // at the last: the book ends, not the bound
+                    bounded(r, side, best + dir * 3 * tick, 4, CANCELLED, IOC_REMAINDER);
+                }
+                try (Run r = ladder(direct, 2, side)) {         // the match cap fires inside the bound
+                    bounded(r, side, best + dir * 2 * tick, 2, CANCELLED, MATCH_LIMIT);
+                }
+            }
+        }
+    }
+
+    @Test
+    public void marketQuantityFilledAtTheWorstPriceIsFilled() {
+        for (boolean direct : new boolean[]{false, true}) {
+            for (int side : new int[]{BID, ASK}) {
+                try (Run r = ladder(direct, 100, side)) {
+                    final CommandOutcomeDecoder o = outcome(r.send(marketAt(9, 0, 200, side,
+                            fp(side == BID ? 60_001 : 60_002), 2, side == BID ? 10_000_000 : 0, GTC)));
+                    assertEquals(FILLED, o.status());
+                    assertEquals(NONE, o.reason());
+                }
+            }
+        }
+    }
+
+    /** The bound is the reason only when it ended the sweep; a budget that ends inside it keeps its own. */
+    @Test
+    public void marketBuyBudgetAndWorstPrice() {
+        for (boolean direct : new boolean[]{false, true}) {
+            try (Run r = ladder(direct, 100, BID)) {            // both: the budget pays level 1 exactly, level 2 is beyond
+                final CommandOutcomeDecoder o = outcome(r.send(marketAt(9, 0, 200, BID, fp(60_000), 10, 60_000, GTC)));
+                assertEquals(CANCELLED, o.status());
+                assertEquals("the bound wins", PROTECTION_PRICE, o.reason());
+            }
+            try (Run r = ladder(direct, 100, BID)) {            // the budget ends inside level 1
+                final List<byte[]> f = r.send(marketAt(9, 0, 200, BID, fp(60_000), 10, 30_000, GTC));
+                assertEquals(fp(0.5), tradedQuantity(f));
+                assertEquals(BUDGET_EXHAUSTED, outcome(f).reason());
+            }
+            try (Run r = ladder(direct, 100, BID)) {            // the budget pays nothing and nothing is inside
+                final CommandOutcomeDecoder o = outcome(r.send(marketAt(9, 0, 200, BID, fp(59_999), 10, 0.0001, GTC)));
+                assertEquals(REJECTED, o.status());
+                assertEquals(PROTECTION_PRICE, o.reason());
+            }
+        }
+    }
+
+    /** There is no "any price" market order: a create without a worst price is journaled INVALID and applies nothing. */
+    @Test
+    public void marketWithoutAWorstPriceIsInvalid() {
+        try (Run r = ladder(false, 100, BID)) {
+            final int ledger = DurableLedgerProbe.ledgerSize(r.engine());
+            final long next = r.engine().getOrderIdGenerator();
+            long h = 9;
+            for (long worst : new long[]{0, -1, Long.MIN_VALUE}) {
+                for (int side : new int[]{BID, ASK}) {
+                    final long before = OrderBookProbe.invalidMarketPrice(r.engine());
+                    final List<byte[]> f = r.send(marketAt(h++, 0, 200, side, worst, 1, side == BID ? 100_000 : 0, GTC));
+                    final CommandOutcomeDecoder o = outcome(f);
+                    assertEquals("only the outcome", 1, f.size());
+                    assertEquals(DurableCommandOutcome.INVALID, o.result());
+                    assertEquals(worst, o.price());
+                    assertEquals(ledger, DurableLedgerProbe.ledgerSize(r.engine()));
+                    assertEquals(next, r.engine().getOrderIdGenerator());
+                    assertEquals(before + 1, OrderBookProbe.invalidMarketPrice(r.engine()));
+                }
+            }
+            assertEquals(4, book(r).getAskOrders().length / 4);
+        }
+    }
+
     @Test
     public void marketZeroQuantityRejected() {
         try (Run r = fresh(100)) {

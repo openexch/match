@@ -56,6 +56,19 @@ snapshots are incompatible because the same commands can produce different trade
 Order and journal layouts are unchanged. The package manifest lists this policy as `nonzero-fill-quote: 1`
 under `provides`.
 
+## Worst price of a market order
+
+Every `MARKET` create carries in `price` the worst level it may take: a buy takes no ask above it, a sell no bid
+below it. A create with `price` 0 or less is refused as `INVALID`; there is no unbounded market order. The budget
+and quantity bounds apply as well.
+
+When the sweep stops at that price with quantity left, the reason is `PROTECTION_PRICE` (18): the order is rejected
+when nothing traded and cancelled with its fills otherwise. It is reported in place of `BUDGET_EXHAUSTED` when both
+hold; `ZERO_QUOTE` and `MATCH_LIMIT` come first. The order-status price of a market order stays 0.
+
+This policy starts with member generation **g6.0** and requires a clean genesis. Order and journal layouts are
+unchanged.
+
 ## Package manifest
 
 Each published package carries a `manifest.json` (contract 2) that states what the build speaks at run time:

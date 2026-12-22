@@ -1382,6 +1382,9 @@ public class AppClusteredService implements ClusteredService {
                     .counter("match_durable_invalid_amend_type_total",
                             "Behaviour-2 UPDATEs with orderType MARKET journaled INVALID",
                             engine::invalidAmendTypeCount)
+                    .counter("match_durable_invalid_market_price_total",
+                            "Behaviour-2 MARKET creates without a worst price journaled INVALID",
+                            engine::invalidMarketPriceCount)
                     .counter("match_tif_ioc_total",
                             "Behaviour-2 IOC limit creates applied",
                             engine::iocCount)

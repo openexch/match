@@ -119,8 +119,8 @@ public class ReleaseSafetyFuzzTest {
                         final int t = rnd.nextInt(10);
                         frame = t < 8 ? createOfType(h, 0, 100 + rnd.nextInt(3), rnd.nextInt(2), price, qty,
                                 t < 6 ? LIMIT : LIMIT_MAKER)
-                                // MARKET: the buy (t 8) carries its quantity bound with the budget.
-                                : durableRaw(h, 0, CREATE, 100, h, 0, t == 8 ? 0 : 1, 0, fp(qty),
+                                // MARKET: a worst price; the buy (t 8) carries its quantity bound with the budget.
+                                : durableRaw(h, 0, CREATE, 100, h, 0, t == 8 ? 0 : 1, fp(price), fp(qty),
                                 t == 8 ? fp(qty * 60_000) : 0, MARKET, 0, 0);
                     } else if (pick < 9) {
                         // Iceberg slice / stop child: another CREATE under an existing idHigh.

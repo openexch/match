@@ -564,7 +564,7 @@ public class EmbeddedClusterTest {
         UnsafeBuffer buffer = new UnsafeBuffer(new byte[256]);
         durableEncoder.wrapAndApplyHeader(buffer, 0, headerEncoder)
                 .commandIdHigh(oms).commandIdLow(0).userId(userId).omsOrderId(oms).oldOrderId(0)
-                .price(market ? 0 : price).quantity(qty).budget(market ? price : 0).marketId(marketId)
+                .price(market ? com.match.application.engine.TestEngines.anyLevel(isBuy) : price).quantity(qty).budget(market ? price : 0).marketId(marketId)
                 .commandKind((short) 0)
                 .orderType((short) (market ? 1 : "LIMIT_MAKER".equals(orderType) ? 2 : 0))
                 .orderSide((short) (isBuy ? 0 : 1))

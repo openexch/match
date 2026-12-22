@@ -59,7 +59,7 @@
         <!-- Order reject/terminal reason code carried on order-status egress (match#75).
              Raw OrderRejectReason value (0=NONE on non-rejects; PRICE_OFF_TICK, PRICE_OUT_OF_RANGE,
              OVERFLOW, INVALID_QUANTITY, MATCH_LIMIT, LEVEL_FULL, BOOK_FULL, WOULD_CROSS,
-             NO_LIQUIDITY, ORDER_NOT_FOUND on rejects/terminals). Codes never reach the nullValue 255. -->
+             NO_LIQUIDITY, ORDER_NOT_FOUND, PROTECTION_PRICE and others on rejects/terminals). Codes never reach the nullValue 255. -->
         <type name="RejectReasonCode" primitiveType="uint8" presence="optional" nullValue="255"/>
         <!-- Fixed-length ASCII market symbol for EngineConfig.markets. char[16], null-padded. -->
         <type name="Symbol" primitiveType="char" length="16" characterEncoding="ASCII"/>

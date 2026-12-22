@@ -17,6 +17,9 @@ import com.openexchange.cluster.MemberCompat;
 public final class MatchMemberCompat {
 
     /**
+     * g6.0 starts from a clean genesis. The price of a MARKET create is the worst level the order may take, and 0 is
+     * refused as invalid; a g5 member ignores that price and sweeps past it, so the same order log can give other trades
+     * and terminals. Wire and snapshot layouts are unchanged.
      * g5.0 starts from a clean genesis. A limit price below the market's minimum is refused as out of range however low
      * it is; a g4 member computes its distance in 64 bits and can take such a price as inside the band, so the same order
      * log can give other trades and terminals. Wire and snapshot layouts are unchanged.
@@ -29,7 +32,7 @@ public final class MatchMemberCompat {
      * log term or snapshot). Order schema 13 only, ME journal 2, cluster time in microseconds, behaviour 2 only and
      * snapshot layout 5, as g2.0. g2.0 was those at a clean genesis; g1.1 the first build after the S4 genesis.
      */
-    public static final MemberCompat MEMBER_COMPAT = MemberCompat.of(5, 0);
+    public static final MemberCompat MEMBER_COMPAT = MemberCompat.of(6, 0);
 
     /** The lowest order-schema version this build decodes (the wire floor). */
     public static final int WIRE_FLOOR = SbeDemuxer.MIN_SUPPORTED_SCHEMA_VERSION;

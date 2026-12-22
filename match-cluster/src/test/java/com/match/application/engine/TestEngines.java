@@ -128,13 +128,19 @@ public final class TestEngines {
      * Apply one order command to {@code engine} as a durable command. A CREATE without an omsOrderId gets the
      * next one of a per-engine counter (from 1000001); a CANCEL or UPDATE names the omsOrderId its leg is mapped to
      * (a fresh one when the leg is unknown). An UPDATE's expectedOldRemaining is the leg's current remaining (at
-     * least 1), so the amend correction places the quantity given. A market buy needs its quantity bound.
+     * least 1), so the amend correction places the quantity given. A market buy needs its quantity bound; a market
+     * order without a price here gets {@link #anyLevel}.
      *
      * @return the outcome's result code ({@link Engine#acceptDurableV2})
      */
     public static int accept(final Engine engine, final int marketId, final int commandType, final Object command,
                              final long timestamp) {
         return engine.acceptDurableV2(intent(engine, marketId, commandType, command), timestamp);
+    }
+
+    /** A worst price no level is beyond: a market order with it is bounded by its quantity and budget only. */
+    public static long anyLevel(final boolean isBuy) {
+        return isBuy ? Long.MAX_VALUE : 1L;
     }
 
     /** The durable command {@link #accept} applies. */
@@ -157,8 +163,8 @@ public final class TestEngines {
             budget = c.getTotalPrice();
             type = wireType(c.getOrderType());
             side = c.getOrderSide() == OrderSide.BID ? 0 : 1;
-            if (type == 1) {
-                price = 0;
+            if (type == 1 && price == 0) {
+                price = anyLevel(side == 0);
             }
         } else if (commandType == Engine.CMD_CANCEL) {
             final CancelOrderCommand c = (CancelOrderCommand) command;

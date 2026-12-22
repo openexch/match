@@ -102,8 +102,8 @@ public class LegIndexInvariantTest {
                         frame = createOfType(h, 0, 100 + rnd.nextInt(4), side, price, qty, LIMIT_MAKER);
                     } else {
                         // MARKET: a buy spends a budget bounded by its quantity, a sell
-                        // sizes by quantity.
-                        frame = durableRaw(h, 0, CREATE, 100, h, 0, side, 0, fp(qty),
+                        // sizes by quantity; both carry a worst price.
+                        frame = durableRaw(h, 0, CREATE, 100, h, 0, side, fp(price), fp(qty),
                                 side == 0 ? fp(qty * 60_000) : 0, MARKET, 0, 0);
                     }
                 } else {

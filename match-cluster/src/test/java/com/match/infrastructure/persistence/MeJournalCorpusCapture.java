@@ -37,7 +37,7 @@ import static com.match.infrastructure.persistence.TifFrames.GTC;
 import static com.match.infrastructure.persistence.TifFrames.IOC;
 import static com.match.infrastructure.persistence.TifFrames.amendRaw;
 import static com.match.infrastructure.persistence.TifFrames.limit;
-import static com.match.infrastructure.persistence.TifFrames.market;
+import static com.match.infrastructure.persistence.TifFrames.marketAt;
 
 /**
  * The E1 scenario corpus, captured once from the in-JVM cluster harness ({@link MeClusterHarness}:
@@ -242,11 +242,11 @@ final class MeJournalCorpusCapture {
             case "stop_child" -> {
                 // a triggered stop reaches the ME as its MARKET child CREATE
                 r.command(limit(1, 0, 100, BID, 60_000, 2, GTC));
-                r.command(market(2, 0, 200, ASK, 1, 0, GTC));
+                r.command(marketAt(2, 0, 200, ASK, DurableLedgerV2Test.fp(54_000), 1, 0, GTC));
             }
             case "market_budget" -> {
                 r.command(limit(1, 0, 100, ASK, 60_000, 1, GTC));
-                r.command(market(2, 0, 200, BID, 1, 30_000, GTC)); // the budget pays half
+                r.command(marketAt(2, 0, 200, BID, DurableLedgerV2Test.fp(66_000), 1, 30_000, GTC)); // the budget pays half
             }
             case "release" -> {
                 r.command(limit(1, 0, 100, ASK, 60_000, 1, GTC));
@@ -288,7 +288,7 @@ final class MeJournalCorpusCapture {
                 r.command(limit(4, 0, 200, BID, 60_000, 3, GTC));
                 r.command(limit(5, 0, 103, ASK, 61_000, 5, GTC));
                 r.command(limit(6, 0, 201, BID, 61_000, 2, IOC));
-                r.command(market(7, 0, 202, BID, 2, 1_000_000, GTC));
+                r.command(marketAt(7, 0, 202, BID, DurableLedgerV2Test.fp(67_100), 2, 1_000_000, GTC));
             }
             case "restart_rejournal" -> {
                 // The realistic restart shape: a follower closed and restarted with no snapshot

@@ -118,6 +118,7 @@ public class Engine {
     private volatile long invalidTifCount;
     private volatile long invalidAmendReferenceCount;
     private volatile long invalidAmendTypeCount;
+    private volatile long invalidMarketPriceCount;
     private volatile long iocCount;
     private volatile long iocRemainderCount;
     private volatile long fokCount;
@@ -226,9 +227,9 @@ public class Engine {
         }
         final DurableCommandLedgerV2 ledger = ledgerV2;
         lastSuppressedSlot = -1;
-        // B1: the identity, TIF and amend rules.
+        // B1: the identity, TIF and amend rules, and the worst price every MARKET create carries.
         final int cause = com.match.domain.commands.DurableOrderIntent.behaviourTwoCause(c.idHigh(), c.idLow(),
-                c.omsOrderId(), c.kind(), c.type(), c.timeInForce(), c.expectedOldRemaining());
+                c.omsOrderId(), c.kind(), c.type(), c.timeInForce(), c.expectedOldRemaining(), c.price());
         if (cause != com.match.domain.commands.DurableOrderIntent.B2_OK) {
             if (cause == com.match.domain.commands.DurableOrderIntent.B2_INVALID_SIGN) {
                 invalidSignCount = invalidSignCount + 1;
@@ -240,6 +241,8 @@ public class Engine {
                 invalidAmendReferenceCount = invalidAmendReferenceCount + 1;
             } else if (cause == com.match.domain.commands.DurableOrderIntent.B2_INVALID_AMEND_TYPE) {
                 invalidAmendTypeCount = invalidAmendTypeCount + 1;
+            } else if (cause == com.match.domain.commands.DurableOrderIntent.B2_INVALID_MARKET_PRICE) {
+                invalidMarketPriceCount = invalidMarketPriceCount + 1;
             } else {
                 invalidOwnerIdCount = invalidOwnerIdCount + 1;
             }
@@ -497,6 +500,7 @@ public class Engine {
     public long invalidTifCount() { return invalidTifCount; }
     public long invalidAmendReferenceCount() { return invalidAmendReferenceCount; }
     public long invalidAmendTypeCount() { return invalidAmendTypeCount; }
+    public long invalidMarketPriceCount() { return invalidMarketPriceCount; }
     public long iocCount() { return iocCount; }
     public long iocRemainderCount() { return iocRemainderCount; }
     public long fokCount() { return fokCount; }
@@ -834,7 +838,10 @@ public class Engine {
             // sell quantity <= 0) can never match. Reject at admission with INVALID_QUANTITY and
             // skip the matching sweep entirely, rather than silently falling through to the
             // no-liquidity REJECTED branch (which would misattribute the cause).
-            // A BUY also needs quantity > 0 (its bound).
+            // A BUY also needs quantity > 0 (its bound). cmd.price is the worst level the order may take
+            // (> 0, B1); the order has no limit price, so its statuses carry price 0.
+            final long worstPrice = price;
+            price = 0L;
             long marketSize = isBuy ? totalPrice : quantity;
             if (marketSize <= 0 || (isBuy && quantity <= 0)) {
                 invalidQuantityRejectCount++;
@@ -845,11 +852,11 @@ public class Engine {
                 legIndex.remove(orderId);
                 return;
             }
-            // Market order: a buy passes its bound (> 0 by admission above) and its budget.
+            // Market order: a buy passes its bound (> 0 by admission above) and its budget, both sides the worst price.
             if (isBuy) {
-                matchCount = engine.processMarketOrder(orderId, userId, true, quantity, totalPrice);
+                matchCount = engine.processMarketOrder(orderId, userId, true, worstPrice, quantity, totalPrice);
             } else {
-                matchCount = engine.processMarketOrder(orderId, userId, false, quantity, 0);
+                matchCount = engine.processMarketOrder(orderId, userId, false, worstPrice, quantity, 0);
             }
             // Publish trades (order book published at 50ms intervals by MarketPublisher)
             publishTradeExecutions(engine, marketId, timestamp, orderId, userId, isBuy, matchCount, omsOrderId);
@@ -1027,6 +1034,11 @@ public class Engine {
             publishOrderStatus(marketId, timestamp, orderId, userId,
                     matchCount == 0 ? OrderStatusType.REJECTED : OrderStatusType.CANCELLED,
                     0, filledQty, price, isBuy, omsOrderId, OrderRejectReason.ZERO_QUOTE);
+        } else if (engine.getLastRestRejectReason() == OrderRejectReason.PROTECTION_PRICE) {
+            // set only with quantity left, a maker still resting and the match cap not reached
+            publishOrderStatus(marketId, timestamp, orderId, userId,
+                    matchCount == 0 ? OrderStatusType.REJECTED : OrderStatusType.CANCELLED,
+                    0, filledQty, price, isBuy, omsOrderId, OrderRejectReason.PROTECTION_PRICE);
         } else if (matchCount == 0) {
             if (makerSideEmpty) {
                 publishOrderStatus(marketId, timestamp, orderId, userId, OrderStatusType.REJECTED,

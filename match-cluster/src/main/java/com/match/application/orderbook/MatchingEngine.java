@@ -45,9 +45,11 @@ public interface MatchingEngine {
     /**
      * Process a market order. Sell: sized by {@code quantity}. Buy: spends {@code budget}, bounded
      * by {@code quantity}; a buy with {@code quantity <= 0} matches nothing (the engine admits a
-     * market buy only with its bound). Returns match count.
+     * market buy only with its bound). No level beyond {@code worstPrice} trades: a buy takes no ask
+     * above it, a sell no bid below it. When quantity is left and every level still on the opposite book
+     * is beyond it, {@link #getLastRestRejectReason()} is PROTECTION_PRICE. Returns match count.
      */
-    int processMarketOrder(long orderId, long userId, boolean isBuy, long quantity, long budget);
+    int processMarketOrder(long orderId, long userId, boolean isBuy, long worstPrice, long quantity, long budget);
 
     /** Add an order directly without matching (LIMIT_MAKER). Returns an OrderRejectReason code. */
     int addOrderNoMatch(long orderId, long userId, boolean isBuy, long price, long quantity);
@@ -73,7 +75,10 @@ public interface MatchingEngine {
     /** Validate a limit price against this market's rules. Returns an OrderRejectReason code. */
     int validateLimitPrice(long price);
 
-    /** Reason a limit remainder did not rest, or ZERO_QUOTE if the most recent market sweep hit the quote floor. */
+    /**
+     * Reason a limit remainder did not rest; after a market sweep ZERO_QUOTE if it hit the quote floor, or
+     * PROTECTION_PRICE if it stopped at the order's worst price with quantity left.
+     */
     int getLastRestRejectReason();
 
     /**

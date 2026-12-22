@@ -55,7 +55,8 @@ public class SbeDemuxerTest {
                                   OrderSide side, OrderType type,
                                   long price, long quantity) {
         final boolean market = type == OrderType.MARKET;
-        return encodeDurable(nextOms++, 0, 0, userId, 0, marketId, side, type, market ? 0 : price, quantity,
+        return encodeDurable(nextOms++, 0, 0, userId, 0, marketId, side, type,
+                market ? com.match.application.engine.TestEngines.anyLevel(side == OrderSide.BID) : price, quantity,
                 market ? price : 0, 0);
     }
 

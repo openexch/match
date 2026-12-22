@@ -96,7 +96,7 @@ public class MatchLimitCapTest {
         for (int i = 5; i <= 8; i++) e.addOrderNoMatch(i, 700, false, p2, ONE);
 
         // Budget and quantity bound for far more than 8 units — so a stop can only be the cap.
-        int m = e.processMarketOrder(999, 42, true, FixedPoint.fromDouble(100.0), FixedPoint.fromDouble(5000.0));
+        int m = e.processMarketOrder(999, 42, true, Long.MAX_VALUE, FixedPoint.fromDouble(100.0), FixedPoint.fromDouble(5000.0));
 
         assertEquals(4, m);
         assertTrue("cap must flag the truncation", e.wasMatchLimitReached());
@@ -113,7 +113,7 @@ public class MatchLimitCapTest {
         for (int i = 1; i <= 4; i++) e.addOrderNoMatch(i, 700, true, p1, ONE); // bids @150 (best)
         for (int i = 5; i <= 8; i++) e.addOrderNoMatch(i, 700, true, p0, ONE); // bids @149
 
-        int m = e.processMarketOrder(999, 42, false, FixedPoint.fromDouble(8.0), 0);
+        int m = e.processMarketOrder(999, 42, false, 1L, FixedPoint.fromDouble(8.0), 0);
 
         assertEquals(4, m);
         assertTrue("cap must flag the truncation", e.wasMatchLimitReached());

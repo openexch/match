@@ -1,0 +1,15 @@
+# A market order takes no level beyond its worst price (px); the remainder is CANCELLED PROTECTION_PRICE (18).
+GENESIS behaviour=2
+MARKET BTC_USD
+CLOCK 1000
+DCREATE u=100 side=ASK px=60000.0 qty=1.0 oms=1 attempt=0
+DCREATE u=100 side=ASK px=60001.0 qty=1.0 oms=2 attempt=0
+DCREATE u=100 side=ASK px=66000.0 qty=5.0 oms=3 attempt=0
+DCREATE u=100 side=BID px=59000.0 qty=1.0 oms=4 attempt=0
+DCREATE u=100 side=BID px=50000.0 qty=5.0 oms=5 attempt=0
+SNAPSHOT
+DCREATE u=200 side=BID type=MARKET px=60001.0 qty=3.0 budget=1000000.0 oms=6 attempt=0  # 2 filled, stops before 66000
+DCREATE u=200 side=ASK type=MARKET px=53100.0 qty=3.0 oms=7 attempt=0                   # 1 filled, stops before 50000
+DCREATE u=200 side=BID type=MARKET px=65999.0 qty=1.0 budget=1000000.0 oms=8 attempt=0  # nothing inside: REJECTED
+DCREATE u=200 side=ASK type=MARKET px=50000.0 qty=1.0 oms=9 attempt=0                   # at the bound: FILLED
+DCREATE u=200 side=ASK type=MARKET px=0.0 qty=1.0 oms=10 attempt=0                      # INVALID (no worst price)

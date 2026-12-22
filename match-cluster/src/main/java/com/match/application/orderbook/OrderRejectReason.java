@@ -95,6 +95,12 @@ public final class OrderRejectReason {
 
     /** The proposed fill or a resting quantity would be worth less than one quote atom. */
     public static final int ZERO_QUOTE = 17;
+    /**
+     * A market order stopped at its worst price with quantity left: every level still on the opposite book is
+     * beyond the price the order carries. REJECTED when nothing traded, else CANCELLED with the true filled
+     * quantity. Wins over {@link #BUDGET_EXHAUSTED} when both hold.
+     */
+    public static final int PROTECTION_PRICE = 18;
 
     private OrderRejectReason() {} // Constants only
 
@@ -117,6 +123,7 @@ public final class OrderRejectReason {
             case AMEND_NO_REMAINDER: return "AMEND_NO_REMAINDER";
             case AMEND_REMAINING_MISMATCH: return "AMEND_REMAINING_MISMATCH";
             case ZERO_QUOTE: return "ZERO_QUOTE";
+            case PROTECTION_PRICE: return "PROTECTION_PRICE";
             default: return "UNKNOWN(" + reason + ")";
         }
     }
