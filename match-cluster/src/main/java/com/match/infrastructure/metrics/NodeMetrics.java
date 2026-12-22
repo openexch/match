@@ -35,8 +35,15 @@ public final class NodeMetrics {
     private long lastSnapshotOfferNanos = -1;
     private long lastSnapshotRecordNanos = -1;
 
+    /**
+     * The role this node holds and the wall clock (epoch ms) at which it took it, as one pair. Every election ends the
+     * log session, and the service returns to FOLLOWER with it, so on the leader the time is the start of its current
+     * leadership, a leader elected again included.
+     */
+    private record RoleStamp(int role, long sinceMs) { }
+
     // Rare writes (role change / startup) — volatile is fine here.
-    private volatile int role = -1; // Cluster.Role ordinal: 0=follower,1=candidate,2=leader
+    private volatile RoleStamp role = new RoleStamp(-1, -1L); // Cluster.Role ordinal: 0=follower,1=candidate,2=leader
     private volatile int memberId = -1;
 
     private volatile long published;
@@ -195,8 +202,15 @@ public final class NodeMetrics {
         return logTimeClampLag;
     }
 
+    /** Service thread, at start and on each role change; a repeated role keeps its time. */
     public void setRole(int roleOrdinal) {
-        this.role = roleOrdinal;
+        setRole(roleOrdinal, System.currentTimeMillis());
+    }
+
+    void setRole(int roleOrdinal, long nowMs) {
+        if (roleOrdinal != role.role()) {
+            role = new RoleStamp(roleOrdinal, nowMs);
+        }
     }
 
     public void setMemberId(int memberId) {
@@ -245,7 +259,12 @@ public final class NodeMetrics {
     }
 
     public int role() {
-        return role;
+        return role.role();
+    }
+
+    /** Wall clock (epoch ms) at which this node took its present role; -1 before the first. */
+    public long roleSinceMs() {
+        return role.sinceMs();
     }
 
     public int memberId() {

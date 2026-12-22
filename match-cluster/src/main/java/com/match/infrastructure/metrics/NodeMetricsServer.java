@@ -103,6 +103,9 @@ public final class NodeMetricsServer {
         sb.append("# HELP match_cluster_role Cluster role ordinal (0 follower, 1 candidate, 2 leader)\n");
         sb.append("# TYPE match_cluster_role gauge\n");
         sb.append("match_cluster_role ").append(metrics.role()).append('\n');
+        appendSeries(sb, "match_cluster_role_since_ms Wall clock, epoch milliseconds, at which this node took its "
+                + "present cluster role; on the leader, when it was elected (-1 = no role yet)",
+                "gauge", metrics.roleSinceMs());
         sb.append("# HELP match_member_id Cluster member id\n");
         sb.append("# TYPE match_member_id gauge\n");
         sb.append("match_member_id ").append(metrics.memberId()).append('\n');
