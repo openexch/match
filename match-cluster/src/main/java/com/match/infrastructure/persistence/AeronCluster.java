@@ -13,8 +13,6 @@ import org.agrona.ErrorHandler;
 import org.agrona.concurrent.SystemEpochClock;
 
 import java.io.File;
-import java.io.PrintWriter;
-import java.io.StringWriter;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
 import java.util.List;
@@ -163,6 +161,10 @@ public class AeronCluster {
         // Parsed before anything launches: a bad value stops the node at boot (embedded mode applies it)
         final TransportConfig.DriverTimeouts driverTimeouts = TransportConfig.DriverTimeouts.fromEnv();
 
+        // Aeron writes each distinct error to a buffer of its own before it calls the handler below, and prints what no
+        // longer fits, with its stack trace: a client that varies its text could fill the log. The handler logs every
+        // error of the member itself, so what Aeron would print is said already.
+        System.setProperty(io.aeron.CommonContext.FALLBACK_LOGGER_PROP_NAME, "no_op");
         final AgentExit agentExit = new AgentExit("Match Engine node", lifecycle);
         clusterConfig.errorHandler(errorHandler(lifecycle, driverMode, agentExit));
         clusterConfig.agentThreads(agentExit);
@@ -233,9 +235,7 @@ public class AeronCluster {
                 return;
             }
             AERON_ERROR_COUNT.incrementAndGet();
-            final StringWriter sw = new StringWriter();
-            t.printStackTrace(new PrintWriter(sw));
-            log.error("Aeron error #%d: %s", AERON_ERROR_COUNT.get(), sw.toString());
+            log.error("Aeron error #%d: %s", AERON_ERROR_COUNT.get(), ClientInputErrors.trace(t));
             // Hot-loop fail-fast (match#35): the signature is class + message —
             // exactly what stayed byte-identical across thousands of throws in the
             // replay-loop incidents. Any different error resets the streak.
@@ -245,7 +245,7 @@ public class AeronCluster {
                     : resetIdenticalErrorCount();
             if (streak >= IDENTICAL_ERROR_EXIT_THRESHOLD) {
                 lifecycle.fatal(EXIT_HOT_LOOP, "FAIL-FAST: " + streak + " consecutive identical Aeron errors "
-                        + "(hot-loop, match#35): " + signature + "; local state likely needs reseed/recovery");
+                        + "(hot-loop, match#35): " + ClientInputErrors.line(t) + "; local state likely needs reseed/recovery");
             }
             // In EXTERNAL mode a dead media driver surfaces as a FATAL AeronException (e.g.
             // DriverTimeoutException); an agent can also terminate unexpectedly. The lifecycle closes the

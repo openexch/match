@@ -52,6 +52,8 @@ public class ClientInputErrorsProcessTest {
     private static final int AGENT_ERROR = AgentExit.EXIT_ERROR;
     private static final String REFUSED_TOTAL = "match_archive_refused_requests_total";
     private static final String MALFORMED_TOTAL = "match_malformed_client_frames_total";
+    /** A channel the driver refuses with a generic error, not as an invalid channel. */
+    private static final String NO_PORT = "aeron:udp?endpoint=localhost:0";
     private static final int ARCHIVE_SCHEMA = io.aeron.archive.codecs.MessageHeaderDecoder.SCHEMA_ID;
     private static final int CLUSTER_SCHEMA = io.aeron.cluster.codecs.MessageHeaderDecoder.SCHEMA_ID;
 
@@ -83,7 +85,10 @@ public class ClientInputErrorsProcessTest {
             if (done.call()) {
                 return;
             }
-            assertTrue("no " + what + " within 60 s: " + node.log(), System.nanoTime() < deadline);
+            if (System.nanoTime() > deadline) {
+                throw new AssertionError("no " + what + " within 60 s; refused " + metric(REFUSED_TOTAL)
+                        + ", malformed " + metric(MALFORMED_TOTAL) + ": " + node.log());
+            }
             Thread.sleep(50);
         }
     }
@@ -297,6 +302,30 @@ public class ClientInputErrorsProcessTest {
         }
     }
 
+    /**
+     * At least {@link #REPEATS} connects to an archive whose response channel the driver refuses. The archive also cuts
+     * the connection such a request came on, with the requests it has not read yet, so the client connects again.
+     */
+    private void refusedChannels(final String what, final int port, final int stream, final UnsafeBuffer frame)
+            throws Exception {
+        final long target = metric(MALFORMED_TOTAL) + REPEATS;
+        await("count of every " + what, () -> {
+            try (ExclusivePublication out = sender.addExclusivePublication(
+                    "aeron:udp?term-length=64k|endpoint=localhost:" + port, stream)) {
+                final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(1);
+                for (int sent = 0; sent < 50 && System.nanoTime() < deadline;) {
+                    if (out.offer(frame) > 0) {
+                        sent++;
+                    } else {
+                        Thread.sleep(1);
+                    }
+                }
+                Thread.sleep(50); // the frames are read before the publication is gone
+            }
+            return metric(MALFORMED_TOTAL) >= target;
+        });
+    }
+
     @Test(timeout = 300_000)
     public void aMemberOutlivesFramesItCannotRead() throws Exception {
         startMember(Map.of());
@@ -319,6 +348,10 @@ public class ClientInputErrorsProcessTest {
                     archiveConnect, archiveVersion, connect, "aeron:udp?endpoint=localhost:9|mtu=33", "x", "test"));
             malformed("connect with a bad term length" + at, archive[0], archive[1], message(ARCHIVE_SCHEMA,
                     archiveConnect, archiveVersion, connect, "aeron:udp?endpoint=localhost:9|term-length=64", "x", "test"));
+            refusedChannels("connect with no port" + at, archive[0], archive[1], message(ARCHIVE_SCHEMA,
+                    archiveConnect, archiveVersion, connect, NO_PORT, "x", "test"));
+            malformed("connect with a long client name" + at, archive[0], archive[1], message(ARCHIVE_SCHEMA,
+                    archiveConnect, archiveVersion, connect, "aeron:udp?endpoint=localhost:9", "x", "name".repeat(200)));
             // control session, correlation, recording, position, length, stream and io length, token
             malformed("replay with an unknown token" + at, archive[0], archive[1], message(ARCHIVE_SCHEMA,
                     io.aeron.archive.codecs.ReplayRequestDecoder.TEMPLATE_ID, archiveVersion,
@@ -343,7 +376,11 @@ public class ClientInputErrorsProcessTest {
                     cluster[2], clusterVersion, block, -16));
             malformed("connect with an invalid endpoint" + at, cluster[0], cluster[1], message(CLUSTER_SCHEMA,
                     cluster[2], clusterVersion, block, "aeron:udp?endpoint=nocolon", "x", "test"));
+            malformed("connect with no port" + at, cluster[0], cluster[1], message(CLUSTER_SCHEMA,
+                    cluster[2], clusterVersion, block, NO_PORT, "x", "test"));
         }
+        malformed("connect with a long client name", ingress[0], ingress[1], message(CLUSTER_SCHEMA, ingress[2],
+                clusterVersion, session, "aeron:udp?endpoint=localhost:9", "x", "name".repeat(200)));
 
         // a login whose response channel nobody listens on: the archive ends the session and says so
         final long ended = metric(REFUSED_TOTAL);
@@ -373,12 +410,13 @@ public class ClientInputErrorsProcessTest {
         startMember(Map.of("TRANSPORT_DRIVER_MODE", "embedded",
                 "JAVA_TOOL_OPTIONS", "-Daeron.dir=" + rig.newDir("match-client-input-driver-").resolve("aeron")));
         final long[] session = {1, 900 | (long) AeronCluster.Configuration.PROTOCOL_SEMANTIC_VERSION << 32};
-        malformed("connect with an invalid endpoint", port(ClusterConfig.CLIENT_FACING_PORT_OFFSET),
-                AeronCluster.Configuration.ingressStreamId(), message(CLUSTER_SCHEMA,
-                        io.aeron.cluster.codecs.SessionConnectRequestDecoder.TEMPLATE_ID,
-                        io.aeron.cluster.codecs.MessageHeaderDecoder.SCHEMA_VERSION, session,
-                        "aeron:udp?endpoint=nocolon", "x", "test"));
-        assertEquals(REPEATS, metric("match_driver_refused_channels_total"));
+        for (final String channel : new String[] {"aeron:udp?endpoint=nocolon", NO_PORT}) {
+            malformed("connect to " + channel, port(ClusterConfig.CLIENT_FACING_PORT_OFFSET),
+                    AeronCluster.Configuration.ingressStreamId(), message(CLUSTER_SCHEMA,
+                            io.aeron.cluster.codecs.SessionConnectRequestDecoder.TEMPLATE_ID,
+                            io.aeron.cluster.codecs.MessageHeaderDecoder.SCHEMA_VERSION, session, channel, "x", "test"));
+        }
+        assertEquals(2 * REPEATS, metric("match_driver_refused_channels_total"));
         assertEquals("none is an error of the member", 0, metric("match_aeron_errors_total"));
         final AeronArchive bridge = archive(port(InfrastructureConstants.JOURNAL_ARCHIVE_CONTROL_PORT_OFFSET),
                 InfrastructureConstants.JOURNAL_ARCHIVE_CONTROL_STREAM_ID,
@@ -432,6 +470,70 @@ public class ClientInputErrorsProcessTest {
         }
     }
 
+    /** Sends {@code times} different messages to one of the member's remote subscriptions, each one counted. */
+    private void varied(final String series, final int port, final int stream, final int times,
+                        final java.util.function.IntFunction<UnsafeBuffer> message) throws Exception {
+        final long before = metric(series);
+        try (ExclusivePublication out = sender.addExclusivePublication(
+                "aeron:udp?term-length=1m|endpoint=localhost:" + port, stream)) {
+            for (int i = 0; i < times; i++) {
+                final UnsafeBuffer next = message.apply(i);
+                final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+                while (out.offer(next) <= 0) {
+                    assertUp("message " + i);
+                    assertTrue("message " + i + " not taken", System.nanoTime() < deadline);
+                    Thread.sleep(1);
+                }
+            }
+            await("count of " + times + " in " + series, () -> metric(series) == before + times);
+        }
+    }
+
+    /** What a client sends can differ every time and hold line breaks: the log stays small and has no line of its own. */
+    @Test(timeout = 300_000)
+    public void theLogStaysSmallWhateverAClientSends() throws Exception {
+        startMember(Map.of("TRANSPORT_DRIVER_MODE", "embedded",
+                "JAVA_TOOL_OPTIONS", "-Daeron.dir=" + rig.newDir("match-client-input-driver-").resolve("aeron")));
+        final int[] archive = {port(InfrastructureConstants.JOURNAL_ARCHIVE_CONTROL_PORT_OFFSET),
+            InfrastructureConstants.JOURNAL_ARCHIVE_CONTROL_STREAM_ID};
+        final int before = node.log().length();
+        varied(REFUSED_TOTAL, archive[0], archive[1], 12_000, i -> message(ARCHIVE_SCHEMA,
+                io.aeron.archive.codecs.StopReplayRequestDecoder.TEMPLATE_ID,
+                io.aeron.archive.codecs.MessageHeaderDecoder.SCHEMA_VERSION, new long[] {1_000_000L + i, i, 5}));
+        final String forged = "\nforged line ".repeat(60);
+        final long[] login = {1, 900 | (long) AeronArchive.Configuration.PROTOCOL_SEMANTIC_VERSION << 32};
+        varied(MALFORMED_TOTAL, archive[0], archive[1], 1_000, i -> message(ARCHIVE_SCHEMA,
+                io.aeron.archive.codecs.AuthConnectRequestDecoder.TEMPLATE_ID,
+                io.aeron.archive.codecs.MessageHeaderDecoder.SCHEMA_VERSION, login, i + " is no channel" + forged,
+                "x", "test"));
+        final long[] session = {1, 900 | (long) AeronCluster.Configuration.PROTOCOL_SEMANTIC_VERSION << 32};
+        for (final String channel : new String[] {" is no channel" + forged,
+            "aeron:udp?endpoint=localhost:0|alias=%d" + forged}) {
+            varied(MALFORMED_TOTAL, port(ClusterConfig.CLIENT_FACING_PORT_OFFSET),
+                    AeronCluster.Configuration.ingressStreamId(), 1_000, i -> message(CLUSTER_SCHEMA,
+                            io.aeron.cluster.codecs.SessionConnectRequestDecoder.TEMPLATE_ID,
+                            io.aeron.cluster.codecs.MessageHeaderDecoder.SCHEMA_VERSION, session,
+                            channel.contains("%d") ? channel.formatted(i) : i + channel, "x", "\nforged line"));
+        }
+        final String log = node.log();
+        assertTrue("the log grew by " + (log.length() - before), log.length() - before < 50_000);
+        assertTrue("a client wrote a line of its own", log.lines().noneMatch(l -> l.startsWith("forged line")));
+        assertEquals("none is an error of the member", 0, metric("match_aeron_errors_total"));
+    }
+
+    /** An agent that ends without an Error reports nothing to anyone; the member still ends, and says which it was. */
+    @Test(timeout = 300_000)
+    public void anAgentOfARunningMemberThatEndedEndsIt() throws Exception {
+        final Path agent = rig.newDir("match-interrupted-agent-").resolve("name");
+        rig.engineMain = InterruptedAgentMain.class.getName();
+        // without the settlement journal, whose archive has a conductor of the same name
+        node = rig.startNodeOnDriver(Map.of(InterruptedAgentMain.AGENT_FILE, agent.toString()));
+        Files.writeString(agent, "archive-conductor");
+        assertTrue("still up: " + tail(node.log()), node.engine().waitFor(30, TimeUnit.SECONDS));
+        assertEquals(tail(node.log()), 1, node.engine().exitValue());
+        assertTrue(node.log(), node.log().contains("agent archive-conductor ended while the member runs"));
+    }
+
     private String repeated(final String kind, final int times, final int expectedExit) throws Exception {
         final Path dir = rig.newDir("match-error-handler-");
         final Path log = dir.resolve("out.log");
@@ -458,6 +560,8 @@ public class ClientInputErrorsProcessTest {
         // as do a fault behind a frame that was read, a driver out of space, and a bad channel of its own
         repeated("work", 250, HOT_LOOP);
         repeated("storage", 250, HOT_LOOP);
+        repeated("counter", 250, HOT_LOOP);
+        repeated("client-closed", 250, HOT_LOOP);
         repeated("channel", 250, HOT_LOOP);
         repeated("log", 250, HOT_LOOP);
     }

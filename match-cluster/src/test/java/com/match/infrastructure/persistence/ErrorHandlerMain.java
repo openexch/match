@@ -7,6 +7,7 @@ import io.aeron.ErrorCode;
 import io.aeron.archive.client.ArchiveEvent;
 import io.aeron.archive.client.ArchiveException;
 import io.aeron.cluster.client.ClusterException;
+import io.aeron.exceptions.AeronException;
 import io.aeron.exceptions.RegistrationException;
 import org.agrona.ErrorHandler;
 import org.agrona.concurrent.Agent;
@@ -113,6 +114,19 @@ public final class ErrorHandlerMain {
                             ErrorCode.STORAGE_SPACE, "no space"),
                     "io.aeron.ClientConductor.resourceOrThrow", "io.aeron.Aeron.getPublication",
                     "io.aeron.cluster.ClusterSession.isResponsePublicationConnected");
+            // no counter left for the session of a client
+            case "counter" -> raisedIn(new RegistrationException(1, ErrorCode.GENERIC_ERROR.value(),
+                            ErrorCode.GENERIC_ERROR, "unable to allocate counter"),
+                    "io.aeron.ClientConductor.resourceOrThrow", "io.aeron.ClientConductor.getCounter",
+                    "io.aeron.Aeron.getCounter", "io.aeron.archive.ControlSession.init");
+            // the member's Aeron client is gone while a connect request is read
+            case "client-closed" -> raisedIn(new AeronException("Aeron client is closed"),
+                    "io.aeron.ClientConductor.asyncAddCounter", "io.aeron.Aeron.asyncAddCounter",
+                    "io.aeron.cluster.ClusterSession.addSessionCounter",
+                    "io.aeron.cluster.ClusterSession.asyncConnect",
+                    "io.aeron.cluster.SessionManager.onSessionConnect",
+                    "io.aeron.cluster.ConsensusModuleAgent.onSessionConnect",
+                    "io.aeron.cluster.IngressAdapter.onMessage");
             // a channel of the member's own that the driver refuses
             case "channel" -> raisedIn(new RegistrationException(1, ErrorCode.INVALID_CHANNEL.value(),
                             ErrorCode.INVALID_CHANNEL, "no such interface"),

@@ -31,6 +31,8 @@ import static org.junit.Assert.assertTrue;
 public class EngineDriverLifecycleProcessTest {
 
     private static final String ENGINE_MAIN = "com.match.Main";
+    /** The member's entry point; a test can put one of its own around it. */
+    String engineMain = ENGINE_MAIN;
     private static final String PROBE_PORT_ENV = "METRICS_PORT";
 
     private final List<Process> processes = new ArrayList<>();
@@ -227,7 +229,7 @@ public class EngineDriverLifecycleProcessTest {
     Process engine(final Path base, final Path aeronDir, final int probePort, final Path log,
                            final Map<String, String> extraEnv) throws IOException {
         final List<String> cmd = java();
-        cmd.addAll(List.of("-XX:ErrorFile=" + base.resolve("hs_err_pid%p.log"), "-cp", childClasspath(), ENGINE_MAIN));
+        cmd.addAll(List.of("-XX:ErrorFile=" + base.resolve("hs_err_pid%p.log"), "-cp", childClasspath(), engineMain));
         final ProcessBuilder pb = new ProcessBuilder(cmd);
         final Map<String, String> env = pb.environment();
         // the kit settings a member requires, at the deploy values; the rig's and the row's own over them

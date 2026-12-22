@@ -2,9 +2,10 @@
 package com.match.infrastructure.persistence;
 
 import io.aeron.ErrorCode;
-import io.aeron.driver.exceptions.InvalidChannelException;
 import io.aeron.exceptions.AeronEvent;
+import io.aeron.exceptions.AeronException;
 import io.aeron.exceptions.RegistrationException;
+import io.aeron.exceptions.StorageSpaceException;
 
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
@@ -32,7 +33,7 @@ final class ClientInputErrors {
          * control session it ended: login rejected, too late, or gone. A fault that ends a session is reported itself.
          */
         REFUSED_REQUEST("refused archive request"),
-        /** A frame that cannot be read, or a connect request whose response channel is not one. */
+        /** A frame that cannot be read, or a connect request with a response channel or a name that cannot be used. */
         MALFORMED_FRAME("malformed client frame"),
         /**
          * A channel this member's own media driver refused one of its clients. The driver answers the client with the
@@ -68,14 +69,26 @@ final class ClientInputErrors {
             CONSENSUS_MODULE + ".onSessionConnect",
             CONSENSUS_MODULE + ".onBackupQuery",
             CONSENSUS_MODULE + ".onHeartbeatRequest",
-            CONSENSUS_MODULE + ".onStandbySnapshot");
+            CONSENSUS_MODULE + ".onStandbySnapshot",
+            // a counter is labelled with the name the client gave itself, which can be too long for one
+            "io.aeron.archive.ControlSessionCounter.allocate",
+            "io.aeron.cluster.SessionManager.onSessionConnect",
+            "io.aeron.cluster.ClusterSession.asyncConnect",
+            "io.aeron.cluster.ClusterSession.addSessionCounter");
 
-    /** Where a session takes the publication on the response channel its client named. */
+    /**
+     * Where a session takes the publication on the response channel its client named. The driver refuses a bad channel
+     * with almost any code (the C driver answers most with a generic error), so the place decides, not the code.
+     */
     private static final Set<String> RESPONSE_CHANNEL_USERS = Set.of(
             "io.aeron.archive.ControlSession.init",
             "io.aeron.cluster.ClusterSession.isResponsePublicationConnected");
 
-    private static final int MAX_LOGGED_CHARS = 300;
+    private static final Set<String> COUNTER_USERS = Set.of("io.aeron.Aeron.getCounter");
+
+    private static final int MAX_CLIENT_CHARS = 300;
+    private static final int MAX_OWN_CHARS = 4_000;
+    private static final int MAX_CAUSES = 8;
 
     /** The frames between this class and the reporter: the handler and Aeron's wrappers. */
     private static final int MAX_HANDLER_FRAMES = 12;
@@ -104,14 +117,21 @@ final class ClientInputErrors {
     }
 
     private static Kind kindOf(final Throwable t) {
-        if (t instanceof AeronEvent || t instanceof InvalidChannelException) {
-            return reportedBy(); // an event carries no stack trace; the reporter is still on this thread's stack
+        if (!(t instanceof Exception) || StorageSpaceException.isStorageSpaceError(t)) {
+            return null;
         }
-        if (t instanceof RegistrationException refused && (refused.errorCode() == ErrorCode.INVALID_CHANNEL
-                || refused.errorCode() == ErrorCode.UNKNOWN_HOST)) {
-            return raisedIn(t, RESPONSE_CHANNEL_USERS) ? Kind.MALFORMED_FRAME : null;
+        if (t instanceof RegistrationException refused) {
+            // no space, or no counter for the session, is not about the channel
+            return refused.errorCode() != ErrorCode.STORAGE_SPACE && !raisedIn(t, COUNTER_USERS)
+                    && raisedIn(t, RESPONSE_CHANNEL_USERS) ? Kind.MALFORMED_FRAME : null;
         }
-        return t instanceof Exception && raisedIn(t, FRAME_READERS) ? Kind.MALFORMED_FRAME : null;
+        // the bare type is the Aeron client's own: closed, or no room for a command to the driver
+        if (t.getClass() != AeronException.class && raisedIn(t, FRAME_READERS)) {
+            return Kind.MALFORMED_FRAME;
+        }
+        // an event carries no stack trace, and the driver throws any type; the reporter is still on this thread's stack
+        final Kind reported = reportedBy();
+        return t instanceof AeronEvent || reported == Kind.REFUSED_CHANNEL ? reported : null;
     }
 
     private static Kind reportedBy() {
@@ -158,14 +178,42 @@ final class ClientInputErrors {
         final long total = counts[k].incrementAndGet();
         if (loggedCount[k] == 0 || nowNs - loggedAtNs[k] >= LOG_INTERVAL_NS) {
             log.accept(kind.label + ": " + (total - loggedCount[k]) + " since the last such line, " + total
-                    + " in all; the latest: " + oneLine(String.valueOf(t)));
+                    + " in all; the latest: " + oneLine(String.valueOf(t), MAX_CLIENT_CHARS));
             loggedAtNs[k] = nowNs;
             loggedCount[k] = total;
         }
     }
 
     /** The text can hold what the client sent, of any length and any characters. */
-    private static String oneLine(final String text) {
-        return text.substring(0, Math.min(text.length(), MAX_LOGGED_CHARS)).replaceAll("\\p{Cntrl}", "?");
+    private static String oneLine(final String text, final int maxChars) {
+        return text.substring(0, Math.min(text.length(), maxChars)).replaceAll("[^ -~]", "?");
+    }
+
+    /** What {@code t} says, on one line: the message of an error of the member's own can quote a client too. */
+    static String line(final Throwable t) {
+        return oneLine(String.valueOf(t), MAX_OWN_CHARS);
+    }
+
+    /** {@code t} with its causes and stack traces, where no message can start a line of its own. */
+    static String trace(final Throwable t) {
+        final StringBuilder out = new StringBuilder();
+        trace(out, "", t, 0);
+        return out.toString();
+    }
+
+    private static void trace(final StringBuilder out, final String caption, final Throwable t, final int depth) {
+        out.append(caption).append(line(t)).append('\n');
+        if (depth == MAX_CAUSES) {
+            return;
+        }
+        for (final StackTraceElement frame : t.getStackTrace()) {
+            out.append("\tat ").append(frame).append('\n');
+        }
+        for (final Throwable suppressed : t.getSuppressed()) {
+            trace(out, "Suppressed: ", suppressed, depth + 1);
+        }
+        if (t.getCause() != null) {
+            trace(out, "Caused by: ", t.getCause(), depth + 1);
+        }
     }
 }

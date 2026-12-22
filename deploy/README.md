@@ -57,7 +57,9 @@ who reaches them:
 - offset 10, the ME journal archive, listens on `SETTLEMENT_JOURNAL_ARCHIVE_BIND`, the member's own cluster address
   (a wildcard refuses the boot with exit 78). Open it only to the settlement bridge and market data hosts; they present
   the `GATEWAY` keys that `SETTLEMENT_JOURNAL_READER_KEY_IDS` (cluster.env) names, and any other key is
-  rejected. `SETTLEMENT_JOURNAL_BRIDGE_KEY_IDS` names the bridges' among them: replay slots are kept for those.
+  rejected. A key named there can replay every trade of the journal, with the user ids and order ids of taker and
+  maker: give one only to a process trusted with them. The market data reader holds one.
+  `SETTLEMENT_JOURNAL_BRIDGE_KEY_IDS` names the bridges' among them: replay slots are kept for those.
 - offset 1, the member's cluster archive, listens on the member's cluster address. Open it only to the other members
   and the backup host; they present a `REPLICA` key.
 
