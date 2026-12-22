@@ -69,7 +69,6 @@ public class AppClusteredService implements ClusteredService {
     }
 
     private final ClientSessions clientSessions = new ClientSessions();
-    private final SessionMessageContextImpl context = new SessionMessageContextImpl(clientSessions);
     // Fired timers other than the flush timer. Nothing else is ever scheduled, so each one is a stray (match#25);
     // service thread writes, the metrics thread reads.
     private volatile long unknownTimerCount;
@@ -882,7 +881,6 @@ public class AppClusteredService implements ClusteredService {
     private void applyOnStart(final Cluster cluster, final Image snapshotImage) {
         this.cluster = cluster;
         if (consensusReadiness != null) { consensusReadiness.start(cluster.aeron()); }
-        context.setIdleStrategy(cluster.idleStrategy());
 
         System.out.println("SERVICE onStart: role=" + cluster.role() + ", memberId=" + cluster.memberId());
         System.out.flush();
@@ -1751,7 +1749,6 @@ public class AppClusteredService implements ClusteredService {
      */
     private void applyOnNewLeadershipTermEvent(final long leadershipTermId, final long timestamp) {
         this.leadershipTermId = leadershipTermId;
-        context.setClusterTime(timestamp);
         if (cluster != null) {
             scheduleMarketDataFlush();
             flushTimerScheduled = true;
@@ -2145,7 +2142,7 @@ public class AppClusteredService implements ClusteredService {
 
     private void applyOnSessionOpen(final ClientSession session, final long timestamp) {
         requireClusterTime("session open");
-        context.setClusterTime(logTime(timestamp));
+        logTime(timestamp); // advances the engine's log time
         // A SessionOpen without a valid principal is history from before authentication (authentication is always on).
         requirePrincipal(session.encodedPrincipal(), "session open", session.id(),
                 cluster == null ? -1L : cluster.logPosition());
@@ -2188,7 +2185,7 @@ public class AppClusteredService implements ClusteredService {
 
     private void applyOnSessionClose(final ClientSession session, final long timestamp, final CloseReason closeReason) {
         requireClusterTime("session close");
-        context.setClusterTime(logTime(timestamp));
+        logTime(timestamp); // advances the engine's log time
         clientSessions.removeSession(session);
         epochHelloPending.remove(session.id());
         // match#140: drop this session from per-session egress observability so a normally-closed
@@ -2243,7 +2240,6 @@ public class AppClusteredService implements ClusteredService {
         // Every use below takes the monotone log time, never the raw entry timestamp.
         final long logTime = logTime(timestamp);
         entryLogTime = logTime;
-        context.setSessionContext(session, logTime);
 
         // Book-version source for market data: the log position of this
         // message (deterministic across replicas, monotonic across leaders).
@@ -2432,8 +2428,7 @@ public class AppClusteredService implements ClusteredService {
 
     private void applyOnTimerEvent(final long correlationId, final long timestamp) {
         requireClusterTime("timer event");
-        final long logTime = logTime(timestamp);
-        context.setClusterTime(logTime);
+        logTime(timestamp); // advances the engine's log time
         // Timer entries grow the log too: keep the live position gauge on the log, not only on commands.
         if (recordLogPosition && cluster != null) {
             nodeMetrics.recordLogPosition(cluster.logPosition());
