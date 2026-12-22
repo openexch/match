@@ -1,0 +1,171 @@
+// SPDX-License-Identifier: Apache-2.0
+package com.match.infrastructure.persistence;
+
+import io.aeron.ErrorCode;
+import io.aeron.driver.exceptions.InvalidChannelException;
+import io.aeron.exceptions.AeronEvent;
+import io.aeron.exceptions.RegistrationException;
+
+import java.util.Set;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
+
+/**
+ * The errors Aeron hands to the member's error handler because of what a client sent, not because something of this
+ * member is broken. A client can repeat them with the same text at will, so each kind is counted on its own and logged
+ * at most once in {@link #LOG_INTERVAL_NS}, and none takes part in the count of consecutive identical errors that ends
+ * the member.
+ *
+ * <p>Aeron gives them no type or code of their own, so they are told apart by where they are raised; the text is never
+ * read. Whatever does not match a place named here stays an error of the member. In particular an exception raised
+ * further in than the reading of the frame (a session's work, the recorder, the log) is one, and so is any
+ * {@link Error}. An Aeron upgrade that renames such a place makes its reports count as errors again, and
+ * {@code ClientInputErrorsProcessTest} fails.</p>
+ */
+final class ClientInputErrors {
+
+    /** What the client did. */
+    enum Kind {
+        /**
+         * A request an archive refused (not authorised, on another connection's session, or on no session), or a
+         * control session it ended: login rejected, too late, or gone. A fault that ends a session is reported itself.
+         */
+        REFUSED_REQUEST("refused archive request"),
+        /** A frame that cannot be read, or a connect request whose response channel is not one. */
+        MALFORMED_FRAME("malformed client frame"),
+        /**
+         * A channel this member's own media driver refused one of its clients. The driver answers the client with the
+         * same refusal, and a component of this member whose channel it was reports that as its own error.
+         */
+        REFUSED_CHANNEL("channel refused by the media driver");
+
+        private final String label;
+
+        Kind(final String label) {
+            this.label = label;
+        }
+    }
+
+    static final long LOG_INTERVAL_NS = TimeUnit.SECONDS.toNanos(10);
+
+    private static final String ARCHIVE_CONDUCTOR = "io.aeron.archive.ArchiveConductor";
+    private static final String ARCHIVE_ADAPTER = "io.aeron.archive.ControlSessionAdapter";
+    private static final String CONSENSUS_MODULE = "io.aeron.cluster.ConsensusModuleAgent";
+
+    /** The methods that read one frame of a subscription a remote client can send to. */
+    private static final Set<String> FRAME_READERS = Set.of(
+            ARCHIVE_ADAPTER + ".onFragment",
+            "io.aeron.cluster.IngressAdapter.onMessage",
+            "io.aeron.cluster.ConsensusAdapter.onFragment");
+
+    /** What a frame reader calls to read the frame's fields, before it acts on them. */
+    private static final Set<String> FIELD_READERS = Set.of(
+            ARCHIVE_ADAPTER + ".setupSessionAndChannelForReplay",
+            ARCHIVE_CONDUCTOR + ".newControlSession",
+            ARCHIVE_CONDUCTOR + ".strippedChannelBuilder",
+            CONSENSUS_MODULE + ".refineResponseChannel",
+            CONSENSUS_MODULE + ".onSessionConnect",
+            CONSENSUS_MODULE + ".onBackupQuery",
+            CONSENSUS_MODULE + ".onHeartbeatRequest",
+            CONSENSUS_MODULE + ".onStandbySnapshot");
+
+    /** Where a session takes the publication on the response channel its client named. */
+    private static final Set<String> RESPONSE_CHANNEL_USERS = Set.of(
+            "io.aeron.archive.ControlSession.init",
+            "io.aeron.cluster.ClusterSession.isResponsePublicationConnected");
+
+    private static final int MAX_LOGGED_CHARS = 300;
+
+    /** The frames between this class and the reporter: the handler and Aeron's wrappers. */
+    private static final int MAX_HANDLER_FRAMES = 12;
+
+    private final AtomicLong[] counts = {new AtomicLong(), new AtomicLong(), new AtomicLong()};
+    private final long[] loggedAtNs = new long[Kind.values().length];
+    private final long[] loggedCount = new long[Kind.values().length];
+    private final Consumer<String> log;
+
+    ClientInputErrors(final Consumer<String> log) {
+        this.log = log;
+    }
+
+    /** Whether {@code t}, just handed to the error handler on this thread, is a client's doing; counts it if so. */
+    boolean onError(final Throwable t) {
+        final Kind kind = kindOf(t);
+        if (kind == null) {
+            return false;
+        }
+        record(kind, t, System.nanoTime());
+        return true;
+    }
+
+    long count(final Kind kind) {
+        return counts[kind.ordinal()].get();
+    }
+
+    private static Kind kindOf(final Throwable t) {
+        if (t instanceof AeronEvent || t instanceof InvalidChannelException) {
+            return reportedBy(); // an event carries no stack trace; the reporter is still on this thread's stack
+        }
+        if (t instanceof RegistrationException refused && (refused.errorCode() == ErrorCode.INVALID_CHANNEL
+                || refused.errorCode() == ErrorCode.UNKNOWN_HOST)) {
+            return raisedIn(t, RESPONSE_CHANNEL_USERS) ? Kind.MALFORMED_FRAME : null;
+        }
+        return t instanceof Exception && raisedIn(t, FRAME_READERS) ? Kind.MALFORMED_FRAME : null;
+    }
+
+    private static Kind reportedBy() {
+        return StackWalker.getInstance().walk(frames -> frames.limit(MAX_HANDLER_FRAMES)
+                .map(f -> switch (f.getClassName() + '.' + f.getMethodName()) {
+                    // the archive reports every refused request, and nothing else, through this method
+                    case ARCHIVE_CONDUCTOR + ".logWarning" -> Kind.REFUSED_REQUEST;
+                    // a control session it ended, one report each
+                    case "io.aeron.archive.ControlSession.close" -> Kind.REFUSED_REQUEST;
+                    // an ingress frame of another schema, with no extension that would take it
+                    case CONSENSUS_MODULE + ".onExtensionMessage" -> Kind.MALFORMED_FRAME;
+                    case "io.aeron.driver.ClientCommandAdapter.onError" -> Kind.REFUSED_CHANNEL;
+                    default -> null;
+                }).filter(k -> k != null).findFirst().orElse(null));
+    }
+
+    /** Whether {@code t} was thrown in one of {@code places}, or in what they call only to read a client's input. */
+    private static boolean raisedIn(final Throwable t, final Set<String> places) {
+        for (final StackTraceElement frame : t.getStackTrace()) {
+            final String type = frame.getClassName();
+            final String method = type + '.' + frame.getMethodName();
+            if (places.contains(method)) {
+                return true;
+            }
+            if (!FIELD_READERS.contains(method) && !readsInput(type)) {
+                return false;
+            }
+        }
+        return false;
+    }
+
+    /** The decoders, the channel parser, the buffers and the JDK below them; the client's lookup of a publication. */
+    private static boolean readsInput(final String type) {
+        return type.startsWith("java.") || type.startsWith("jdk.") || type.startsWith("org.agrona.")
+                || type.startsWith("io.aeron.archive.codecs.") || type.startsWith("io.aeron.cluster.codecs.")
+                || type.startsWith("io.aeron.ChannelUri") // and its builder
+                || type.equals("io.aeron.logbuffer.LogBufferDescriptor") // the builder's check of a term length
+                || type.equals("io.aeron.Aeron") || type.equals("io.aeron.ClientConductor");
+    }
+
+    /** Synchronized: each archive of the member and its consensus module have their own thread. */
+    synchronized void record(final Kind kind, final Throwable t, final long nowNs) {
+        final int k = kind.ordinal();
+        final long total = counts[k].incrementAndGet();
+        if (loggedCount[k] == 0 || nowNs - loggedAtNs[k] >= LOG_INTERVAL_NS) {
+            log.accept(kind.label + ": " + (total - loggedCount[k]) + " since the last such line, " + total
+                    + " in all; the latest: " + oneLine(String.valueOf(t)));
+            loggedAtNs[k] = nowNs;
+            loggedCount[k] = total;
+        }
+    }
+
+    /** The text can hold what the client sent, of any length and any characters. */
+    private static String oneLine(final String text) {
+        return text.substring(0, Math.min(text.length(), MAX_LOGGED_CHARS)).replaceAll("\\p{Cntrl}", "?");
+    }
+}

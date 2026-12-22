@@ -214,10 +214,14 @@ connect) and `_denied_requests_total` (`UNAUTHORISED_ACTION`). `match_archive_re
 counts the replay requests of readers other than the settlement bridge that found only the bridge's replay slots left;
 the archive answers them with `UNAUTHORISED_ACTION` too, and the reader asks again after its backoff.
 
-A refused request is the client's doing and never ends the member, however often it is repeated:
-`match_archive_refused_requests_total` counts what the archives refused and reported (not authorised, on another
-connection's session, or on no session), a log line says so at most every 10 seconds, and `match_aeron_errors_total` and
-the exit after 200 consecutive identical errors leave it out.
+Refused requests and unreadable frames do not end the member, however often a client repeats them.
+`match_archive_refused_requests_total` counts the requests the archives refused and reported (not authorised, on
+another connection's session, or on no session) and the control sessions they ended (login rejected or too late).
+`match_malformed_client_frames_total` counts the frames of the archives' control streams, the cluster's ingress and
+its consensus stream that could not be read, and the connect requests whose response channel is not valid; with the
+embedded driver, `match_driver_refused_channels_total` counts the channels the member's own media driver refused. Each
+kind is logged at most every 10 seconds. `match_aeron_errors_total` counts the member's own errors; it leaves these
+out, as does the exit after 200 consecutive identical errors.
 
 ### Log retention and catch-up
 

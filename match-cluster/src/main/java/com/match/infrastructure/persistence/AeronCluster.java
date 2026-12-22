@@ -27,8 +27,8 @@ public class AeronCluster {
     private static final Logger log = Logger.getLogger(AeronCluster.class);
     /** Counts errors surfaced by the Aeron error handler. Exposed for monitoring. */
     public static final AtomicLong AERON_ERROR_COUNT = new AtomicLong();
-    /** Requests this member's archives refused: a client's doing, never an error of the member. */
-    static final RefusedArchiveRequests REFUSED_ARCHIVE_REQUESTS = new RefusedArchiveRequests(log::status);
+    /** What clients sent and this member refused or could not read: never an error of the member. */
+    static final ClientInputErrors CLIENT_INPUT_ERRORS = new ClientInputErrors(log::status);
     /** Exit status of the hot-loop fail-fast (distinct from the lifecycle's fatal 1). */
     static final int EXIT_HOT_LOOP = 2;
 
@@ -220,9 +220,9 @@ public class AeronCluster {
     /** What every Aeron component of this member reports its errors to. */
     static ErrorHandler errorHandler(final EngineLifecycle lifecycle, final DriverMode driverMode) {
         return (Throwable t) -> {
-            // first, so that a client repeating a refused request neither ends the member nor hides a real loop by
-            // breaking its streak
-            if (REFUSED_ARCHIVE_REQUESTS.onError(t)) {
+            // first, so that a client repeating what it sent neither ends the member nor hides a real loop by breaking
+            // its streak
+            if (CLIENT_INPUT_ERRORS.onError(t)) {
                 return;
             }
             AERON_ERROR_COUNT.incrementAndGet();
