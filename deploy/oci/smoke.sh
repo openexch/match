@@ -45,6 +45,16 @@ cp "$HERE/../LICENSE" "$HERE/../NOTICE" "$CTX/"
 docker build -q -f "$HERE/oci/Dockerfile" --build-context deploy="$HERE" -t "$TAG" "$CTX" >/dev/null
 pass "image $TAG built from $(sha256sum "$JAR" | cut -c1-12) $(basename "$JAR")"
 
+# The member serves /health only from a CPU whose physical core the engine does not run on: the first CPU this script may
+# use is the endpoint's, the others that are not its hyperthread siblings are the engine's.
+cpus() { local r; for r in ${1//,/ }; do seq "${r%-*}" "${r#*-}"; done | sort; }
+ALLOWED=$(awk '/^Cpus_allowed_list:/ {print $2}' /proc/self/status)
+HTTP_CPU=${ALLOWED%%[,-]*}
+ENGINE_CPUS=$(comm -23 <(cpus "$ALLOWED") \
+    <(cpus "$(cat "/sys/devices/system/cpu/cpu$HTTP_CPU/topology/thread_siblings_list")") | paste -sd,)
+[ -n "$ENGINE_CPUS" ] || { echo "smoke: at least two physical CPU cores are required" >&2; exit 1; }
+CPUS=(--cpuset-cpus "$ALLOWED" -e "CPU_SET=$ENGINE_CPUS" -e "NODE_HTTP_CPU_SET=$HTTP_CPU")
+
 # The member's REPLICA credential is required and must be a key of its table: one random key for this run, and a
 # GATEWAY key (id 1) the journal archive admits as its reader.
 SECRET=$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')
@@ -54,7 +64,7 @@ ENVS=(-e CLUSTER_ADDRESSES=localhost -e CLUSTER_PORT_BASE=9000 -e CLUSTER_PORT_S
       -e JAVA_HEAP=768m -e TRANSPORT_LOG_TERM_LENGTH=8m -e TRANSPORT_TERM_LENGTH=1m
       -e TRANSPORT_SNAPSHOT_TERM_LENGTH=1m -e TRANSPORT_IDLE_MODE=backoff
       -e SETTLEMENT_JOURNAL_ENABLED=true -e "ME_AUTH_KEYS=7:REPLICA:$SECRET::users=*;1:GATEWAY:$READER_SECRET::users=*"
-      -e SETTLEMENT_JOURNAL_READER_KEY_IDS=1
+      -e SETTLEMENT_JOURNAL_READER_KEY_IDS=1 -e SETTLEMENT_JOURNAL_BRIDGE_KEY_IDS=1
       -e "ME_AUTH_CREDENTIAL=7:REPLICA:$SECRET" -e CLUSTER_TIME_UNIT=us
       -e ARCHIVE_FILE_SYNC_LEVEL=0 -e ARCHIVE_HOST_RESTART_VERIFY=recent -e ARCHIVE_HOST_RESTART_MIN_SEGMENTS=2
       -e ARCHIVE_EVIDENCE_MAX_BYTES=268435456
@@ -103,7 +113,7 @@ if [ "$rc" = 78 ]; then pass "env driver mode contradicting the command: exit 78
 # Embedded: one member to /health 200.
 docker volume create "$ID-state" >/dev/null
 docker run -d --name "$ID-emb" "${RO[@]}" --shm-size 512m -v "$ID-state:/var/lib/openexchange/match" \
-    -p 127.0.0.1::9006 "${ENVS[@]}" "$TAG" embedded >/dev/null
+    -p 127.0.0.1::9006 "${ENVS[@]}" "${CPUS[@]}" "$TAG" embedded >/dev/null
 port=$(docker port "$ID-emb" 9006/tcp | head -1 | sed 's/.*://')
 if wait_health "$ID-emb" "$port" 120; then
     pass "embedded member: /health 200 on 9006 (read-only root: $(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$ID-emb"), uid $(docker exec "$ID-emb" id -u))"
@@ -129,7 +139,7 @@ if [ -n "$CT_IMAGE" ]; then
     fi
     docker run -d --name "$ID-ext" "${RO[@]}" --network "container:$ID-drv" -v "$ID-aeron:/var/run/aeron" \
         -v "$ID-state2:/var/lib/openexchange/match" -e AERON_DIR=/var/run/aeron/match "${ENVS[@]}" \
-        "$TAG" external >/dev/null
+        "${CPUS[@]}" "$TAG" external >/dev/null
     port=$(docker port "$ID-drv" 9006/tcp | head -1 | sed 's/.*://')
     if wait_health "$ID-ext" "$port" 120; then
         pass "external member: /health 200 through the sidecar driver"

@@ -37,6 +37,10 @@ import java.nio.file.Path;
  *                                 ME_AUTH_KEYS that may read the journal archive (the settlement bridge's and the
  *                                 market data reader's keys); unset, malformed, or naming a key not in the table or
  *                                 of another class refuses the boot with exit 78
+ *   SETTLEMENT_JOURNAL_BRIDGE_KEY_IDS - REQUIRED when enabled, no default: the ids among the reader key ids that the
+ *                                 settlement bridges present. The archive keeps replay slots only they may take; unset,
+ *                                 malformed, naming a key twice or one that is not a reader's refuses the boot with
+ *                                 exit 78
  */
 public final class SettlementJournalRuntime implements AutoCloseable {
 
@@ -96,7 +100,8 @@ public final class SettlementJournalRuntime implements AutoCloseable {
      * @return the runtime, or null when SETTLEMENT_JOURNAL_ENABLED is not "true" (journal dark).
      * @throws com.match.infrastructure.persistence.ClusterConfig.SettingRefusedException (exit 78) when
      *         SETTLEMENT_JOURNAL_READER_KEY_IDS is unset, malformed or names a key that is not a GATEWAY key of
-     *         {@code keys}; nothing was created
+     *         {@code keys}, or SETTLEMENT_JOURNAL_BRIDGE_KEY_IDS is unset, malformed, names a key twice or one that is
+     *         not a reader's; nothing was created
      */
     public static SettlementJournalRuntime createIfEnabled(final int nodeId, final int portBase,
                                                            final com.openexchange.cluster.auth.AuthKeyTable keys) {
@@ -105,6 +110,8 @@ public final class SettlementJournalRuntime implements AutoCloseable {
         }
         final int[] readerKeyIds = readerKeyIds(
                 System.getenv(com.match.infrastructure.auth.ArchiveAuthority.JOURNAL_READER_KEY_IDS_ENV), keys);
+        final int[] bridgeKeyIds = bridgeKeyIds(
+                System.getenv(com.match.infrastructure.auth.ArchiveAuthority.JOURNAL_BRIDGE_KEY_IDS_ENV), readerKeyIds);
         final String dir = System.getenv("SETTLEMENT_JOURNAL_DIR");
         if (dir == null || dir.isBlank()) {
             throw new IllegalStateException("SETTLEMENT_JOURNAL_ENABLED=true requires SETTLEMENT_JOURNAL_DIR "
@@ -112,7 +119,7 @@ public final class SettlementJournalRuntime implements AutoCloseable {
         }
         final String ringEnv = System.getenv("SETTLEMENT_JOURNAL_RING_BYTES");
         final int ringBytes = ringEnv == null || ringEnv.isBlank() ? DEFAULT_RING_BYTES : Integer.parseInt(ringEnv);
-        return create(nodeId, portBase, Path.of(dir), ringBytes, keys, readerKeyIds);
+        return create(nodeId, portBase, Path.of(dir), ringBytes, keys, readerKeyIds, bridgeKeyIds);
     }
 
     /** {@code SETTLEMENT_JOURNAL_READER_KEY_IDS} judged against {@code keys}; a refusal is exit 78. */
@@ -124,22 +131,32 @@ public final class SettlementJournalRuntime implements AutoCloseable {
         }
     }
 
+    /** {@code SETTLEMENT_JOURNAL_BRIDGE_KEY_IDS} judged against the reader key ids; a refusal is exit 78. */
+    static int[] bridgeKeyIds(final String value, final int[] readerKeyIds) {
+        try {
+            return com.match.infrastructure.auth.ArchiveAuthority.journalBridgeKeyIds(value, readerKeyIds);
+        } catch (final IllegalArgumentException e) {
+            throw new com.match.infrastructure.persistence.ClusterConfig.SettingRefusedException(e.getMessage());
+        }
+    }
+
     /**
      * The runtime of node {@code nodeId} with its journal under {@code dir/node<nodeId>} (what
      * {@link #createIfEnabled} builds from the environment; a rig that runs members in one JVM calls this).
      *
      * @param keys         the member's key table, which judges the journal archive's remote readers
      * @param readerKeyIds the GATEWAY keys of {@code keys} admitted as readers; every other key is rejected
+     * @param bridgeKeyIds the settlement bridges' keys among them, with replay slots of their own
      * @throws IllegalArgumentException naming a bad {@code TRANSPORT_JOURNAL_SEGMENT_LENGTH}, or a reader key id
      *                                  that is not a GATEWAY key of {@code keys}
      */
     public static SettlementJournalRuntime create(final int nodeId, final int portBase, final Path dir,
                                                   final int ringBytes,
                                                   final com.openexchange.cluster.auth.AuthKeyTable keys,
-                                                  final int[] readerKeyIds) {
+                                                  final int[] readerKeyIds, final int[] bridgeKeyIds) {
         final Path journalDir = dir.resolve("node" + nodeId);
         final SettlementJournalRuntime runtime = new SettlementJournalRuntime(nodeId, portBase, journalDir, ringBytes,
-                com.match.infrastructure.auth.ArchiveAuthority.journal(keys, readerKeyIds));
+                com.match.infrastructure.auth.ArchiveAuthority.journal(keys, readerKeyIds, bridgeKeyIds));
         log.info("Settlement journal ENABLED: dir=" + journalDir + " ring=" + ringBytes
                 + " controlPort=" + runtime.controlPort + " segmentFileLength=" + runtime.segmentFileLength
                 + " " + runtime.authority);
@@ -258,12 +275,13 @@ public final class SettlementJournalRuntime implements AutoCloseable {
      * @throws IllegalStateException when the archive was not prepared, or after the launch when the archive does not
      *                               carry what its boot set (an engine fault, exit 1)
      */
-    public SettlementJournalRuntime start(final String aeronDirectoryName, final ErrorHandler errorHandler) {
+    public SettlementJournalRuntime start(final String aeronDirectoryName, final ErrorHandler errorHandler,
+                                          final java.util.concurrent.ThreadFactory agentThreads) {
         if (archiveBoot == null) {
             throw new IllegalStateException("the settlement journal archive of node " + nodeId
                     + " was not prepared: prepareArchive runs before start");
         }
-        archiveContext.aeronDirectoryName(aeronDirectoryName).errorHandler(errorHandler);
+        archiveContext.aeronDirectoryName(aeronDirectoryName).errorHandler(errorHandler).threadFactory(agentThreads);
 
         journalArchive = Archive.launch(archiveContext);
         archiveBoot.verifyAfterLaunch(archiveContext,
@@ -293,7 +311,7 @@ public final class SettlementJournalRuntime implements AutoCloseable {
                 drainGate);
 
         writerRunner = new AgentRunner(new BackoffIdleStrategy(), errorHandler, null, agent);
-        AgentRunner.startOnThread(writerRunner);
+        AgentRunner.startOnThread(writerRunner, agentThreads);
         log.info("Settlement journal writer started (node " + nodeId + ")");
         return this;
     }

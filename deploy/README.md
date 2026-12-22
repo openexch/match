@@ -34,7 +34,7 @@ No other unit, tool or process attaches to that directory; a process that needs 
    |---|---|---|
    | `cluster.env` | the same on every host | `CLUSTER_ADDRESSES`, `CLUSTER_PORT_BASE`, `CLUSTER_PORT_STRIDE`, the lifecycle and retention bounds (required, no default), the ME journal and transport settings |
    | `member.env` | this host | `CLUSTER_NODE`, `SETTLEMENT_JOURNAL_ARCHIVE_BIND` (this member's own address in `CLUSTER_ADDRESSES`), and `METRICS_PORT` only as an optional override |
-   | `host.env` | this host | `JAVA_HEAP`, `CPU_SET`, `JAVA_OPTS` |
+   | `host.env` | this host | `JAVA_HEAP`, `CPU_SET`, `NODE_HTTP_CPU_SET`, `JAVA_OPTS` |
    | `secrets.env` | root:root 0600 | `ME_AUTH_KEYS` and `ME_AUTH_CREDENTIAL` (this member's `REPLICA` key; systemd reads the file before dropping privileges) |
 
 5. `systemctl enable --now match-member.service` (or `match-member-embedded.service`; the two conflict).
@@ -56,7 +56,10 @@ who reaches them:
 
 - offset 10, the ME journal archive, listens on `SETTLEMENT_JOURNAL_ARCHIVE_BIND`, the member's own cluster address
   (a wildcard refuses the boot with exit 78). Open it only to the settlement bridge and market data hosts; they present
-  the `GATEWAY` keys that `SETTLEMENT_JOURNAL_READER_KEY_IDS` (cluster.env) names, and any other key is rejected.
+  the `GATEWAY` keys that `SETTLEMENT_JOURNAL_READER_KEY_IDS` (cluster.env) names, and any other key is
+  rejected. A key named there can replay every trade of the journal, with the user ids and order ids of taker and
+  maker: give one only to a process trusted with them. The market data reader holds one.
+  `SETTLEMENT_JOURNAL_BRIDGE_KEY_IDS` names the bridges' among them: replay slots are kept for those.
 - offset 1, the member's cluster archive, listens on the member's cluster address. Open it only to the other members
   and the backup host; they present a `REPLICA` key.
 
@@ -90,11 +93,16 @@ replay addresses of their clients and archive readers, and the backup host (its 
 - Embedded: the driver runs inside the JVM; no driver unit.
 - `match-launch` sets `TRANSPORT_DRIVER_MODE` from the unit and refuses an env file that says otherwise.
 - `Restart=on-failure` with a backoff from 2 s to 60 s; exit 78 (a refused setting) is not restarted, exit 0 (the
-  cluster was terminated) is not restarted, 143 (SIGTERM) is a clean stop.
+  cluster was terminated) is not restarted, 143 (SIGTERM) is a clean stop. Every other status is restarted: 1 (a fatal
+  fault), 2 (the same error over and over), 3 (a decided restart) and 4 (an error such as out of memory in one of the
+  member's agents).
 
 ## Memory and CPU
 
-`JAVA_HEAP` (required), `CPU_SET` (taskset list) and `JAVA_OPTS` are env knobs in `host.env`. cgroup limits are unit
+`JAVA_HEAP` (required), `CPU_SET` (taskset list), `NODE_HTTP_CPU_SET` and `JAVA_OPTS` are env knobs in `host.env`.
+`NODE_HTTP_CPU_SET` names the CPUs of the HTTP endpoint. It must lie on physical cores outside `CPU_SET`, inside the CPUs
+the unit or container may use, and `/usr/bin/taskset` must be installed. Unset, or sharing a core with the engine
+(always the case when `CPU_SET` is empty), the member runs, but nothing answers `/health`, `/ready` or `/metrics`. cgroup limits are unit
 properties, which systemd does not take from env files; set them per host in a drop-in:
 
 ```ini

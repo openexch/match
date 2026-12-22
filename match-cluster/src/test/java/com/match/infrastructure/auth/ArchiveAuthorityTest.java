@@ -75,7 +75,7 @@ public class ArchiveAuthorityTest {
                 .threadingMode(ThreadingMode.SHARED)
                 .dirDeleteOnStart(true)
                 .dirDeleteOnShutdown(true));
-        journal = ArchiveAuthority.journal(KEYS, TestAuth.JOURNAL_READERS);
+        journal = ArchiveAuthority.journal(KEYS, TestAuth.JOURNAL_READERS, TestAuth.JOURNAL_BRIDGES);
         member = ArchiveAuthority.member(KEYS);
         journalPort = TestPorts.port();
         memberPort = TestPorts.port();

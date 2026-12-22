@@ -10,8 +10,10 @@ sha=$1 run=$2
 repo="repos/$GITHUB_REPOSITORY"
 gh api "$repo/compare/$sha...main?per_page=1" | jq -e --arg sha "$sha" \
     '.merge_base_commit.sha == $sha' >/dev/null || refuse "$sha is not on main"
-gh api "$repo/actions/workflows/ci.yml/runs?event=push&branch=main&head_sha=$sha&per_page=1" |
-    jq -e --arg sha "$sha" --arg run "$run" '.workflow_runs[0] |
+# A push to main runs only the quick checks: the full suite is the daily run or a manual one on main.
+gh api "$repo/actions/workflows/ci.yml/runs?branch=main&head_sha=$sha&per_page=100" |
+    jq -e --arg sha "$sha" --arg run "$run" '[.workflow_runs[] | select(.event == "schedule" or .event == "workflow_dispatch")] |
+        max_by(.id) |
         (.id | tostring) == $run and .head_sha == $sha and .head_branch == "main" and
-        .event == "push" and .status == "completed" and .conclusion == "success"' >/dev/null ||
-    refuse "The latest main push CI for $sha must still be successful and match run $run"
+        .status == "completed" and .conclusion == "success"' >/dev/null ||
+    refuse "The latest full suite run on main for $sha must be successful and match run $run"

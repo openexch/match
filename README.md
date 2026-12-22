@@ -81,7 +81,7 @@ export GITHUB_TOKEN=<token with read:packages>
 mvn -B -s .mvn-settings.xml clean verify
 ```
 
-For the five-minute PR suite use `make test MVN_FLAGS="-B -s .mvn-settings.xml"` or `make fast`. It reuses the JVM within each module and skips cluster and process tests plus the scenarios in `.github/ci/fast.excludes`. Use `make full` for all Maven tests with isolated JVMs. Main, nightly, manual and release runs require all shards. Add `full-ci` before the next PR push to run them there too.
+For the five-minute PR suite use `make test MVN_FLAGS="-B -s .mvn-settings.xml"` or `make fast`. It reuses the JVM within each module and skips cluster and process tests plus the scenarios in `.github/ci/fast.excludes`. Use `make full` for all Maven tests with isolated JVMs. Beside it the `critical` job runs the tests of `.github/critical-tests.txt`, which says why each one is there. A push to main runs the same two jobs. The daily run, a manual run and a release tag require all shards. A red daily run opens an issue, and the next green one closes it. The daily or manual run on main also publishes `match-common` to GitHub Packages: start **CI → Run workflow** on `main` when a consumer cannot wait for the daily run, or before an Edge package of a commit that has none. Add `full-ci` before the next PR push to run them there too.
 
 For local dependencies, install that exact cluster-kit version into `~/.m2` from a cluster-kit checkout and build without `-s .mvn-settings.xml`.
 
@@ -124,13 +124,15 @@ All knobs are environment variables (most also accept a system property). The fu
 | `CLUSTER_PORT_STRIDE` | none, required | Ports between two members' blocks: `0` when each member has its own host (every host on the same ports), `100` when members share a host. Unset or malformed refuses the boot (exit 78) |
 | `BASE_DIR` | none, required | Cluster data directory, an absolute path (exit 78 otherwise) |
 | `METRICS_PORT` | computed: `CLUSTER_PORT_BASE + nodeId x CLUSTER_PORT_STRIDE + 6` | `/health`, `/ready`, Prometheus `/metrics`: the same on every host at stride 0. Each answers only a GET of exactly its path with no query and no body (another method 405, a longer path 404, a query or a body 400). Optional; a value that disagrees with the computed port refuses the boot |
+| `NODE_HTTP_CPU_SET` | none, required for the HTTP endpoint | the CPUs of `/health`, `/ready` and `/metrics` (a list such as `0-1`), on physical cores the engine does not run on (`CPU_SET` in the deploy files). Without it, or when a core is shared, the member runs, but nothing answers `/health`, `/ready` or `/metrics` |
 | `TRANSPORT_CONSENSUS_TERM_LENGTH` | `1m` | The consensus channel's term. Without it the channel took the driver's term (16m): two publications and two images of 48 MB per member of three. A power of two in [64k, 1g]; anything else refuses the boot |
 | `ME_AUTH_KEYS` | unset (every session rejected) | Node key table: `keyId:CLASS:secretHex::users=*` entries joined by `;`. Classes: `GATEWAY`, `FORWARDER`, `ADMIN`, `REPLICA`. A malformed table stops the node at boot. Environment only; a set `-Dmatch.auth.keys` property (any value) refuses the start (exit 78), since a property would put the secrets on the process command line |
 | `ME_AUTH_CREDENTIAL` | none, required on a member, the backup agent and the bundle capture | Client credential `keyId:CLASS:secretHex`, class `REPLICA`, a key of `ME_AUTH_KEYS`. A member presents it to its peers' archives (log and snapshot replication, the boot's log-start read, the catch-up watchdog's and the follower retention floor's read of the leader's log start); the backup agent to the members; the bundle capture (`BundleCaptureMain`) to the node's archive it replicates from (unset or another class: exit 78 before anything is opened). Unset, another class or not in the member's table refuses the boot (exit 78). It is read from the environment only: a set `-Dmatch.auth.credential` (any value) refuses the start, since a property would put the secret on the process command line |
 | `MATCH_ENGINE_FROM_CONFIG` | unset | Removed: engines are created only from the replicated `EngineConfig` message. Any value refuses the boot as an unknown setting (exit 78). Unset it |
 | `MATCH_ENGINE_IMPL`, `MATCH_ENGINE_BOOK_CAPACITY` | unset | Removed: the order book implementation and capacity come from the replicated `EngineConfig`. Set, either refuses the boot (exit 78) |
 | `SETTLEMENT_JOURNAL_ENABLED` / `SETTLEMENT_JOURNAL_DIR` | `false` / none | Enables the ME journal; the directory must be on disk, not tmpfs |
-| `SETTLEMENT_JOURNAL_READER_KEY_IDS` | none, required when the journal is enabled | Comma list of the `GATEWAY` key ids of `ME_AUTH_KEYS` that may read the ME journal archive: the settlement bridge's and the market data reader's keys. Any other `GATEWAY` key is rejected at connect. Unset, malformed, or naming a key that is not in `ME_AUTH_KEYS` or not of class `GATEWAY` refuses the boot (exit 78) |
+| `SETTLEMENT_JOURNAL_READER_KEY_IDS` | none, required when the journal is enabled | Comma list of the `GATEWAY` key ids of `ME_AUTH_KEYS` that may read the ME journal archive: the settlement bridge's and the market data reader's keys. Any other `GATEWAY` key is rejected at connect. Unset, malformed, or naming a key that is not in `ME_AUTH_KEYS` or not of class `GATEWAY` refuses the boot (exit 78). A key listed here can replay every trade in the settlement journal, with the user ids and order ids of taker and maker: give one only to a process trusted with them. The market data reader holds one |
+| `SETTLEMENT_JOURNAL_BRIDGE_KEY_IDS` | none, required when the journal is enabled | Comma list of the ids of `SETTLEMENT_JOURNAL_READER_KEY_IDS` that the settlement bridges present. The archive runs at most 24 replays and keeps 8 for these keys: a replay request of another reader is refused once 16 are taken. Unset, malformed, naming a key twice or one that is not a reader's refuses the boot (exit 78) |
 | `SETTLEMENT_JOURNAL_ARCHIVE_BIND` | `localhost` | Listen address of the ME journal archive (port base + id x stride + 10). Off-host readers need the member's own cluster address. A wildcard (`0.0.0.0`, `::`, `*`, set but empty) refuses the boot (exit 78), as does a wildcard member address in `CLUSTER_ADDRESSES`. The port must be reachable only from the settlement bridge and market data hosts |
 | `SNAPSHOT_LOG_BYTES`, `SNAPSHOT_INTERVAL_MINUTES`, `SNAPSHOT_PRUNE_ENABLED` | see cluster-kit | Snapshot cadence and log pruning (shared with the core) |
 | `TRANSPORT_DRIVER_MODE` | `embedded` | `external` connects to a standalone media driver (`deploy/media-driver/launch-driver.sh`, or the cluster-tools `aeronmd@.service` under systemd) |
@@ -209,7 +211,29 @@ retention do that work.
 
 `/metrics` carries each archive's counters, labelled `archive` (`member`, `journal`):
 `match_archive_auth_owner_sessions_total`, `_reader_sessions_total`, `_rejected_sessions_total` (rejected at
-connect) and `_denied_requests_total` (`UNAUTHORISED_ACTION`).
+connect) and `_denied_requests_total` (`UNAUTHORISED_ACTION`). `match_archive_replays_refused_total` (journal archive)
+counts the replay requests of readers other than the settlement bridge that found only the bridge's replay slots left;
+the archive answers them with `UNAUTHORISED_ACTION` too, and the reader asks again after its backoff.
+
+Refused requests and unreadable frames do not end the member, however often a client repeats them.
+`match_archive_refused_requests_total` counts the requests the archives refused and reported (not authorised, on
+another connection's session, or on no session) and the control sessions they ended (login rejected or too late).
+`match_malformed_client_frames_total` counts the frames of the archives' control streams, the cluster's ingress and
+its consensus stream that could not be read, and the connect requests whose response channel or client name cannot be used;
+with the embedded driver, `match_driver_refused_channels_total` counts the channels the member's own media driver
+refused and the streams of the member a receiver refused. Each kind is logged at most every 10 seconds. `match_aeron_errors_total` counts the member's own errors; it
+leaves these out, as does the exit after 200 consecutive identical errors. Text a client sent is logged on one line, cut to
+300 characters, with every character outside printable ASCII replaced.
+
+Aeron also keeps each distinct error in a buffer of its own in the mark files, 1 MB each, and prints an error with its
+stack trace once that buffer is full. The member turns this printing off (`aeron.fallback.logger=no_op`, whatever the
+start sets): its log has every error of the member itself. The buffers can fill with what clients sent, so read the
+log and `match_aeron_errors_total`, not the buffers.
+
+A member never runs on without one of its agents (archive, consensus module, service container, media driver, journal
+writer). A Java `Error` in one of them, an `OutOfMemoryError` for example, halts the process at once with exit 4 and one line
+naming the agent and the error; nothing is closed first. An agent whose thread ends for any other reason is a fatal
+fault (exit 1). The deploy units restart both.
 
 ### Log retention and catch-up
 

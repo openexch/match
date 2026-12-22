@@ -38,6 +38,9 @@ public final class TestAuth {
     /** SETTLEMENT_JOURNAL_READER_KEY_IDS of every test member: the GATEWAY key 1 only (not key 3). */
     public static final String JOURNAL_READER_KEY_IDS = "1";
     public static final int[] JOURNAL_READERS = {1};
+    /** SETTLEMENT_JOURNAL_BRIDGE_KEY_IDS of every test member: the one reader is the bridge. */
+    public static final String JOURNAL_BRIDGE_KEY_IDS = "1";
+    public static final int[] JOURNAL_BRIDGES = {1};
 
     /** The member's own REPLICA credential (ME_AUTH_CREDENTIAL): what it presents to its peers' archives. */
     public static final String MEMBER_CREDENTIAL = "7:REPLICA:" + SECRET_REPLICA;
