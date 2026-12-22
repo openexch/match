@@ -298,6 +298,8 @@ The engine's earlier retention command (`com.match.infrastructure.journal.Journa
 
 Each maximum `M_seconds` has `M_recent_seconds` (the maximum when it rose within the last 300 s, else 0) and `M_last_rise_age_seconds` (seconds since it last rose, -1 when not since the member began to sample). Each count `C_total` has `C_recent` (its rise over the last 300 one-second samples) and `C_last_age_seconds`. `match_stall_sampler_age_seconds` is the time since the counters were last read. The service's own timing of its last snapshot is `match_snapshot_last_serialize_seconds`, `match_snapshot_last_offer_seconds` and `match_snapshot_last_record_seconds` (-1 before the first), next to `match_snapshot_age_seconds`: while the service thread is in the snapshot it applies no command.
 
+`match_command_ledger_tombstone_ranges` and `match_command_ledger_floors` are the released order ids the durable command ledger keeps, as merged ranges and as per-order floors. Each member reports its own; every snapshot carries them, so a count that keeps rising makes snapshots larger.
+
 Every line a member writes starts with its time in ISO-8601 UTC with milliseconds: `2026-11-27T11:44:31.654Z [INFO ] AeronCluster - ...` from the logger, `2026-11-27T11:44:31.654Z [SNAPSHOT] ...` for the tagged lines. The frames of a stack trace and its `Caused by:` lines carry none and belong to the line above them; the head line of a printed trace has its time. The text after the time is unchanged.
 
 ## Load testing

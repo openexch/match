@@ -36,8 +36,9 @@ public final class PriceRules {
      *         {@link OrderRejectReason#PRICE_OUT_OF_RANGE} or {@link OrderRejectReason#PRICE_OFF_TICK}
      */
     public int validate(long price) {
+        // Compared before the subtraction: the distance of a price far below the minimum does not fit a long.
+        if (price < minPrice) return OrderRejectReason.PRICE_OUT_OF_RANGE;
         long offset = price - minPrice;
-        if (offset < 0) return OrderRejectReason.PRICE_OUT_OF_RANGE;
         if (offset % tickSize != 0) return OrderRejectReason.PRICE_OFF_TICK;
         if (price > maxPrice) return OrderRejectReason.PRICE_OUT_OF_RANGE;
         return OrderRejectReason.NONE;

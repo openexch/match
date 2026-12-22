@@ -39,8 +39,9 @@ public class DirectIndexOrderBook {
     // Layout: orders[priceIdx * maxOrdersPerLevel * ORDER_FIELDS + orderSlot * ORDER_FIELDS + field]
     private final long[] orders;
 
-    // Level metadata: [headIdx, tailIdx, orderCount, totalQty]
-    private static final int LEVEL_FIELDS = 4;
+    // Level metadata: [headIdx, tailIdx, orderCount, totalQty, totalQtyCarry]. The total is totalQty + totalQtyCarry * 2^63
+    // with 0 <= totalQty: exact for any set of orders, so removals never leave a wrong total behind.
+    private static final int LEVEL_FIELDS = 5;
     private final long[] levels;
 
     // Best price tracking - volatile for cross-thread visibility (scheduler reads these)
@@ -150,8 +151,9 @@ public class DirectIndexOrderBook {
      * @return OrderRejectReason.NONE if the price is on-tick and in range
      */
     public int validatePrice(long price) {
+        // Compared before the subtraction: the distance of a price far below the minimum does not fit a long.
+        if (price < basePrice) return OrderRejectReason.PRICE_OUT_OF_RANGE;
         long offset = price - basePrice;
-        if (offset < 0) return OrderRejectReason.PRICE_OUT_OF_RANGE;
         if (offset % tickSize != 0) return OrderRejectReason.PRICE_OFF_TICK;
         if (offset / tickSize >= maxPriceLevels) return OrderRejectReason.PRICE_OUT_OF_RANGE;
         return OrderRejectReason.NONE;
@@ -220,7 +222,7 @@ public class DirectIndexOrderBook {
         }
 
         levels[levelBase + 2] = orderCount + 1;
-        levels[levelBase + 3] += quantity; // Total quantity
+        addToTotal(levelBase, quantity);
 
         // Store order location for O(1) cancel
         orderLocations.put(orderId, packLocation(priceIdx, slot));
@@ -324,7 +326,7 @@ public class DirectIndexOrderBook {
         int levelBase = priceIdx * LEVEL_FIELDS;
         long orderCount = levels[levelBase + 2] - 1;
         levels[levelBase + 2] = orderCount;
-        levels[levelBase + 3] -= quantity;
+        subtractFromTotal(levelBase, quantity);
 
         // Clear location
         orderLocations.remove(orderId);
@@ -366,7 +368,7 @@ public class DirectIndexOrderBook {
 
         // Update level total — only subtract what we actually reduced
         int levelBase = priceIdx * LEVEL_FIELDS;
-        levels[levelBase + 3] -= actualReduce;
+        subtractFromTotal(levelBase, actualReduce);
 
         // Memory barrier - increment version AFTER all writes complete
         version++;
@@ -423,11 +425,24 @@ public class DirectIndexOrderBook {
     }
 
     /**
-     * Get total quantity at price level. O(1)
+     * Get total quantity at price level, {@code Long.MAX_VALUE} when the orders hold more than a long. O(1)
      */
     public long getTotalQuantity(int priceIdx) {
         if (priceIdx < 0 || priceIdx >= maxPriceLevels) return 0;
-        return levels[priceIdx * LEVEL_FIELDS + 3];
+        final int levelBase = priceIdx * LEVEL_FIELDS;
+        return levels[levelBase + 4] != 0 ? Long.MAX_VALUE : levels[levelBase + 3];
+    }
+
+    private void addToTotal(int levelBase, long quantity) {
+        final long sum = levels[levelBase + 3] + quantity;
+        levels[levelBase + 3] = sum & Long.MAX_VALUE;
+        levels[levelBase + 4] += sum >>> 63;
+    }
+
+    private void subtractFromTotal(int levelBase, long quantity) {
+        final long difference = levels[levelBase + 3] - quantity;
+        levels[levelBase + 3] = difference & Long.MAX_VALUE;
+        levels[levelBase + 4] -= difference >>> 63;
     }
 
     /**

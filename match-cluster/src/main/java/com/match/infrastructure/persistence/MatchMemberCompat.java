@@ -17,6 +17,9 @@ import com.openexchange.cluster.MemberCompat;
 public final class MatchMemberCompat {
 
     /**
+     * g5.0 starts from a clean genesis. A limit price below the market's minimum is refused as out of range however low
+     * it is; a g4 member computes its distance in 64 bits and can take such a price as inside the band, so the same order
+     * log can give other trades and terminals. Wire and snapshot layouts are unchanged.
      * g4.0 starts from a clean genesis. The quote floor can change trade, terminal and book state for the
      * same order log. A g4 member must refuse earlier peers, log terms and snapshots. Wire layouts are unchanged.
      * g3.0: the ingress gate takes exactly one layout per version (root block, group entry and frame end exact; a
@@ -26,7 +29,7 @@ public final class MatchMemberCompat {
      * log term or snapshot). Order schema 13 only, ME journal 2, cluster time in microseconds, behaviour 2 only and
      * snapshot layout 5, as g2.0. g2.0 was those at a clean genesis; g1.1 the first build after the S4 genesis.
      */
-    public static final MemberCompat MEMBER_COMPAT = MemberCompat.of(4, 0);
+    public static final MemberCompat MEMBER_COMPAT = MemberCompat.of(5, 0);
 
     /** The lowest order-schema version this build decodes (the wire floor). */
     public static final int WIRE_FLOOR = SbeDemuxer.MIN_SUPPORTED_SCHEMA_VERSION;
