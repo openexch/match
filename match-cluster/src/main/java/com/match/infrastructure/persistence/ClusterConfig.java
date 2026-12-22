@@ -557,7 +557,8 @@ public final class ClusterConfig
 
     /**
      * The member version every context carries and the refusal its validator runs (production:
-     * {@code MemberCompat.fatalOnRefusal(lifecycle, build)}, exit 78). One validator instance for the
+     * {@code MemberCompat.fatalOnRefusal(lifecycle, build)}: exit 78 for this member's own log or
+     * snapshot, 1 for what another member sends). One validator instance for the
      * consensus module and every service container, recording accepted versions in
      * {@code <clusterDir>/member-compat.seen}. Call after the base directory is final ({@link #baseDir}
      * re-applies it).
