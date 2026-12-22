@@ -26,6 +26,7 @@
 #             stream, readable by any client of the same driver): no unit but the member's own and its driver, no env
 #             file outside the member's, and no file under deploy/ but the member unit (and the docs) names its AERON_DIR
 #             or binds to its driver unit
+#   driver-dir  no env file an external unit reads sets AERON_DIR: systemd would let it win over the unit's own value
 #   analyze   systemd-analyze verify --root=<host> on every unit (when systemd-analyze exists)
 #   launcher  sh -n and shellcheck (local binary, else the pinned koalaman/shellcheck image when docker has it);
 #             match-launch refuses contradictions with 78 and builds the expected java command
@@ -237,6 +238,30 @@ check_driver() { # dir [deploy-src]
     return 0
 }
 
+check_driver_dir() { # dir
+    # systemd lets a line of an EnvironmentFile win over the unit's own Environment, so AERON_DIR in one of the files
+    # an external unit reads would move the member off the driver it is bound to, with the unit unchanged
+    local dir=$1 ok=1 h u f line
+    for h in "$dir"/match-*; do
+        for u in "$h"/etc/systemd/system/match-*.service; do
+            grep -q '^BindsTo=aeronmd@' "$u" || continue
+            if [ "$(grep -cE '^Environment=.*AERON_DIR=' "$u")" != 1 ]; then
+                fail driver-dir "$(basename "$h"): $(basename "$u") does not set AERON_DIR exactly once"; ok=0
+            fi
+            while IFS= read -r f; do
+                f=$h${f#-}
+                [ -f "$f" ] || continue
+                if line=$(grep -nE '^[[:space:]]*AERON_DIR[[:space:]]*=' "$f"); then
+                    fail driver-dir "$(basename "$h"): ${f#"$h"/} overrides AERON_DIR of $(basename "$u") (line $line)"
+                    ok=0
+                fi
+            done < <(sed -n 's/^EnvironmentFile=//p' "$u")
+        done
+    done
+    [ $ok = 1 ] && pass driver-dir "no env file of an external unit overrides its AERON_DIR ($(basename "$dir"))"
+    return 0
+}
+
 check_analyze() { # dir
     if ! command -v systemd-analyze >/dev/null 2>&1; then
         echo "skip analyze: systemd-analyze not installed"
@@ -326,6 +351,8 @@ run_all() { # dir0 dir100
     check_bind "$2"
     check_units "$1"
     check_driver "$1"
+    check_driver_dir "$1"
+    check_driver_dir "$2"
     check_analyze "$1"
 }
 
@@ -388,6 +415,12 @@ if [ $SELF_TEST = 1 ]; then
     printf 'AERON_DIR=/dev/shm/aeron-openexchange-match\n' >> "$negsrc/env/host.env.example"
     render "$neg" 0
     expect_fail "a deploy file naming the member's driver" "deploy/env/host.env.example names the member's media driver" check_driver "$neg" "$negsrc"
+    for envfile in cluster member host secrets; do
+        render "$neg" 0
+        printf 'AERON_DIR=/dev/shm/elsewhere\n' >> "$neg/match-1/etc/openexchange/match/$envfile.env"
+        expect_fail "a member env file overriding AERON_DIR ($envfile.env)" \
+            "match-1: etc/openexchange/match/$envfile.env overrides AERON_DIR of match-member.service" check_driver_dir "$neg"
+    done
     if command -v systemd-analyze >/dev/null 2>&1; then
         render "$neg" 0
         sed -i 's/^Restart=on-failure$/Restart=sometimes/' "$neg/match-2/etc/systemd/system/match-member-embedded.service"
