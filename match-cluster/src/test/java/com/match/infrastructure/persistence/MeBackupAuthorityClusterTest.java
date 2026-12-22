@@ -153,9 +153,8 @@ public class MeBackupAuthorityClusterTest {
     @Test
     public void onlyReplicaMayQueryBackupsAndReplicaSendsNoIngress() throws Exception {
         try (MeClusterHarness h = new MeClusterHarness(PORT_BASE, "backup-authority")) {
-            // Aeron gives every backup request session id -1; the kit authenticates a -1 session only when its
-            // request is alone in a window of the session timeout + 1 s. A short timeout keeps
-            // the phases of this test apart: each phase starts once the previous phase's requests aged out.
+            // A short session timeout keeps the phases of this test apart: each phase starts once the previous
+            // phase's requests aged out, so the counters it reads are its own.
             h.sessionTimeoutMs = 4_000;
             h.startAll();
             h.awaitLeader(null, 30_000);
@@ -201,8 +200,7 @@ public class MeBackupAuthorityClusterTest {
                                 && sum(h, m -> scraped(m, "match_auth_sessions_accepted_total")) > accepted0);
 
                 MeClusterHarness.await(idle, () -> false, WINDOW_GAP_MS); // (b)'s requests age out
-                // (c) REPLICA: the working backup, with authentication on. Its query interval exceeds the window, as
-                // the production interval (60 s) exceeds the production window (11 s).
+                // (c) REPLICA: the working backup, with authentication on. One query answers it.
                 try (Backup replica = new Backup(h, "replica", TestAuth.credentialsOf(ClusterSessionClass.REPLICA), 26_703,
                         TimeUnit.SECONDS.toNanos(30))) {
                     final boolean responded = MeClusterHarness.await(idle,
