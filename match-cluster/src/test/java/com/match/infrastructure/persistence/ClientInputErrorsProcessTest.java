@@ -653,4 +653,11 @@ public class ClientInputErrorsProcessTest {
         assertTrue(repeated("agent-ends", 1, 1).contains("agent test-agent ended while the member runs"));
         repeated("agent-closed", 1, 0);
     }
+
+    /** Whatever the timing: an agent the member closes is no fault, one that ends during another's close is. */
+    @Test(timeout = 300_000)
+    public void aClosedAgentIsNeverTakenForOneThatEnded() throws Exception {
+        repeated("agent-closed-at-once", 20_000, 0);
+        assertTrue(repeated("agent-ends-in-a-close", 1, 1).contains("agent test-agent ended while the member runs"));
+    }
 }
