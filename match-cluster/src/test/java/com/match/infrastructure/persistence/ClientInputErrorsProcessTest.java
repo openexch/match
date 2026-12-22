@@ -327,6 +327,16 @@ public class ClientInputErrorsProcessTest {
             }
             return metric(MALFORMED_TOTAL) >= target;
         });
+        // the last of them can still be on their way, and the next case counts from here
+        final long[] seen = {-1, System.nanoTime()};
+        await("end of the counts of every " + what, () -> {
+            final long now = metric(MALFORMED_TOTAL) + metric(REFUSED_TOTAL);
+            if (now != seen[0]) {
+                seen[0] = now;
+                seen[1] = System.nanoTime();
+            }
+            return System.nanoTime() - seen[1] > TimeUnit.SECONDS.toNanos(2);
+        });
     }
 
     @Test(timeout = 300_000)
