@@ -233,7 +233,8 @@ public class MarketPublisher implements MarketEventHandler {
         }
 
         void add(long quantity, long timestamp) {
-            totalQuantity += quantity;
+            final long sum = totalQuantity + quantity; // both >= 0: a sum past the largest long is negative
+            totalQuantity = sum < 0 ? Long.MAX_VALUE : sum;
             tradeCount++;
             lastTimestamp = timestamp;
         }

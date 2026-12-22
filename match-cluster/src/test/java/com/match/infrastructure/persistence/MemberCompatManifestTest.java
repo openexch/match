@@ -24,10 +24,10 @@ public class MemberCompatManifestTest {
     private static final MemberCompat OWN = MatchMemberCompat.MEMBER_COMPAT;
 
     @Test
-    public void theQuoteFloorRequiresACleanGeneration() {
-        assertEquals(MemberCompat.of(4, 0), OWN);
+    public void theBuildRefusesEveryEarlierGeneration() {
+        assertEquals(MemberCompat.of(5, 0), OWN);
         for (int level : new int[]{0, 1, MemberCompat.MAX_LEVEL}) {
-            assertFalse(OWN.compatibleWith(MemberCompat.of(3, level)));
+            assertFalse(OWN.compatibleWith(MemberCompat.of(4, level)));
         }
     }
 
