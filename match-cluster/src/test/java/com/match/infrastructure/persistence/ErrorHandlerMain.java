@@ -12,9 +12,11 @@ import io.aeron.exceptions.RegistrationException;
 import org.agrona.ErrorHandler;
 import org.agrona.concurrent.Agent;
 import org.agrona.concurrent.AgentRunner;
+import org.agrona.concurrent.BusySpinIdleStrategy;
 import org.agrona.concurrent.SleepingMillisIdleStrategy;
 
 import java.util.Arrays;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
 
@@ -48,6 +50,31 @@ public final class ErrorHandlerMain {
                 });
                 // an agent the member closes itself
                 case "agent-closed" -> agent(agentExit, handler, () -> 0).close();
+                // the same at the moment the agent is busiest, so that it ends while the close is still under way
+                case "agent-closed-at-once" -> {
+                    final AgentRunner runner = new AgentRunner(new BusySpinIdleStrategy(), handler, null,
+                            named("test-agent", () -> 0, () -> { }));
+                    AgentRunner.startOnThread(runner, agentExit);
+                    while (runner.thread() == null) {
+                        Thread.onSpinWait();
+                    }
+                    runner.close();
+                }
+                // an agent that ends by itself while the thread that started it is closing another one
+                case "agent-ends-in-a-close" -> {
+                    final CountDownLatch closing = new CountDownLatch(1);
+                    final AgentRunner other = new AgentRunner(new SleepingMillisIdleStrategy(1), handler, null,
+                            named("other-agent", () -> 0, () -> {
+                                closing.countDown();
+                                LockSupport.parkNanos(TimeUnit.SECONDS.toNanos(1));
+                            }));
+                    AgentRunner.startOnThread(other, agentExit);
+                    agent(agentExit, handler, () -> {
+                        closing.await();
+                        throw new InterruptedException();
+                    });
+                    other.close();
+                }
                 default -> handler.onError(error(args[0]));
             }
         }
@@ -78,20 +105,30 @@ public final class ErrorHandlerMain {
 
     private static AgentRunner agent(final AgentExit agentExit, final ErrorHandler handler, final Work work)
             throws InterruptedException {
-        final AgentRunner runner = new AgentRunner(new SleepingMillisIdleStrategy(1), handler, null, new Agent() {
+        final AgentRunner runner = new AgentRunner(new SleepingMillisIdleStrategy(1), handler, null,
+                named("test-agent", work, () -> { }));
+        AgentRunner.startOnThread(runner, agentExit);
+        Thread.sleep(200);
+        return runner;
+    }
+
+    private static Agent named(final String name, final Work work, final Runnable onClose) {
+        return new Agent() {
             @Override
             public int doWork() throws Exception {
                 return work.run();
             }
 
             @Override
-            public String roleName() {
-                return "test-agent";
+            public void onClose() {
+                onClose.run();
             }
-        });
-        AgentRunner.startOnThread(runner, agentExit);
-        Thread.sleep(200);
-        return runner;
+
+            @Override
+            public String roleName() {
+                return name;
+            }
+        };
     }
 
     private interface Work {
