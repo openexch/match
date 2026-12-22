@@ -81,7 +81,7 @@ export GITHUB_TOKEN=<token with read:packages>
 mvn -B -s .mvn-settings.xml clean verify
 ```
 
-For the five-minute PR suite use `make test MVN_FLAGS="-B -s .mvn-settings.xml"` or `make fast`. It reuses the JVM within each module and skips cluster and process tests plus the scenarios in `.github/ci/fast.excludes`. Use `make full` for all Maven tests with isolated JVMs. Main, nightly, manual and release runs require all shards. Add `full-ci` before the next PR push to run them there too.
+For the five-minute PR suite use `make test MVN_FLAGS="-B -s .mvn-settings.xml"` or `make fast`. It reuses the JVM within each module and skips cluster and process tests plus the scenarios in `.github/ci/fast.excludes`. Use `make full` for all Maven tests with isolated JVMs. Beside it the `critical` job runs the tests of `.github/critical-tests.txt`, which says why each one is there. A push to main runs the same two jobs. The daily run, a manual run and a release tag require all shards. A red daily run opens an issue, and the next green one closes it. The daily or manual run on main also publishes `match-common` to GitHub Packages: start **CI → Run workflow** on `main` when a consumer cannot wait for the daily run, or before an Edge package of a commit that has none. Add `full-ci` before the next PR push to run them there too.
 
 For local dependencies, install that exact cluster-kit version into `~/.m2` from a cluster-kit checkout and build without `-s .mvn-settings.xml`.
 
