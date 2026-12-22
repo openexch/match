@@ -9,6 +9,9 @@ import io.aeron.archive.client.ArchiveException;
 import io.aeron.cluster.client.ClusterException;
 import io.aeron.exceptions.RegistrationException;
 import org.agrona.ErrorHandler;
+import org.agrona.concurrent.Agent;
+import org.agrona.concurrent.AgentRunner;
+import org.agrona.concurrent.SleepingMillisIdleStrategy;
 
 import java.util.Arrays;
 import java.util.concurrent.TimeUnit;
@@ -24,17 +27,74 @@ public final class ErrorHandlerMain {
     private ErrorHandlerMain() {
     }
 
-    public static void main(final String[] args) {
+    public static void main(final String[] args) throws InterruptedException {
         final EngineLifecycle lifecycle = EngineLifecycle.installMember("Match Engine node", System.out::println,
                 System.out::println);
-        final ErrorHandler handler = AeronCluster.errorHandler(lifecycle, DriverMode.EMBEDDED);
+        final AgentExit agentExit = new AgentExit("Match Engine node", lifecycle);
+        final ErrorHandler handler = AeronCluster.errorHandler(lifecycle, DriverMode.EMBEDDED, agentExit);
         for (int i = 0; i < Integer.parseInt(args[1]); i++) {
-            handler.onError(error(args[0]));
+            switch (args[0]) {
+                case "no-heap" -> handler.onError(heapGone());
+                // an agent whose thread is interrupted: Agrona ends it and reports nothing
+                case "agent-ends" -> agent(agentExit, handler, () -> {
+                    throw new InterruptedException();
+                });
+                // an agent whose Error cannot be reported
+                case "agent-report-fails" -> agent(agentExit, t -> {
+                    throw new OutOfMemoryError("no report");
+                }, () -> {
+                    throw new OutOfMemoryError("Java heap space");
+                });
+                // an agent the member closes itself
+                case "agent-closed" -> agent(agentExit, handler, () -> 0).close();
+                default -> handler.onError(error(args[0]));
+            }
         }
         // the lifecycle ends the process from a thread of its own
         LockSupport.parkNanos(TimeUnit.SECONDS.toNanos(10));
         System.out.println("still running after " + args[1]);
         Runtime.getRuntime().halt(0);
+    }
+
+    /** Every byte of the heap is taken when the error reaches the handler, and stays taken. */
+    private static OutOfMemoryError heapGone() {
+        for (int size = 1 << 18; ; size /= 2) {
+            try {
+                while (true) {
+                    final Object[] more = new Object[size];
+                    more[0] = kept;
+                    kept = more;
+                }
+            } catch (final OutOfMemoryError e) {
+                if (size == 1) {
+                    return e;
+                }
+            }
+        }
+    }
+
+    private static volatile Object[] kept;
+
+    private static AgentRunner agent(final AgentExit agentExit, final ErrorHandler handler, final Work work)
+            throws InterruptedException {
+        final AgentRunner runner = new AgentRunner(new SleepingMillisIdleStrategy(1), handler, null, new Agent() {
+            @Override
+            public int doWork() throws Exception {
+                return work.run();
+            }
+
+            @Override
+            public String roleName() {
+                return "test-agent";
+            }
+        });
+        AgentRunner.startOnThread(runner, agentExit);
+        Thread.sleep(200);
+        return runner;
+    }
+
+    private interface Work {
+        int run() throws Exception;
     }
 
     private static Throwable error(final String kind) {

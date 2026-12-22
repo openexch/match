@@ -163,8 +163,9 @@ public class AeronCluster {
         // Parsed before anything launches: a bad value stops the node at boot (embedded mode applies it)
         final TransportConfig.DriverTimeouts driverTimeouts = TransportConfig.DriverTimeouts.fromEnv();
 
-        clusterConfig.errorHandler(errorHandler(lifecycle, driverMode));
-
+        final AgentExit agentExit = new AgentExit("Match Engine node", lifecycle);
+        clusterConfig.errorHandler(errorHandler(lifecycle, driverMode, agentExit));
+        clusterConfig.agentThreads(agentExit);
 
         // Idle strategies for consensus module, service container and (embedded mode only)
         // media driver threads: busy-spin in prod, backoff on dev laptops (TRANSPORT_IDLE_MODE).
@@ -207,9 +208,10 @@ public class AeronCluster {
 
         try {
             if (driverMode == DriverMode.EXTERNAL) {
-                launchWithExternalDriver(clusterConfig, nodeId, lifecycle, journalRuntime, archiveBoot);
+                launchWithExternalDriver(clusterConfig, nodeId, lifecycle, journalRuntime, archiveBoot, agentExit);
             } else {
-                launchWithEmbeddedDriver(clusterConfig, lifecycle, journalRuntime, driverTimeouts, archiveBoot);
+                launchWithEmbeddedDriver(clusterConfig, lifecycle, journalRuntime, driverTimeouts, archiveBoot,
+                        agentExit);
             }
         } finally {
             // after every archive closed: the member archive's lock (the journal runtime releases its own)
@@ -218,10 +220,15 @@ public class AeronCluster {
     }
 
     /** What every Aeron component of this member reports its errors to. */
-    static ErrorHandler errorHandler(final EngineLifecycle lifecycle, final DriverMode driverMode) {
+    static ErrorHandler errorHandler(final EngineLifecycle lifecycle, final DriverMode driverMode,
+                                     final AgentExit agentExit) {
         return (Throwable t) -> {
-            // first, so that a client repeating what it sent neither ends the member nor hides a real loop by breaking
-            // its streak
+            // before anything that needs heap: the agent that threw it is gone, whatever caused it
+            if (t instanceof Error error) {
+                agentExit.end(error);
+            }
+            // before the streak, so that a client repeating what it sent neither ends the member nor hides a real loop by
+            // breaking its streak
             if (CLIENT_INPUT_ERRORS.onError(t)) {
                 return;
             }
@@ -272,7 +279,7 @@ public class AeronCluster {
     private static void launchWithExternalDriver(
             final ClusterConfig clusterConfig, final int nodeId, final EngineLifecycle lifecycle,
             final com.match.infrastructure.journal.SettlementJournalRuntime journalRuntime,
-            final MatchArchiveBoot archiveBoot) {
+            final MatchArchiveBoot archiveBoot, final AgentExit agentExit) {
         final String aeronDir = TransportConfig.aeronDir(nodeId);
         log.info("Driver mode EXTERNAL: connecting to media driver at %s", aeronDir);
         final long driverWaitMs = EngineLifecycle.driverWaitMs();
@@ -289,7 +296,8 @@ public class AeronCluster {
         try (
                 com.match.infrastructure.journal.SettlementJournalRuntime ignoredJournal =
                         journalRuntime == null ? null
-                                : journalRuntime.start(aeronDir, clusterConfig.archiveContext().errorHandler());
+                                : journalRuntime.start(aeronDir, clusterConfig.archiveContext().errorHandler(),
+                                        agentExit);
                 Archive ignored = Archive.launch(clusterConfig.archiveContext());
                 ConsensusModule ignored1 = watchQuorum(lifecycle, verified(archiveBoot, clusterConfig,
                         ConsensusModule.launch(clusterConfig.consensusModuleContext()
@@ -309,7 +317,8 @@ public class AeronCluster {
     private static void launchWithEmbeddedDriver(
             final ClusterConfig clusterConfig, final EngineLifecycle lifecycle,
             final com.match.infrastructure.journal.SettlementJournalRuntime journalRuntime,
-            final TransportConfig.DriverTimeouts driverTimeouts, final MatchArchiveBoot archiveBoot) {
+            final TransportConfig.DriverTimeouts driverTimeouts, final MatchArchiveBoot archiveBoot,
+            final AgentExit agentExit) {
         log.info("Embedded driver client liveness %d ms, publication unblock %d ms",
                 driverTimeouts.clientLivenessMs(), driverTimeouts.publicationUnblockMs());
         try (
@@ -342,7 +351,7 @@ public class AeronCluster {
                         journalRuntime == null ? null
                                 : journalRuntime.start(
                                         clusterConfig.mediaDriverContext().aeronDirectoryName(),
-                                        clusterConfig.archiveContext().errorHandler());
+                                        clusterConfig.archiveContext().errorHandler(), agentExit);
                 ClusteredServiceContainer ignored1 = ClusteredServiceContainer.launch(
                         clusterConfig.clusteredServiceContext().terminationHook(lifecycle::onClusterTermination)))
         {

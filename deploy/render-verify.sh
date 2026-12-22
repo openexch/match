@@ -21,6 +21,8 @@
 #   ports     the node endpoint port is base + id * stride + 6, computed by the engine; an explicit METRICS_PORT
 #             override must equal it. Rendered at stride 0 (one member per host, no override) and at stride 100
 #             (several members per host, with the override written)
+#   http-cpu  host.env (rendered from env/host.env.example) gives the HTTP endpoint CPUs of its own: CPU_SET and
+#             NODE_HTTP_CPU_SET are both set and share no CPU
 #   units     every unit restarts on failure but not on 78, backs off, runs as the engine user; the external units
 #             bind to, order after and are wanted by their own driver, whose AERON_DIR default they share
 #   driver    the member's media driver is the member's alone (the archive owner credential crosses its control
@@ -88,7 +90,7 @@ render_host() { # root id stride
     if [ "$stride" != 0 ]; then
         printf 'METRICS_PORT=%s\n' "$((BASE + id * stride + 6))" >> "$root/etc/openexchange/match/member.env"
     fi
-    printf 'JAVA_HEAP=4g\nCPU_SET=\nJAVA_OPTS=-XX:+AlwaysPreTouch\n' > "$root/etc/openexchange/match/host.env"
+    cp "$HERE/env/host.env.example" "$root/etc/openexchange/match/host.env"
     printf 'ME_AUTH_KEYS=\nME_AUTH_CREDENTIAL=\n' > "$root/etc/openexchange/match/secrets.env"
 }
 
@@ -183,6 +185,26 @@ check_bind() { # dir
         fi
     done
     [ $ok = 1 ] && pass bind "every ME journal archive listens on its member's own cluster address ($(basename "$dir"))"
+    return 0
+}
+
+cpus() { # a CPU list, one number per line
+    local part
+    for part in ${1//,/ }; do seq "${part%-*}" "${part#*-}"; done
+}
+
+check_http_cpu() { # dir
+    local dir=$1 ok=1 f engine http shared
+    while IFS= read -r f; do
+        engine=$(envval "$f" CPU_SET)
+        http=$(envval "$f" NODE_HTTP_CPU_SET)
+        if [ -z "$engine" ] || [ -z "$http" ]; then
+            fail http-cpu "${f#"$dir"/}: CPU_SET='$engine' NODE_HTTP_CPU_SET='$http', both are needed"; ok=0; continue
+        fi
+        shared=$(comm -12 <(cpus "$engine" | sort) <(cpus "$http" | sort) | paste -sd,)
+        [ -z "$shared" ] || { fail http-cpu "${f#"$dir"/}: the engine and the HTTP endpoint share CPU $shared"; ok=0; }
+    done < <(find "$dir" -name host.env)
+    [ $ok = 1 ] && pass http-cpu "the HTTP endpoint has CPUs of its own on every host"
     return 0
 }
 
@@ -361,6 +383,7 @@ run_all() { # dir0 dir100
     check_ports "$2"
     check_bind "$1"
     check_bind "$2"
+    check_http_cpu "$1"
     check_units "$1"
     check_driver "$1"
     check_driver_dir "$1"
@@ -448,6 +471,12 @@ if [ $SELF_TEST = 1 ]; then
         rm "$neg/match-1/etc/systemd/system/aeronmd@.service"
         expect_fail "a host without the driver unit" "Unit aeronmd@match.service not found" check_analyze "$neg"
     fi
+    render "$neg" 0
+    sed -i '/^NODE_HTTP_CPU_SET=/d' "$neg/match-1/etc/openexchange/match/host.env"
+    expect_fail "a host without CPUs for the endpoint" "NODE_HTTP_CPU_SET='', both are needed" check_http_cpu "$neg"
+    render "$neg" 0
+    sed -i 's/^NODE_HTTP_CPU_SET=.*/NODE_HTTP_CPU_SET=1-2/' "$neg/match-1/etc/openexchange/match/host.env"
+    expect_fail "an endpoint on the engine's CPU" "share CPU 2" check_http_cpu "$neg"
     neglaunch=$OUT/match-launch-broken
     sed 's/refuse "TRANSPORT_DRIVER_MODE=/: "TRANSPORT_DRIVER_MODE=/' "$HERE/bin/match-launch" > "$neglaunch"
     expect_fail "a launcher that accepts a contradicting driver mode" "contradicting TRANSPORT_DRIVER_MODE was not refused" check_launcher "$neglaunch"

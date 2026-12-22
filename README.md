@@ -124,6 +124,7 @@ All knobs are environment variables (most also accept a system property). The fu
 | `CLUSTER_PORT_STRIDE` | none, required | Ports between two members' blocks: `0` when each member has its own host (every host on the same ports), `100` when members share a host. Unset or malformed refuses the boot (exit 78) |
 | `BASE_DIR` | none, required | Cluster data directory, an absolute path (exit 78 otherwise) |
 | `METRICS_PORT` | computed: `CLUSTER_PORT_BASE + nodeId x CLUSTER_PORT_STRIDE + 6` | `/health`, `/ready`, Prometheus `/metrics`: the same on every host at stride 0. Each answers only a GET of exactly its path with no query and no body (another method 405, a longer path 404, a query or a body 400). Optional; a value that disagrees with the computed port refuses the boot |
+| `NODE_HTTP_CPU_SET` | none, required for the HTTP endpoint | the CPUs of `/health`, `/ready` and `/metrics` (a list such as `0-1`), on physical cores the engine does not run on (`CPU_SET` in the deploy files). Without it, or when a core is shared, the member runs, but nothing answers `/health`, `/ready` or `/metrics` |
 | `TRANSPORT_CONSENSUS_TERM_LENGTH` | `1m` | The consensus channel's term. Without it the channel took the driver's term (16m): two publications and two images of 48 MB per member of three. A power of two in [64k, 1g]; anything else refuses the boot |
 | `ME_AUTH_KEYS` | unset (every session rejected) | Node key table: `keyId:CLASS:secretHex::users=*` entries joined by `;`. Classes: `GATEWAY`, `FORWARDER`, `ADMIN`, `REPLICA`. A malformed table stops the node at boot. Environment only; a set `-Dmatch.auth.keys` property (any value) refuses the start (exit 78), since a property would put the secrets on the process command line |
 | `ME_AUTH_CREDENTIAL` | none, required on a member, the backup agent and the bundle capture | Client credential `keyId:CLASS:secretHex`, class `REPLICA`, a key of `ME_AUTH_KEYS`. A member presents it to its peers' archives (log and snapshot replication, the boot's log-start read, the catch-up watchdog's and the follower retention floor's read of the leader's log start); the backup agent to the members; the bundle capture (`BundleCaptureMain`) to the node's archive it replicates from (unset or another class: exit 78 before anything is opened). Unset, another class or not in the member's table refuses the boot (exit 78). It is read from the environment only: a set `-Dmatch.auth.credential` (any value) refuses the start, since a property would put the secret on the process command line |
@@ -222,6 +223,11 @@ its consensus stream that could not be read, and the connect requests whose resp
 embedded driver, `match_driver_refused_channels_total` counts the channels the member's own media driver refused. Each
 kind is logged at most every 10 seconds. `match_aeron_errors_total` counts the member's own errors; it leaves these
 out, as does the exit after 200 consecutive identical errors.
+
+A member never runs on without one of its agents (archive, consensus module, service container, media driver, journal
+writer). A Java `Error` in one of them, an `OutOfMemoryError` for example, halts the process at once with exit 4 and one line
+naming the agent and the error; nothing is closed first. An agent whose thread ends for any other reason is a fatal
+fault (exit 1). The deploy units restart both.
 
 ### Log retention and catch-up
 

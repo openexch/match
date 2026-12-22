@@ -250,7 +250,7 @@ final class MeClusterHarness implements AutoCloseable {
             archiveBoot.verifyAfterLaunch(cfg);
             if (runtime != null) {
                 // as the production bootstrap: after the driver, before the container
-                runtime.start(driverDir(), onError);
+                runtime.start(driverDir(), onError, Thread::new);
                 journalRuntime = runtime;
             }
             container = ClusteredServiceContainer.launch(cfg.clusteredServiceContext());

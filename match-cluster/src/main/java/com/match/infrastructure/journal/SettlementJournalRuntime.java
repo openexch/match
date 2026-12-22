@@ -275,12 +275,13 @@ public final class SettlementJournalRuntime implements AutoCloseable {
      * @throws IllegalStateException when the archive was not prepared, or after the launch when the archive does not
      *                               carry what its boot set (an engine fault, exit 1)
      */
-    public SettlementJournalRuntime start(final String aeronDirectoryName, final ErrorHandler errorHandler) {
+    public SettlementJournalRuntime start(final String aeronDirectoryName, final ErrorHandler errorHandler,
+                                          final java.util.concurrent.ThreadFactory agentThreads) {
         if (archiveBoot == null) {
             throw new IllegalStateException("the settlement journal archive of node " + nodeId
                     + " was not prepared: prepareArchive runs before start");
         }
-        archiveContext.aeronDirectoryName(aeronDirectoryName).errorHandler(errorHandler);
+        archiveContext.aeronDirectoryName(aeronDirectoryName).errorHandler(errorHandler).threadFactory(agentThreads);
 
         journalArchive = Archive.launch(archiveContext);
         archiveBoot.verifyAfterLaunch(archiveContext,
@@ -310,7 +311,7 @@ public final class SettlementJournalRuntime implements AutoCloseable {
                 drainGate);
 
         writerRunner = new AgentRunner(new BackoffIdleStrategy(), errorHandler, null, agent);
-        AgentRunner.startOnThread(writerRunner);
+        AgentRunner.startOnThread(writerRunner, agentThreads);
         log.info("Settlement journal writer started (node " + nodeId + ")");
         return this;
     }

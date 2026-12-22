@@ -53,9 +53,7 @@ HTTP_CPU=${ALLOWED%%[,-]*}
 ENGINE_CPUS=$(comm -23 <(cpus "$ALLOWED") \
     <(cpus "$(cat "/sys/devices/system/cpu/cpu$HTTP_CPU/topology/thread_siblings_list")") | paste -sd,)
 [ -n "$ENGINE_CPUS" ] || { echo "smoke: at least two physical CPU cores are required" >&2; exit 1; }
-# a member's docker run options, and its command after the image and before the role
-ENGINE=(--cpuset-cpus "$ALLOWED" -e "NODE_HTTP_CPU_SET=$HTTP_CPU" --entrypoint taskset)
-LAUNCH=(-c "$ENGINE_CPUS" /opt/openexchange/match/bin/match-launch)
+CPUS=(--cpuset-cpus "$ALLOWED" -e "CPU_SET=$ENGINE_CPUS" -e "NODE_HTTP_CPU_SET=$HTTP_CPU")
 
 # The member's REPLICA credential is required and must be a key of its table: one random key for this run, and a
 # GATEWAY key (id 1) the journal archive admits as its reader.
@@ -115,7 +113,7 @@ if [ "$rc" = 78 ]; then pass "env driver mode contradicting the command: exit 78
 # Embedded: one member to /health 200.
 docker volume create "$ID-state" >/dev/null
 docker run -d --name "$ID-emb" "${RO[@]}" --shm-size 512m -v "$ID-state:/var/lib/openexchange/match" \
-    -p 127.0.0.1::9006 "${ENVS[@]}" "${ENGINE[@]}" "$TAG" "${LAUNCH[@]}" embedded >/dev/null
+    -p 127.0.0.1::9006 "${ENVS[@]}" "${CPUS[@]}" "$TAG" embedded >/dev/null
 port=$(docker port "$ID-emb" 9006/tcp | head -1 | sed 's/.*://')
 if wait_health "$ID-emb" "$port" 120; then
     pass "embedded member: /health 200 on 9006 (read-only root: $(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$ID-emb"), uid $(docker exec "$ID-emb" id -u))"
@@ -141,7 +139,7 @@ if [ -n "$CT_IMAGE" ]; then
     fi
     docker run -d --name "$ID-ext" "${RO[@]}" --network "container:$ID-drv" -v "$ID-aeron:/var/run/aeron" \
         -v "$ID-state2:/var/lib/openexchange/match" -e AERON_DIR=/var/run/aeron/match "${ENVS[@]}" \
-        "${ENGINE[@]}" "$TAG" "${LAUNCH[@]}" external >/dev/null
+        "${CPUS[@]}" "$TAG" external >/dev/null
     port=$(docker port "$ID-drv" 9006/tcp | head -1 | sed 's/.*://')
     if wait_health "$ID-ext" "$port" 120; then
         pass "external member: /health 200 through the sidecar driver"
