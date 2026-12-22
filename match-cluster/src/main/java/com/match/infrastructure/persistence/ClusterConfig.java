@@ -441,6 +441,9 @@ public final class ClusterConfig
     public static final String ENGINE_IMPL_PROP = "match.engine.impl";
     public static final String BOOK_CAPACITY_ENV = "MATCH_ENGINE_BOOK_CAPACITY";
     public static final String BOOK_CAPACITY_PROP = "match.engine.book.capacity";
+    /** The send address of the member's channels, once a setting (see {@link #removedSettingsRefusal}). */
+    static final String SEND_INTERFACE_ENV = "TRANSPORT_INTERFACE";
+    static final String SEND_INTERFACE_PROP = "transport.interface";
 
     /**
      * A setting the node no longer reads refuses the boot. Thrown before any Aeron component exists;
@@ -458,8 +461,14 @@ public final class ClusterConfig
     /**
      * The refusal for the removed settings, null when none is set. The old launch switch is not among
      * them: it is no longer a setting at all, so {@code Main} refuses it as an unknown name.
-     * Pure: {@code get} reads one name (an environment variable or a system property) and returns null
-     * when it is unset.
+     *
+     * <p>The send address is refused because the consensus module writes the parameters of its egress channel into
+     * each client session's response channel, and the session carries that channel to every later leader: an address
+     * of one member there makes the next leader send from an address it does not hold, and no client keeps its
+     * session.</p>
+     *
+     * <p>Pure: {@code get} reads one name (an environment variable or a system property) and returns null
+     * when it is unset.</p>
      */
     static String removedSettingsRefusal(final java.util.function.UnaryOperator<String> get)
     {
@@ -469,6 +478,15 @@ public final class ClusterConfig
             {
                 return name + " is no longer read: the implementation and the capacity come from the replicated"
                         + " EngineConfig; unset it";
+            }
+        }
+        for (final String name : new String[] {SEND_INTERFACE_ENV, SEND_INTERFACE_PROP})
+        {
+            if (get.apply(name) != null)
+            {
+                return name + " is no longer read: a client session would keep this member's address after a leader"
+                        + " change and the next leader could not send from it; unset it, the host's routes choose the"
+                        + " send address";
             }
         }
         return null;

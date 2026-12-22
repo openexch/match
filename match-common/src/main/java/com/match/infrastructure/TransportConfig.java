@@ -27,7 +27,6 @@ import java.util.function.Supplier;
  * | TRANSPORT_IDLE_MODE    | transport.idle.mode    | busy_spin                        |
  * | TRANSPORT_DRIVER_THREADING | transport.driver.threading | dedicated                 |
  * | AERON_DIR              | aeron.driver.dir       | &lt;aeron-default&gt;-&lt;nodeId&gt;-driver  |
- * | TRANSPORT_INTERFACE    | transport.interface    | (unset: bind decided by OS)      |
  * | TRANSPORT_MTU          | transport.mtu          | 8192                             |
  * | TRANSPORT_TERM_LENGTH  | transport.term.length  | 16m                              |
  * | TRANSPORT_LOG_TERM_LENGTH | transport.log.term.length | 64m                       |
@@ -156,17 +155,6 @@ public final class TransportConfig {
     }
 
     /**
-     * Optional network interface (address or address/prefix) for UDP channels. Unset by
-     * default: single-NIC hosts and loopback dev clusters need no explicit bind.
-     *
-     * @return interface spec or null when not configured.
-     */
-    public static String networkInterface() {
-        final String value = envOrProp("TRANSPORT_INTERFACE", "transport.interface", "");
-        return value.isEmpty() ? null : value;
-    }
-
-    /**
      * Channel MTU. Default 8192 preserves current behavior; requires loopback or jumbo
      * frames end-to-end (see the warning in AeronCluster).
      *
@@ -264,8 +252,8 @@ public final class TransportConfig {
     }
 
     /**
-     * Build a UDP channel URI with the configured term-length, MTU and optional interface
-     * applied consistently. Accepts a base with or without existing URI params, e.g.
+     * Build a UDP channel URI with the configured term-length and MTU applied
+     * consistently. Accepts a base with or without existing URI params, e.g.
      * "aeron:udp" or "aeron:udp?endpoint=host:port".
      *
      * @param base channel URI to extend.
@@ -276,10 +264,6 @@ public final class TransportConfig {
         sb.append(base.indexOf('?') >= 0 ? '|' : '?');
         sb.append("term-length=").append(termLength());
         sb.append("|mtu=").append(mtuLength());
-        final String iface = networkInterface();
-        if (iface != null) {
-            sb.append("|interface=").append(iface);
-        }
         return sb.toString();
     }
 
