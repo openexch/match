@@ -16,7 +16,7 @@ on:
 # unfetchable later — exactly when someone is trying to replay an old incident.
 concurrency:
   group: >-
-    ci-${{ github.workflow }}-${{
+    ci-${{ github.workflow }}-${{ github.event_name }}-${{
       github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
@@ -32,9 +32,9 @@ jobs:
   # same compile output. Tests are never retried automatically; a re-run is diagnosis, not a way to turn red green.
   compile:
     env:
-      QUICK: ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+      QUICK: ${{ !(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.ref_type == 'tag' || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci') && 5 || 20 }}
+    timeout-minutes: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.ref_type == 'tag' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && 20 || 5 }}
     permissions:
       contents: read
       packages: read
@@ -170,7 +170,7 @@ jobs:
           key: ${{ steps.m2.outputs.cache-primary-key }}
 
   unit:
-    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.ref_type == 'tag' || contains(github.event.pull_request.labels.*.name, 'full-ci')
     needs: [compile]
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -236,7 +236,7 @@ jobs:
           retention-days: 7
 
   cluster:
-    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.ref_type == 'tag' || contains(github.event.pull_request.labels.*.name, 'full-ci')
     needs: [compile]
     name: cluster (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-latest
@@ -306,10 +306,53 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  # The tests of .github/critical-tests.txt: a few cluster, restore and journal tests that every change must pass.
+  critical:
+    if: ${{ !(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.ref_type == 'tag' || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Restore the Maven repository
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.m2/repository
+          key: maven-repo-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-repo-${{ runner.os }}-
+
+      - name: Kernel socket buffer limits for the log channel
+        run: sudo sysctl -w net.core.rmem_max=16777216 net.core.wmem_max=16777216
+
+      - name: Critical tests
+        run: .github/scripts/critical-tests.sh -B -s .mvn-settings.xml
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Keep the test reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports-critical-attempt-${{ github.run_attempt }}
+          path: |
+            */target/surefire-reports/
+            **/hs_err_pid*.log
+          if-no-files-found: ignore
+          retention-days: 7
+
   # The gate. Green only when the build and every test job are green; a skipped or cancelled test job is not a pass.
   # Named build so the check that has always meant "the build and its tests passed" keeps its name.
   build:
-    needs: [compile, unit, cluster]
+    needs: [compile, critical, unit, cluster]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -317,13 +360,14 @@ jobs:
     steps:
       - name: Every test job passed
         env:
-          QUICK: ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+          QUICK: ${{ !(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.ref_type == 'tag' || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
           RESULTS: ${{ toJSON(needs) }}
         run: |
           if [ "$QUICK" = true ]; then
-            jq -e '.compile.result == "success" and .unit.result == "skipped" and .cluster.result == "skipped"' <<< "$RESULTS" || exit 1
+            jq -e '.compile.result == "success" and .critical.result == "success" and .unit.result == "skipped" and .cluster.result == "skipped"' <<< "$RESULTS" || exit 1
             exit 0
           fi
+          RESULTS=$(jq 'del(.critical)' <<< "$RESULTS")
           echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
           echo "$RESULTS" | jq -e 'all(.[]; .result == "success")' > /dev/null
 
@@ -345,8 +389,9 @@ jobs:
           exit-code: 1
           ignore-unfixed: true
 
-  # Main publishes pinned Maven dependencies for downstream builds. Only verified
-  # version tags publish runtime jars and images.
+  # A green full suite on main publishes pinned Maven dependencies for downstream builds: the daily run, or a manual
+  # one when a consumer cannot wait. A push to main publishes nothing. Only verified version tags publish runtime jars
+  # and images.
   publish:
     # compile for the key of the Maven repository it restores (build already waits for it).
     needs: [compile, build, security]
@@ -354,7 +399,11 @@ jobs:
     # exist in a fresh clone or a fork, and a workflow that hard-fails on absent
     # infrastructure turns main red for a reason unrelated to the code. Turn it on
     # with: gh variable set ARTIFACT_PUBLISH --body true
-    if: github.event_name == 'push' && vars.ARTIFACT_PUBLISH == 'true'
+    # The explicit results: without a status function GitHub skips a job when any job further up the chain was skipped,
+    # and every run skips either `critical` or the full suite's jobs.
+    if: >-
+      !cancelled() && needs.compile.result == 'success' && needs.build.result == 'success' &&
+      needs.security.result == 'success' && vars.ARTIFACT_PUBLISH == 'true' && (github.event_name == 'push' && github.ref_type == 'tag' || github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'))
     concurrency:
       group: publish-${{ github.repository }}-${{ github.ref }}
       cancel-in-progress: false
@@ -569,6 +618,13 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          # The daily run may meet a commit that is already published: once is enough.
+          META=https://maven.pkg.github.com/openexch/match/com/match/match-common/maven-metadata.xml
+          CODE=$(curl -sL -o metadata.xml -w '%{http_code}' -H "Authorization: Bearer $GITHUB_TOKEN" "$META")
+          [ "$CODE" = 200 ] || { echo "::error::cannot read the published versions of match-common: HTTP $CODE"; exit 1; }
+          if grep -q "\.g${GITHUB_SHA::7}</version>" metadata.xml; then
+            echo "match-common of ${GITHUB_SHA::7} is already published"; exit 0
+          fi
           V="1.0.$(date -u +%Y%m%d%H%M%S).g${GITHUB_SHA::7}"
           # Rewrite the reactor version in CI's throwaway checkout only; nothing is committed.
           mvn -B -q org.codehaus.mojo:versions-maven-plugin:2.16.2:set \
@@ -598,7 +654,7 @@ jobs:
       # PR is always exactly this bump on top of current main: never stale, never
       # conflicting with its own base, and never more than one per producer.
       - name: Open consumer bump PRs
-        if: steps.wire.outcome == 'success'
+        if: steps.wire.outputs.version != ''
         continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.CONSUMER_BUMP_TOKEN }}
@@ -651,12 +707,29 @@ jobs:
               || echo "${REPO}: auto-merge unavailable; PR stays open for a human"
           done
 
+  # The full suite runs once a day, so nobody watches it: a red run on main opens an issue, the next green one closes it.
+  daily-issue:
+    if: always() && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    needs: [build, security, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Open, update or close the issue
+        run: .github/scripts/daily-issue.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULTS: ${{ toJSON(needs) }}
+
   # ---- container image ----
   # The engine image (deploy/oci/Dockerfile) wraps the jar: nothing is compiled in the image build. A pull request
   # builds it for both platforms from the jar its build job made and pushes nothing; the token here can only read.
   image-check:
     needs: [build]
-    if: github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'full-ci')
+    if: ${{ !cancelled() && needs.build.result == 'success' && github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'full-ci') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -691,7 +764,7 @@ jobs:
   # Build the release image from the exact jar verified above.
   image:
     needs: [publish]
-    if: github.event_name == 'push' && github.ref_type == 'tag'
+    if: ${{ !cancelled() && needs.publish.result == 'success' && github.event_name == 'push' && github.ref_type == 'tag' }}
     # Serialise publication of the same version.
     concurrency:
       group: image-${{ github.repository }}-${{ github.ref }}

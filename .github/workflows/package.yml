@@ -116,10 +116,14 @@ jobs:
               fi
               git merge-base --is-ancestor "${SHA}" refs/remotes/origin/main \
                 || refuse "${SHA} (from '${INPUT_REF}') is not on main's history; only main commits are published"
-              # The newest CI run of this sha's push to main
-              RUN=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?event=push&branch=main&head_sha=${SHA}&per_page=20" \
-                --jq '.workflow_runs | sort_by(.created_at) | last | .id // empty')
-              [ -n "${RUN}" ] || refuse "${SHA} has no CI run of a push to main; only a commit CI gated on main is published"
+              # The newest full suite run of this sha on main. A push to main runs only the quick checks, so start the CI
+              # workflow by hand on main when the commit has no daily run yet. A pull request publishes nothing and needs none.
+              RUN=""
+              if [ "$EVENT" = "workflow_dispatch" ]; then
+                RUN=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?branch=main&head_sha=${SHA}&per_page=100" \
+                  --jq '[.workflow_runs[] | select(.event == "schedule" or .event == "workflow_dispatch")] | max_by(.id) | .id // empty')
+                [ -n "${RUN}" ] || refuse "${SHA} has no full suite run on main; start the CI workflow on main first"
+              fi
               REF=refs/heads/main; CHANNEL=edge
               if [ "${DRY_RUN}" != "true" ]; then
                 bash .github/scripts/edge-gate.sh "$SHA" "$RUN"
@@ -131,14 +135,16 @@ jobs:
           [[ "${SHA}" =~ ^[0-9a-f]{40}$ ]] || refuse "resolved sha '${SHA}' is not a full sha"
 
           # The gate: every gate job of that CI run (its latest attempt) succeeded on this sha
-          RUN_SHA=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN}" --jq .head_sha)
-          [ "${RUN_SHA}" = "${SHA}" ] || refuse "CI run ${RUN} built ${RUN_SHA}, not ${SHA}"
-          JOBS=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN}/jobs?per_page=100" --jq '.jobs[] | "\(.name)\t\(.conclusion)"')
-          for g in ${GATES}; do
-            C=$(awk -F'\t' -v n="$g" '$1 == n { print $2 }' <<<"${JOBS}")
-            [ "${C}" = "success" ] || refuse "CI run ${RUN}: gate job '$g' is '${C:-missing}', not success; ${SHA} is not published"
-            echo "gate $g: success (CI run ${RUN})"
-          done
+          if [ -n "$RUN" ]; then
+            RUN_SHA=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN}" --jq .head_sha)
+            [ "${RUN_SHA}" = "${SHA}" ] || refuse "CI run ${RUN} built ${RUN_SHA}, not ${SHA}"
+            JOBS=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN}/jobs?per_page=100" --jq '.jobs[] | "\(.name)\t\(.conclusion)"')
+            for g in ${GATES}; do
+              C=$(awk -F'\t' -v n="$g" '$1 == n { print $2 }' <<<"${JOBS}")
+              [ "${C}" = "success" ] || refuse "CI run ${RUN}: gate job '$g' is '${C:-missing}', not success; ${SHA} is not published"
+              echo "gate $g: success (CI run ${RUN})"
+            done
+          fi
 
           {
             echo "sha=${SHA}"

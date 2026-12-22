@@ -14,9 +14,9 @@ gh() {
             echo "{\"tag\":\"$fixture_tag\",\"object\":{\"type\":\"commit\",\"sha\":\"${target:-$commit}\"}}" ;;
         */compare/"$commit"...main\?per_page=1)
             echo "{\"merge_base_commit\":{\"sha\":\"${base:-$commit}\"}}" ;;
-        */actions/workflows/*.yml/runs\?event=push\&branch=main\&head_sha="$commit"\&per_page=1)
+        */actions/workflows/*.yml/runs\?branch=main\&head_sha="$commit"\&per_page=100)
             [[ $2 != *"/${missing:-none}.yml/"* ]] || return 1
-            echo "{\"workflow_runs\":[{\"id\":123,\"event\":\"${trigger:-push}\",\"head_branch\":\"${branch:-main}\",\"head_sha\":\"${built:-$commit}\",\"status\":\"${state:-completed}\",\"conclusion\":\"${result:-success}\"}]}" ;;
+            echo "{\"workflow_runs\":[${older:-}{\"id\":123,\"event\":\"${trigger:-schedule}\",\"display_title\":\"${title:-CI}\",\"head_branch\":\"${branch:-main}\",\"head_sha\":\"${built:-$commit}\",\"status\":\"${state:-completed}\",\"conclusion\":\"${result:-success}\"}]}" ;;
         *) return 2 ;;
     esac
 }
@@ -33,6 +33,12 @@ base=$objectID reject
 built=$objectID reject
 result=failure reject
 missing=ci reject
+# The quick run of a push never counts, alone or after a red full suite.
+trigger=push reject
+trigger=pull_request reject
+older='{"id":1,"event":"schedule","head_branch":"main","head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"completed","conclusion":"failure"},' trigger=push reject
+older='{"id":1,"event":"schedule","head_branch":"main","head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"completed","conclusion":"failure"},' gate
+trigger=workflow_dispatch gate
 
 # Keep the mock ref, tag object and event consistent even for malformed
 # tags so an unrelated lookup failure cannot hide a parser regression.
@@ -70,6 +76,8 @@ INPUT_REF="${commit:0:7}" deny_edge
 INPUT_REF=$objectID deny_edge
 base=$objectID deny_edge
 built=$objectID deny_edge
+trigger=workflow_dispatch edge
+trigger=push deny_edge
 trigger=pull_request deny_edge
 branch=other deny_edge
 state=in_progress deny_edge
