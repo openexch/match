@@ -27,6 +27,8 @@ public class AeronCluster {
     private static final Logger log = Logger.getLogger(AeronCluster.class);
     /** Counts errors surfaced by the Aeron error handler. Exposed for monitoring. */
     public static final AtomicLong AERON_ERROR_COUNT = new AtomicLong();
+    /** Requests this member's archives refused: a client's doing, never an error of the member. */
+    static final RefusedArchiveRequests REFUSED_ARCHIVE_REQUESTS = new RefusedArchiveRequests(log::status);
     /** Exit status of the hot-loop fail-fast (distinct from the lifecycle's fatal 1). */
     static final int EXIT_HOT_LOOP = 2;
 
@@ -161,29 +163,7 @@ public class AeronCluster {
         // Parsed before anything launches: a bad value stops the node at boot (embedded mode applies it)
         final TransportConfig.DriverTimeouts driverTimeouts = TransportConfig.DriverTimeouts.fromEnv();
 
-        final ErrorHandler errorHandler = (Throwable t) -> {
-            AERON_ERROR_COUNT.incrementAndGet();
-            final StringWriter sw = new StringWriter();
-            t.printStackTrace(new PrintWriter(sw));
-            log.error("Aeron error #%d: %s", AERON_ERROR_COUNT.get(), sw.toString());
-            // Hot-loop fail-fast (match#35): the signature is class + message —
-            // exactly what stayed byte-identical across thousands of throws in the
-            // replay-loop incidents. Any different error resets the streak.
-            final String signature = String.valueOf(t);
-            final long streak = signature.equals(LAST_ERROR_SIGNATURE.getAndSet(signature))
-                    ? IDENTICAL_ERROR_COUNT.incrementAndGet()
-                    : resetIdenticalErrorCount();
-            if (streak >= IDENTICAL_ERROR_EXIT_THRESHOLD) {
-                lifecycle.fatal(EXIT_HOT_LOOP, "FAIL-FAST: " + streak + " consecutive identical Aeron errors "
-                        + "(hot-loop, match#35): " + signature + "; local state likely needs reseed/recovery");
-            }
-            // In EXTERNAL mode a dead media driver surfaces as a FATAL AeronException (e.g.
-            // DriverTimeoutException); an agent can also terminate unexpectedly. The lifecycle closes the
-            // components and then halts with 1, never 0: non-daemon application threads (market
-            // publishers, disruptors) cannot keep the JVM alive and the process manager restarts it.
-            lifecycle.onError(t, driverMode == DriverMode.EXTERNAL);
-        };
-        clusterConfig.errorHandler(errorHandler);
+        clusterConfig.errorHandler(errorHandler(lifecycle, driverMode));
 
 
         // Idle strategies for consensus module, service container and (embedded mode only)
@@ -235,6 +215,37 @@ public class AeronCluster {
             // after every archive closed: the member archive's lock (the journal runtime releases its own)
             archiveBoot.close();
         }
+    }
+
+    /** What every Aeron component of this member reports its errors to. */
+    static ErrorHandler errorHandler(final EngineLifecycle lifecycle, final DriverMode driverMode) {
+        return (Throwable t) -> {
+            // first, so that a client repeating a refused request neither ends the member nor hides a real loop by
+            // breaking its streak
+            if (REFUSED_ARCHIVE_REQUESTS.onError(t)) {
+                return;
+            }
+            AERON_ERROR_COUNT.incrementAndGet();
+            final StringWriter sw = new StringWriter();
+            t.printStackTrace(new PrintWriter(sw));
+            log.error("Aeron error #%d: %s", AERON_ERROR_COUNT.get(), sw.toString());
+            // Hot-loop fail-fast (match#35): the signature is class + message —
+            // exactly what stayed byte-identical across thousands of throws in the
+            // replay-loop incidents. Any different error resets the streak.
+            final String signature = String.valueOf(t);
+            final long streak = signature.equals(LAST_ERROR_SIGNATURE.getAndSet(signature))
+                    ? IDENTICAL_ERROR_COUNT.incrementAndGet()
+                    : resetIdenticalErrorCount();
+            if (streak >= IDENTICAL_ERROR_EXIT_THRESHOLD) {
+                lifecycle.fatal(EXIT_HOT_LOOP, "FAIL-FAST: " + streak + " consecutive identical Aeron errors "
+                        + "(hot-loop, match#35): " + signature + "; local state likely needs reseed/recovery");
+            }
+            // In EXTERNAL mode a dead media driver surfaces as a FATAL AeronException (e.g.
+            // DriverTimeoutException); an agent can also terminate unexpectedly. The lifecycle closes the
+            // components and then halts with 1, never 0: non-daemon application threads (market
+            // publishers, disruptors) cannot keep the JVM alive and the process manager restarts it.
+            lifecycle.onError(t, driverMode == DriverMode.EXTERNAL);
+        };
     }
 
     /**

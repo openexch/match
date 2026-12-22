@@ -11,12 +11,14 @@ import java.util.concurrent.TimeUnit;
  * slots. Fills reach the core only through the bridge's replay, so {@link #BRIDGE_RESERVE} slots are its own: another
  * reader is refused once {@link #OTHER_READERS_LIMIT} are taken, by anyone.</p>
  *
- * <p>The numbers. A reader process runs one replay at a time. A replay whose client is gone keeps its slot until the
- * archive sees the subscriber missing (5 s), and a reader waits at least 5 s after a fault before it opens the next, so
- * a process holds at most two: the live one and the one it left. Two bridges and four market data instances, all
- * reading one member's journal and all just reconnected, take 12: they fit the readers' limit. The reserve of 8 holds
+ * <p>The numbers. A reader process runs one replay at a time, but a replay whose client is gone keeps its slot until
+ * the archive sees the subscriber missing (5 s). The bridge waits at least 5 s after a fault before it opens the next
+ * replay, so it holds at most two: the live one and the one it left. The market data reader comes back to a journal
+ * after 1 s by default, so it can hold three, and more while every replay it opens fails at once. Two bridges and four
+ * market data instances, all reading one member's journal, take 4 + 12 = 16: they fit the readers' limit. A market data
+ * reader above that is refused and asks again after its wait; the replays it left end meanwhile. The reserve of 8 holds
  * both bridges with one abandoned replay each, twice over (bridges restarted within the 5 s, or a journal tail an
- * operator runs with a bridge's key). Twenty is Aeron's default; it is set here so that no system property moves it.</p>
+ * operator runs with a bridge's key). The maximum is set here, so no system property moves it.</p>
  *
  * <p>The archive's replay count rises only when the replay's publication exists, some driver round trips after the
  * request was authorised. Granted requests are therefore kept as pending and added to the count until the count has
@@ -28,7 +30,7 @@ import java.util.concurrent.TimeUnit;
  */
 final class ReplaySlots {
 
-    static final int MAX_REPLAYS = 20;
+    static final int MAX_REPLAYS = 24;
     static final int BRIDGE_RESERVE = 8;
     static final int OTHER_READERS_LIMIT = MAX_REPLAYS - BRIDGE_RESERVE;
     static final long PENDING_NS = TimeUnit.SECONDS.toNanos(10);

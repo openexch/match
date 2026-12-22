@@ -1453,7 +1453,13 @@ public class AppClusteredService implements ClusteredService {
                     .counter("match_ingress_unauthorized_total",
                             "Ingress frames refused by the session-class rows: no mutation, journal, journalSeq or egress",
                             sbeDemuxer::unauthorizedRejectCount)
-                    .counter("match_aeron_errors_total", "Aeron error handler invocations", AeronCluster.AERON_ERROR_COUNT::get)
+                    .counter("match_aeron_errors_total",
+                            "Aeron error handler invocations, without the requests the archives refused",
+                            AeronCluster.AERON_ERROR_COUNT::get)
+                    .counter("match_archive_refused_requests_total",
+                            "Requests this member's archives refused and reported: not authorised, on another"
+                                    + " connection's session, or on no session",
+                            AeronCluster.REFUSED_ARCHIVE_REQUESTS::count)
                     // Durability, scrapeable. These four are the whole answer to "is this cluster still writing restore
                     // points and still reclaiming disk" — the question that went
                     // unanswered for sixteen hours on 2026-07-25.

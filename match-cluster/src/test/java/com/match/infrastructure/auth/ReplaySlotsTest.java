@@ -49,7 +49,7 @@ public class ReplaySlotsTest {
     @Test
     public void theReserveHoldsBothBridgesWithAnAbandonedReplayEachTwiceOver() {
         assertEquals(8, ReplaySlots.BRIDGE_RESERVE);
-        assertEquals("two bridges and four market data instances with an abandoned replay each", 2 * (2 + 4),
+        assertEquals("two bridges with one abandoned replay each, four market data instances with two", 2 * 2 + 4 * 3,
                 ReplaySlots.OTHER_READERS_LIMIT);
     }
 }
