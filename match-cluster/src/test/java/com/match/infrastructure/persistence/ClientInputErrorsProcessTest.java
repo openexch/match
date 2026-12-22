@@ -20,7 +20,10 @@ import org.junit.After;
 import org.junit.Test;
 
 import java.io.IOException;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
 import java.net.HttpURLConnection;
+import java.net.InetAddress;
 import java.net.URI;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -489,6 +492,69 @@ public class ClientInputErrorsProcessTest {
         }
     }
 
+    /**
+     * What a client sends to the member's own driver, {@link #REPEATS} times the same: it takes the stream the member
+     * opened to it and refuses it, and it opens one that the driver cannot take.
+     */
+    @Test(timeout = 300_000)
+    public void aMemberOutlivesFramesItsDriverReports() throws Exception {
+        startMember(Map.of("TRANSPORT_DRIVER_MODE", "embedded",
+                "JAVA_TOOL_OPTIONS", "-Daeron.dir=" + rig.newDir("match-client-input-driver-").resolve("aeron")));
+        final String series = "match_driver_refused_channels_total";
+        final long[] session = {1, 900 | (long) AeronCluster.Configuration.PROTOCOL_SEMANTIC_VERSION << 32};
+        try (DatagramSocket receiver = new DatagramSocket(0, InetAddress.getByName("127.0.0.1"));
+             ExclusivePublication out = sender.addExclusivePublication("aeron:udp?term-length=64k|endpoint=localhost:"
+                     + port(ClusterConfig.CLIENT_FACING_PORT_OFFSET), AeronCluster.Configuration.ingressStreamId())) {
+            final UnsafeBuffer connect = message(CLUSTER_SCHEMA,
+                    io.aeron.cluster.codecs.SessionConnectRequestDecoder.TEMPLATE_ID,
+                    io.aeron.cluster.codecs.MessageHeaderDecoder.SCHEMA_VERSION, session,
+                    "aeron:udp?endpoint=127.0.0.1:" + receiver.getLocalPort(), "x", "test");
+            await("offer of a connect", () -> out.offer(connect) > 0);
+            receiver.setSoTimeout(20_000);
+            final DatagramPacket packet = new DatagramPacket(new byte[2048], 2048);
+            final ByteBuffer setup = ByteBuffer.wrap(packet.getData()).order(ByteOrder.LITTLE_ENDIAN);
+            do {
+                receiver.receive(packet);
+            } while (setup.getShort(6) != 5); // session at 12, stream at 16, active term at 24
+            final ByteBuffer status = ByteBuffer.allocate(36).order(ByteOrder.LITTLE_ENDIAN);
+            status.putInt(36).putShort((short) 0).putShort((short) 3).putInt(setup.getInt(12)).putInt(setup.getInt(16))
+                    .putInt(setup.getInt(24)).putInt(0).putInt(65_536).putLong(77);
+            final byte[] why = "not wanted".getBytes(StandardCharsets.US_ASCII);
+            final ByteBuffer refusal = ByteBuffer.allocate(40 + why.length).order(ByteOrder.LITTLE_ENDIAN);
+            refusal.putInt(40 + why.length).putShort((short) 0).putShort((short) 4).putInt(setup.getInt(12))
+                    .putInt(setup.getInt(16)).putLong(77).putLong(0).putInt(13).putInt(why.length).put(why);
+            for (int i = 0; i < REPEATS; i++) {
+                receiver.send(new DatagramPacket(status.array(), status.capacity(), packet.getSocketAddress()));
+                receiver.send(new DatagramPacket(refusal.array(), refusal.capacity(), packet.getSocketAddress()));
+                if (i % 20 == 19) {
+                    Thread.sleep(1);
+                }
+            }
+            await("count of the refusals", () -> metric(series) >= REPEATS * 9 / 10);
+
+            // a stream whose packets are longer than its window: a first data frame, then its setup
+            final long before = metric(MALFORMED_TOTAL);
+            final ByteBuffer data = ByteBuffer.allocate(64).order(ByteOrder.LITTLE_ENDIAN);
+            data.putInt(64).put((byte) 0).put((byte) 0xC0).putShort((short) 1).putInt(0).putInt(555)
+                    .putInt(AeronCluster.Configuration.ingressStreamId()).putInt(1);
+            final ByteBuffer opening = ByteBuffer.allocate(40).order(ByteOrder.LITTLE_ENDIAN);
+            opening.putInt(40).putShort((short) 0).putShort((short) 5).putInt(0).putInt(555)
+                    .putInt(AeronCluster.Configuration.ingressStreamId()).putInt(1).putInt(1).putInt(65_536)
+                    .putInt(65_504).putInt(0);
+            await("count of the openings", () -> {
+                for (int i = 0; i < 20; i++) {
+                    final ByteBuffer frame = i % 2 == 0 ? data : opening;
+                    receiver.send(new DatagramPacket(frame.array(), frame.capacity(),
+                            InetAddress.getByName("127.0.0.1"), port(ClusterConfig.CLIENT_FACING_PORT_OFFSET)));
+                    Thread.sleep(1);
+                }
+                return metric(MALFORMED_TOTAL) >= before + REPEATS;
+            });
+        }
+        assertEquals("none is an error of the member", 0, metric("match_aeron_errors_total"));
+        orders(11, 20);
+    }
+
     /** What a client sends can differ every time and hold line breaks: the log stays small and has no line of its own. */
     @Test(timeout = 300_000)
     public void theLogStaysSmallWhateverAClientSends() throws Exception {
@@ -562,6 +628,7 @@ public class ClientInputErrorsProcessTest {
         repeated("storage", 250, HOT_LOOP);
         repeated("counter", 250, HOT_LOOP);
         repeated("client-closed", 250, HOT_LOOP);
+        repeated("cut", 250, 0);
         repeated("channel", 250, HOT_LOOP);
         repeated("log", 250, HOT_LOOP);
     }

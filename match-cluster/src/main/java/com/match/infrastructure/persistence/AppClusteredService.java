@@ -1465,7 +1465,7 @@ public class AppClusteredService implements ClusteredService {
                                     + " consensus), and connect requests with an invalid response channel",
                             () -> AeronCluster.CLIENT_INPUT_ERRORS.count(ClientInputErrors.Kind.MALFORMED_FRAME))
                     .counter("match_driver_refused_channels_total",
-                            "Channels this member's own media driver refused (embedded driver mode)",
+                            "Channels this member's media driver refused and streams a receiver refused (embedded driver)",
                             () -> AeronCluster.CLIENT_INPUT_ERRORS.count(ClientInputErrors.Kind.REFUSED_CHANNEL))
                     // Durability, scrapeable. These four are the whole answer to "is this cluster still writing restore
                     // points and still reclaiming disk" — the question that went

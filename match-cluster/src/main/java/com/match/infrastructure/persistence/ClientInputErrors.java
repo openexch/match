@@ -37,9 +37,10 @@ final class ClientInputErrors {
         MALFORMED_FRAME("malformed client frame"),
         /**
          * A channel this member's own media driver refused one of its clients. The driver answers the client with the
-         * same refusal, and a component of this member whose channel it was reports that as its own error.
+         * same refusal, and a component of this member whose channel it was reports that as its own error. Also a
+         * stream of this member that its receiver refused, which the same driver reports.
          */
-        REFUSED_CHANNEL("channel refused by the media driver");
+        REFUSED_CHANNEL("refused channel");
 
         private final String label;
 
@@ -58,10 +59,14 @@ final class ClientInputErrors {
     private static final Set<String> FRAME_READERS = Set.of(
             ARCHIVE_ADAPTER + ".onFragment",
             "io.aeron.cluster.IngressAdapter.onMessage",
-            "io.aeron.cluster.ConsensusAdapter.onFragment");
+            "io.aeron.cluster.ConsensusAdapter.onFragment",
+            // of the embedded driver: the frame that opens a stream names its packet and term lengths
+            "io.aeron.driver.DriverConductor$CreatePublicationImageCommand.execute");
 
     /** What a frame reader calls to read the frame's fields, before it acts on them. */
     private static final Set<String> FIELD_READERS = Set.of(
+            "io.aeron.driver.Configuration.validateMtuLength",
+            "io.aeron.driver.Configuration.validateInitialWindowLength",
             ARCHIVE_ADAPTER + ".setupSessionAndChannelForReplay",
             ARCHIVE_CONDUCTOR + ".newControlSession",
             ARCHIVE_CONDUCTOR + ".strippedChannelBuilder",
@@ -74,7 +79,9 @@ final class ClientInputErrors {
             "io.aeron.archive.ControlSessionCounter.allocate",
             "io.aeron.cluster.SessionManager.onSessionConnect",
             "io.aeron.cluster.ClusterSession.asyncConnect",
-            "io.aeron.cluster.ClusterSession.addSessionCounter");
+            "io.aeron.cluster.ClusterSession.addSessionCounter",
+            "io.aeron.Image.reject",
+            "io.aeron.Subscription.rejectImage");
 
     /**
      * Where a session takes the publication on the response channel its client named. The driver refuses a bad channel
@@ -83,6 +90,13 @@ final class ClientInputErrors {
     private static final Set<String> RESPONSE_CHANNEL_USERS = Set.of(
             "io.aeron.archive.ControlSession.init",
             "io.aeron.cluster.ClusterSession.isResponsePublicationConnected");
+
+    /**
+     * Where an archive cuts the connection of a client whose session it ended. It names the reason, which can quote the
+     * client, and the driver refuses a reason that is too long or a connection that is gone. The archive then reports
+     * this refusal and not the end of the session.
+     */
+    private static final Set<String> CONNECTION_CUTTERS = Set.of(ARCHIVE_ADAPTER + ".removeControlSession");
 
     private static final Set<String> COUNTER_USERS = Set.of("io.aeron.Aeron.getCounter");
 
@@ -122,8 +136,11 @@ final class ClientInputErrors {
         }
         if (t instanceof RegistrationException refused) {
             // no space, or no counter for the session, is not about the channel
-            return refused.errorCode() != ErrorCode.STORAGE_SPACE && !raisedIn(t, COUNTER_USERS)
-                    && raisedIn(t, RESPONSE_CHANNEL_USERS) ? Kind.MALFORMED_FRAME : null;
+            if (refused.errorCode() == ErrorCode.STORAGE_SPACE || raisedIn(t, COUNTER_USERS)) {
+                return null;
+            }
+            return raisedIn(t, RESPONSE_CHANNEL_USERS) ? Kind.MALFORMED_FRAME
+                    : raisedIn(t, CONNECTION_CUTTERS) ? Kind.REFUSED_REQUEST : null;
         }
         // the bare type is the Aeron client's own: closed, or no room for a command to the driver
         if (t.getClass() != AeronException.class && raisedIn(t, FRAME_READERS)) {
@@ -143,7 +160,8 @@ final class ClientInputErrors {
                     case "io.aeron.archive.ControlSession.close" -> Kind.REFUSED_REQUEST;
                     // an ingress frame of another schema, with no extension that would take it
                     case CONSENSUS_MODULE + ".onExtensionMessage" -> Kind.MALFORMED_FRAME;
-                    case "io.aeron.driver.ClientCommandAdapter.onError" -> Kind.REFUSED_CHANNEL;
+                    case "io.aeron.driver.ClientCommandAdapter.onError",
+                         "io.aeron.driver.DriverConductor.onPublicationError" -> Kind.REFUSED_CHANNEL;
                     default -> null;
                 }).filter(k -> k != null).findFirst().orElse(null));
     }
@@ -163,13 +181,14 @@ final class ClientInputErrors {
         return false;
     }
 
-    /** The decoders, the channel parser, the buffers and the JDK below them; the client's lookup of a publication. */
+    /** The decoders, the channel parser, the buffers and the JDK below them; the Aeron client's own calls. */
     private static boolean readsInput(final String type) {
         return type.startsWith("java.") || type.startsWith("jdk.") || type.startsWith("org.agrona.")
                 || type.startsWith("io.aeron.archive.codecs.") || type.startsWith("io.aeron.cluster.codecs.")
                 || type.startsWith("io.aeron.ChannelUri") // and its builder
                 || type.equals("io.aeron.logbuffer.LogBufferDescriptor") // the builder's check of a term length
-                || type.equals("io.aeron.Aeron") || type.equals("io.aeron.ClientConductor");
+                || type.equals("io.aeron.Aeron") || type.equals("io.aeron.ClientConductor")
+                || type.equals("io.aeron.DriverEventsAdapter"); // the driver's answer to the client
     }
 
     /** Synchronized: each archive of the member and its consensus module have their own thread. */

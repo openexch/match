@@ -119,6 +119,13 @@ public final class ErrorHandlerMain {
                             ErrorCode.GENERIC_ERROR, "unable to allocate counter"),
                     "io.aeron.ClientConductor.resourceOrThrow", "io.aeron.ClientConductor.getCounter",
                     "io.aeron.Aeron.getCounter", "io.aeron.archive.ControlSession.init");
+            // the driver refuses the reason an archive gives for cutting a client's connection
+            case "cut" -> raisedIn(new RegistrationException(1, 11, io.aeron.ErrorCode.GENERIC_ERROR, "reason too long"),
+                    "io.aeron.ClientConductor.onError", "io.aeron.DriverEventsAdapter.onMessage",
+                    "org.agrona.concurrent.broadcast.CopyBroadcastReceiver.receive",
+                    "io.aeron.DriverEventsAdapter.receive", "io.aeron.ClientConductor.rejectImage",
+                    "io.aeron.Subscription.rejectImage", "io.aeron.Image.reject",
+                    "io.aeron.archive.ControlSessionAdapter.removeControlSession");
             // the member's Aeron client is gone while a connect request is read
             case "client-closed" -> raisedIn(new AeronException("Aeron client is closed"),
                     "io.aeron.ClientConductor.asyncAddCounter", "io.aeron.Aeron.asyncAddCounter",
