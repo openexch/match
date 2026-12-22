@@ -80,6 +80,7 @@ final class ArchiveRestartRig implements AutoCloseable {
         env.put("SETTLEMENT_JOURNAL_ENABLED", "true");
         env.put("SETTLEMENT_JOURNAL_DIR", journalRoot.getAbsolutePath());
         env.put("SETTLEMENT_JOURNAL_READER_KEY_IDS", TestAuth.JOURNAL_READER_KEY_IDS);
+        env.put("SETTLEMENT_JOURNAL_BRIDGE_KEY_IDS", TestAuth.JOURNAL_BRIDGE_KEY_IDS);
         victim = MemberProcess.launch(work, mode, MatchMemberCompat.current(), env,
                 List.of("-Daeron.cluster.appointed.leader.id=0"));
         closeables.add(() -> org.agrona.IoUtil.delete(work.toFile(), true));

@@ -131,6 +131,7 @@ All knobs are environment variables (most also accept a system property). The fu
 | `MATCH_ENGINE_IMPL`, `MATCH_ENGINE_BOOK_CAPACITY` | unset | Removed: the order book implementation and capacity come from the replicated `EngineConfig`. Set, either refuses the boot (exit 78) |
 | `SETTLEMENT_JOURNAL_ENABLED` / `SETTLEMENT_JOURNAL_DIR` | `false` / none | Enables the ME journal; the directory must be on disk, not tmpfs |
 | `SETTLEMENT_JOURNAL_READER_KEY_IDS` | none, required when the journal is enabled | Comma list of the `GATEWAY` key ids of `ME_AUTH_KEYS` that may read the ME journal archive: the settlement bridge's and the market data reader's keys. Any other `GATEWAY` key is rejected at connect. Unset, malformed, or naming a key that is not in `ME_AUTH_KEYS` or not of class `GATEWAY` refuses the boot (exit 78) |
+| `SETTLEMENT_JOURNAL_BRIDGE_KEY_IDS` | none, required when the journal is enabled | Comma list of the ids of `SETTLEMENT_JOURNAL_READER_KEY_IDS` that the settlement bridges present. The archive runs at most 20 replays and keeps 8 for these keys: a replay request of another reader is refused once 12 are taken. Unset, malformed, naming a key twice or one that is not a reader's refuses the boot (exit 78) |
 | `SETTLEMENT_JOURNAL_ARCHIVE_BIND` | `localhost` | Listen address of the ME journal archive (port base + id x stride + 10). Off-host readers need the member's own cluster address. A wildcard (`0.0.0.0`, `::`, `*`, set but empty) refuses the boot (exit 78), as does a wildcard member address in `CLUSTER_ADDRESSES`. The port must be reachable only from the settlement bridge and market data hosts |
 | `SNAPSHOT_LOG_BYTES`, `SNAPSHOT_INTERVAL_MINUTES`, `SNAPSHOT_PRUNE_ENABLED` | see cluster-kit | Snapshot cadence and log pruning (shared with the core) |
 | `TRANSPORT_DRIVER_MODE` | `embedded` | `external` connects to a standalone media driver (`deploy/media-driver/launch-driver.sh`, or the cluster-tools `aeronmd@.service` under systemd) |
@@ -209,7 +210,9 @@ retention do that work.
 
 `/metrics` carries each archive's counters, labelled `archive` (`member`, `journal`):
 `match_archive_auth_owner_sessions_total`, `_reader_sessions_total`, `_rejected_sessions_total` (rejected at
-connect) and `_denied_requests_total` (`UNAUTHORISED_ACTION`).
+connect) and `_denied_requests_total` (`UNAUTHORISED_ACTION`). `match_archive_replays_refused_total` (journal archive)
+counts the replay requests of readers other than the settlement bridge that found only the bridge's replay slots left;
+the archive answers them with `UNAUTHORISED_ACTION` too, and the reader asks again after its backoff.
 
 ### Log retention and catch-up
 

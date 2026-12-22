@@ -189,7 +189,8 @@ final class MeClusterHarness implements AutoCloseable {
             final com.match.infrastructure.journal.SettlementJournalRuntime runtime;
             if (journalArchives) {
                 runtime = com.match.infrastructure.journal.SettlementJournalRuntime.create(id, portBase,
-                        new File(root, "journal").toPath(), 4 << 20, TestAuth.keyTable(), TestAuth.JOURNAL_READERS);
+                        new File(root, "journal").toPath(), 4 << 20, TestAuth.keyTable(), TestAuth.JOURNAL_READERS,
+                        TestAuth.JOURNAL_BRIDGES);
                 j = null; // the runtime's writer drains the ring, not the harness
                 s.setSettlementJournal(runtime.journal());
                 s.settlementJournalArchive(runtime::archiveClientContext);

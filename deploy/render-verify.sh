@@ -17,6 +17,7 @@
 #   bind      the ME journal archive of each member listens on that member's own CLUSTER_ADDRESSES entry, never a
 #             wildcard, and cluster.env names no bind; cluster.env names the journal's reader key ids
 #             (SETTLEMENT_JOURNAL_READER_KEY_IDS, a comma list of key ids, required when the journal is on)
+#             and which of them are the settlement bridges' (SETTLEMENT_JOURNAL_BRIDGE_KEY_IDS)
 #   ports     the node endpoint port is base + id * stride + 6, computed by the engine; an explicit METRICS_PORT
 #             override must equal it. Rendered at stride 0 (one member per host, no override) and at stride 100
 #             (several members per host, with the override written)
@@ -78,7 +79,7 @@ render_host() { # root id stride
     : > "$root/opt/openexchange/match/match-cluster.jar"
     local hosts="" i
     for i in $(seq 0 $((MEMBERS - 1))); do hosts="${hosts:+$hosts,}match-$i.example.internal"; done
-    printf 'CLUSTER_ADDRESSES=%s\nCLUSTER_PORT_BASE=%s\nCLUSTER_PORT_STRIDE=%s\nSETTLEMENT_JOURNAL_ENABLED=true\nSETTLEMENT_JOURNAL_READER_KEY_IDS=11,12\n' \
+    printf 'CLUSTER_ADDRESSES=%s\nCLUSTER_PORT_BASE=%s\nCLUSTER_PORT_STRIDE=%s\nSETTLEMENT_JOURNAL_ENABLED=true\nSETTLEMENT_JOURNAL_READER_KEY_IDS=11,12\nSETTLEMENT_JOURNAL_BRIDGE_KEY_IDS=11\n' \
         "$hosts" "$BASE" "$stride" > "$root/etc/openexchange/match/cluster.env"
     printf 'CLUSTER_NODE=%s\nSETTLEMENT_JOURNAL_ARCHIVE_BIND=match-%s.example.internal\n' "$id" "$id" \
         > "$root/etc/openexchange/match/member.env"
@@ -148,7 +149,7 @@ check_ports() { # dir
 }
 
 check_bind() { # dir
-    local dir=$1 ok=1 h node want got addresses
+    local dir=$1 ok=1 h node want got addresses readers id
     for h in "$dir"/match-*; do
         if grep -q '^SETTLEMENT_JOURNAL_ARCHIVE_BIND=' "$h/etc/openexchange/match/cluster.env"; then
             fail bind "$(basename "$h"): cluster.env names SETTLEMENT_JOURNAL_ARCHIVE_BIND (one address for every member)"
@@ -168,6 +169,17 @@ check_bind() { # dir
                 fail bind "$(basename "$h"): SETTLEMENT_JOURNAL_READER_KEY_IDS='$got', expected the readers' key ids"
                 ok=0
             fi
+            readers=$got
+            got=$(envval "$h/etc/openexchange/match/cluster.env" SETTLEMENT_JOURNAL_BRIDGE_KEY_IDS)
+            if ! grep -Eq '^[0-9]+(,[0-9]+)*$' <<<"$got"; then
+                fail bind "$(basename "$h"): SETTLEMENT_JOURNAL_BRIDGE_KEY_IDS='$got', expected the bridges' key ids"
+                ok=0
+            fi
+            for id in ${got//,/ }; do
+                [[ ",$readers," == *",$id,"* ]] && continue
+                fail bind "$(basename "$h"): SETTLEMENT_JOURNAL_BRIDGE_KEY_IDS names $id, not a reader key id ($readers)"
+                ok=0
+            done
         fi
     done
     [ $ok = 1 ] && pass bind "every ME journal archive listens on its member's own cluster address ($(basename "$dir"))"
@@ -389,6 +401,13 @@ if [ $SELF_TEST = 1 ]; then
     render "$neg" 0
     sed -i '/^SETTLEMENT_JOURNAL_READER_KEY_IDS=/d' "$neg/match-1/etc/openexchange/match/cluster.env"
     expect_fail "a journal without named readers" "SETTLEMENT_JOURNAL_READER_KEY_IDS=''" check_bind "$neg"
+    render "$neg" 0
+    sed -i '/^SETTLEMENT_JOURNAL_BRIDGE_KEY_IDS=/d' "$neg/match-1/etc/openexchange/match/cluster.env"
+    expect_fail "a journal without named bridges" "SETTLEMENT_JOURNAL_BRIDGE_KEY_IDS=''" check_bind "$neg"
+    render "$neg" 0
+    sed -i 's/^SETTLEMENT_JOURNAL_BRIDGE_KEY_IDS=.*/SETTLEMENT_JOURNAL_BRIDGE_KEY_IDS=13/' \
+        "$neg/match-1/etc/openexchange/match/cluster.env"
+    expect_fail "a bridge key that is no reader's" "SETTLEMENT_JOURNAL_BRIDGE_KEY_IDS names 13" check_bind "$neg"
     render "$neg" 0
     sed -i '/^RestartPreventExitStatus=78$/d' "$neg/match-0/etc/systemd/system/match-member.service"
     expect_fail "a unit without RestartPreventExitStatus=78" "match-member.service lacks RestartPreventExitStatus=78" check_units "$neg"

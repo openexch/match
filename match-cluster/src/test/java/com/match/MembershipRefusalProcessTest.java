@@ -174,6 +174,31 @@ public class MembershipRefusalProcessTest {
         }
     }
 
+    /** Which readers are the settlement bridges is named, never defaulted: a bad list exits 78 before anything. */
+    @Test
+    public void aMissingOrForeignJournalBridgeKeyIdExits78BeforeAnything() throws Exception {
+        final String[][] rows = {
+            {null, "SETTLEMENT_JOURNAL_BRIDGE_KEY_IDS is required"},
+            {"3", "SETTLEMENT_JOURNAL_BRIDGE_KEY_IDS names key id 3, which is not in"},
+        };
+        for (final String[] row : rows) {
+            final Path state = Files.createTempDirectory("match-refusal-state-").resolve("state");
+            final Path journal = Files.createTempDirectory("match-refusal-journal-").resolve("journal");
+            final Map<String, String> env = new java.util.HashMap<>(Map.of("CLUSTER_NODE", "0",
+                    "CLUSTER_ADDRESSES", "localhost", "CLUSTER_PORT_BASE", "9300", "BASE_DIR", state.toString(),
+                    "SETTLEMENT_JOURNAL_ENABLED", "true", "SETTLEMENT_JOURNAL_DIR", journal.toString(),
+                    "ME_AUTH_KEYS", com.match.infrastructure.persistence.TestAuth.KEYS,
+                    "ME_AUTH_CREDENTIAL", com.match.infrastructure.persistence.TestAuth.MEMBER_CREDENTIAL,
+                    "CLUSTER_TIME_UNIT", "us", "SETTLEMENT_JOURNAL_READER_KEY_IDS", "1"));
+            if (row[0] != null) {
+                env.put("SETTLEMENT_JOURNAL_BRIDGE_KEY_IDS", row[0]);
+            }
+            assertRefused(run(env, OPENS), row[1]);
+            assertFalse(row[0] + ": nothing written under BASE_DIR", Files.exists(state));
+            assertFalse(row[0] + ": nothing written under SETTLEMENT_JOURNAL_DIR", Files.exists(journal));
+        }
+    }
+
     /**
      * The key table is read from the environment only: a set {@code -Dmatch.auth.keys} beside a valid
      * {@code ME_AUTH_KEYS} exits 78, naming the property and never its value.
