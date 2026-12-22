@@ -72,8 +72,9 @@ public final class MatchArchiveBoot implements AutoCloseable {
         if (peers != null) {
             options = options.withPeerLogStarts(peers);
         }
-        // the journal archive first: it never raises a loss flag, so a refusal of the member archive after it leaves
-        // nothing but the journal's own completed repairs behind, and a refusal of the journal changes no file at all
+        // the journal archive first: a loss flag it raises is its own, never the member archive's, so a refusal of the
+        // member archive after it leaves nothing but the journal's completed repairs and its flag behind, and a refusal
+        // of the journal changes no file at all
         final ArchiveBoot.TailReport journal = journalRuntime == null ? null
                 : journalRuntime.prepareArchive(durability, build, log, CONTINUITY_PROVEN);
         final ArchiveBoot.TailReport member;

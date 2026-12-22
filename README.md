@@ -134,7 +134,8 @@ All knobs are environment variables (most also accept a system property). The fu
 | `SETTLEMENT_JOURNAL_ARCHIVE_BIND` | `localhost` | Listen address of the ME journal archive (port base + id x stride + 10). Off-host readers need the member's own cluster address. A wildcard (`0.0.0.0`, `::`, `*`, set but empty) refuses the boot (exit 78), as does a wildcard member address in `CLUSTER_ADDRESSES`. The port must be reachable only from the settlement bridge and market data hosts |
 | `SNAPSHOT_LOG_BYTES`, `SNAPSHOT_INTERVAL_MINUTES`, `SNAPSHOT_PRUNE_ENABLED` | see cluster-kit | Snapshot cadence and log pruning (shared with the core) |
 | `TRANSPORT_DRIVER_MODE` | `embedded` | `external` connects to a standalone media driver (`deploy/media-driver/launch-driver.sh`, or the cluster-tools `aeronmd@.service` under systemd) |
-| `TRANSPORT_IDLE_MODE`, `TRANSPORT_MTU`, `TRANSPORT_TERM_LENGTH`, `TRANSPORT_INTERFACE` | see `TransportConfig` | Aeron transport tuning |
+| `TRANSPORT_IDLE_MODE`, `TRANSPORT_MTU`, `TRANSPORT_TERM_LENGTH` | see `TransportConfig` | Aeron transport tuning |
+| `TRANSPORT_INTERFACE` | removed | No longer read: set at all, it refuses the boot with exit 78. A client session keeps the send address of the leader that opened it, so a member's own address there left the next leader unable to reach any client after a leader change. The host's routes choose the send address; on a host with several addresses a member still listens only on its `CLUSTER_ADDRESSES` entry |
 | `TRANSPORT_DRIVER_CLIENT_LIVENESS_MS` | `5000` | Embedded mode: the driver's client liveness timeout (1000..600000), also the longest whole-process pause a node survives (after a longer stall the node exits 1 for a supervised restart). External mode: `aeron.client.liveness.timeout` in `deploy/media-driver/driver.properties` |
 | `TRANSPORT_DRIVER_PUBLICATION_UNBLOCK_MS` | `10000` | Embedded mode: the driver's publication unblock timeout (2000..1200000); must exceed `TRANSPORT_DRIVER_CLIENT_LIVENESS_MS` or the node refuses to boot. External mode: `aeron.publication.unblock.timeout` |
 
@@ -195,11 +196,12 @@ limit; Aeron's replication and the backup agent send `StopReplay` without waitin
 changes nothing for them. Any other credential, class or secret is rejected at connect.
 
 Remote readers send a six-byte hello containing the protocol version, class and key ID. They answer a fresh
-Archive challenge with HMAC-SHA256. Archive and ordinary cluster sessions use separate proof domains.
+Archive challenge with HMAC-SHA256. Archive sessions, ordinary cluster sessions and the backup agent's consensus
+queries use separate proof domains: a proof for one never answers another, and no secret is sent.
 Deploy members, archive clients, backup binaries and bundle tools together. Older static Archive credentials
-are rejected. Rotate the keys when upgrading. Archive traffic remains unencrypted. The backup agent's
-consensus query still sends its reusable REPLICA credential, which also grants Archive access. Isolate this
-path on the private network.
+are rejected, and members and a backup agent of different releases cannot complete a backup query with each other:
+replace them together. Rotate the keys when upgrading. Archive traffic remains unencrypted: keep it on the private
+network.
 
 Operator tools that purge or migrate
 through the archive control protocol from outside the member are refused; the member's own pruner and journal
@@ -296,6 +298,8 @@ The engine's earlier retention command (`com.match.infrastructure.journal.Journa
 | `match_archive_max_cycle_time_seconds{archive_id,agent}`, `match_archive_cycle_time_exceeded_total{archive_id,agent}` | each archive agent: the cluster's archive and the settlement journal's |
 
 Each maximum `M_seconds` has `M_recent_seconds` (the maximum when it rose within the last 300 s, else 0) and `M_last_rise_age_seconds` (seconds since it last rose, -1 when not since the member began to sample). Each count `C_total` has `C_recent` (its rise over the last 300 one-second samples) and `C_last_age_seconds`. `match_stall_sampler_age_seconds` is the time since the counters were last read. The service's own timing of its last snapshot is `match_snapshot_last_serialize_seconds`, `match_snapshot_last_offer_seconds` and `match_snapshot_last_record_seconds` (-1 before the first), next to `match_snapshot_age_seconds`: while the service thread is in the snapshot it applies no command.
+
+`match_command_ledger_tombstone_ranges` and `match_command_ledger_floors` are the released order ids the durable command ledger keeps, as merged ranges and as per-order floors. Each member reports its own; every snapshot carries them, so a count that keeps rising makes snapshots larger.
 
 Every line a member writes starts with its time in ISO-8601 UTC with milliseconds: `2026-11-27T11:44:31.654Z [INFO ] AeronCluster - ...` from the logger, `2026-11-27T11:44:31.654Z [SNAPSHOT] ...` for the tagged lines. The frames of a stack trace and its `Caused by:` lines carry none and belong to the line above them; the head line of a printed trace has its time. The text after the time is unchanged.
 

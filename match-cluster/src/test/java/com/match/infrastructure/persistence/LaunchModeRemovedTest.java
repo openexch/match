@@ -58,6 +58,21 @@ public class LaunchModeRemovedTest {
         }
     }
 
+    /**
+     * The send address of client sessions is no setting: a session carries it to the next leader, which does not hold
+     * the old leader's address.
+     */
+    @Test
+    public void aSendAddressSettingIsRefusedWhenSet() {
+        for (final String name : new String[] {"TRANSPORT_INTERFACE", "transport.interface"}) {
+            for (final String value : new String[] {"10.0.0.1", "10.0.0.0/24", ""}) {
+                final String line = refusal(Map.of(name, value));
+                assertTrue(name + "=" + value + ": " + line, line != null
+                        && line.startsWith(name + " is no longer read: ") && line.contains("unset it"));
+            }
+        }
+    }
+
     @Test
     public void clusterConfigCreateRefusesBeforeAnyAeronComponent() {
         System.setProperty("match.engine.impl", "direct");
@@ -104,6 +119,7 @@ public class LaunchModeRemovedTest {
                     + " start: the environment variable MATCH_ENGINE_FROM_CONFIG is not a setting of this process");
             assertProcessRefuses(mode, "MATCH_ENGINE_IMPL", "direct", "MATCH_ENGINE_IMPL is no longer read: the"
                     + " implementation and the capacity come from the replicated EngineConfig; unset it");
+            assertProcessRefuses(mode, "TRANSPORT_INTERFACE", "127.0.0.1", "TRANSPORT_INTERFACE is no longer read: ");
         }
     }
 
@@ -139,7 +155,7 @@ public class LaunchModeRemovedTest {
 
     /** The member version this test's members carry is the build's. */
     @Test
-    public void theBuildsMemberVersionIsGenerationFourLevelZero() {
-        assertEquals(MemberCompat.of(4, 0), MatchMemberCompat.MEMBER_COMPAT);
+    public void theBuildsMemberVersionIsGenerationFiveLevelZero() {
+        assertEquals(MemberCompat.of(5, 0), MatchMemberCompat.MEMBER_COMPAT);
     }
 }

@@ -254,13 +254,13 @@ public class AppClusteredService implements ClusteredService {
 
     private final MessageHeaderDecoder headerDecoder = new MessageHeaderDecoder();
 
-    // Egress keep-warm: when the leader has sent no egress for this long,
+    // Egress keep-warm: when no market data or keep-warm (the stream every session gets) went out for this long,
     // broadcast a ClusterHeartbeat so gateway stale-egress detection stays
     // healthy during idle markets. Session liveness is handled by Aeron's
     // protocol-level keep-alive (never enters the Raft log) — NOT by this.
     private static final long EGRESS_KEEP_WARM_INTERVAL_MS = 1_000;
 
-    // The epoch hello. The keep-warm above is sent only when NO egress reached ANY
+    // The epoch hello. The keep-warm above is sent only when no market data reached a
     // session for 1 s, so a forwarder that connects to a busy ME never sees the meEpoch it must bind before it
     // registers with the core. Every session opened on the leader, and every session present when the flush
     // timer first fires as leader in a new term, gets one ClusterHeartbeat (the keep-warm encoding, current
@@ -271,6 +271,14 @@ public class AppClusteredService implements ClusteredService {
     private long epochHelloTerm = Long.MIN_VALUE; // the term whose first leader flush filled the set
     private long epochHelloSentCount = 0;
     private volatile long lastEgressSendMs = 0;
+    // The last time the stream EVERY session receives (market data or a keep-warm) reached a session. The keep-warm
+    // is timed on this, not on lastEgressSendMs: settlement egress goes only to FORWARDER and ADMIN sessions, so a
+    // busy settlement lane says nothing about whether a GATEWAY session has heard from the ME (its liveness is any
+    // frame within MD_EGRESS_STALE_MS).
+    private volatile long lastBroadcastEgressMs = 0;
+    // The last time a settlement-entitled session (FORWARDER, ADMIN) received a settlement frame
+    // (match_last_settlement_egress_age_ms). Market data never stamps it.
+    private volatile long lastSettlementEgressMs = 0;
 
     // Periodic full-book resnapshot: the lossy market-data egress can shed a
     // delta under burst (drop-oldest byte budget), after which the gateway's
@@ -503,6 +511,19 @@ public class AppClusteredService implements ClusteredService {
     // See EgressSessionMetrics for the (service-thread-only maps, AtomicLong/volatile scrape) model.
     private final EgressSessionMetrics egressSessionMetrics = new EgressSessionMetrics();
 
+    // The bound on what a session that refuses its egress costs the apply thread, and on how long it stays open.
+    private final EgressStalls egressStalls = new EgressStalls();
+    // Frames not offered to a session because it had used up its offers of the flush (lost for that session).
+    private final AtomicLong egressFramesWithheld = new AtomicLong(0);
+    // Sessions this leader asked the cluster to close because they accepted no egress for the bound.
+    private final AtomicLong egressStallCloses = new AtomicLong(0);
+    // Gauge copy of the stalled session count, written by the flush timer.
+    private volatile int egressStalledSessions;
+
+    long egressFramesWithheldTotal() { return egressFramesWithheld.get(); }
+
+    long egressStallCloseTotal() { return egressStallCloses.get(); }
+
     // The queues above are bounded by ENTRY COUNT, but each entry holds a copied batch buffer
     // (up to ~150KB), so a count limit alone is NOT a memory bound — under a backed-up egress
     // consumer (or while replaying a huge log) they can fill the heap and OOM the matching node.
@@ -622,8 +643,11 @@ public class AppClusteredService implements ClusteredService {
 
         @Override
         public void flush() {
-            // Broadcast to ALL sessions - each client filters what it needs
+            // Market data goes to every session; settlement egress (user and order ids) only to the sessions
+            // entitled to it (ClientSessions: FORWARDER and ADMIN).
             List<ClientSession> sessions = clientSessions.getAllSessions();
+            List<ClientSession> settlementSessions = clientSessions.getSettlementSessions();
+            egressStalls.beginFlush(); // one budget per session for both drains below
             if (sessions.isEmpty()) {
                 // Don't clear the queues — initial book snapshots / OMS settlement egress may be
                 // waiting for a gateway to connect. Both queues are bounded so this won't grow
@@ -650,12 +674,38 @@ public class AppClusteredService implements ClusteredService {
             // positive offer), not merely whether a message was polled — so lastEgressSendMs (behind
             // match_last_egress_age_ms) is stamped on real delivery, never on a poll that every
             // session skipped. This closes the false-healthy signal for a full egress blackout.
-            boolean deliveredAny = drainQueue(omsEgressQueue, omsEgressBytes, sessions);
-            deliveredAny |= drainQueue(marketDataQueue, marketDataBytes, sessions);
+            //
+            // Settlement egress is kept, like the zero-session case above, until an ENTITLED session is connected:
+            // a cluster with only GATEWAY sessions holds it (counted on omsQ, reported below) and delivers it when a
+            // forwarder or an admin session connects. Only a delivery to an entitled session stamps
+            // lastSettlementEgressMs.
+            boolean settlementDelivered = false;
+            if (settlementSessions.isEmpty()) {
+                final int omsQ = omsEgressQueue.size();
+                if (omsQ > 0) {
+                    final long now = System.currentTimeMillis();
+                    if (now - lastEmptyFlushDiagMs >= 2_000) {
+                        lastEmptyFlushDiagMs = now;
+                        System.out.println("EGRESS-DIAG settlement-held: 0 settlement sessions (sessions="
+                                + sessions.size() + ") but queued omsQ=" + omsQ
+                                + " (role=" + (cluster != null ? cluster.role() : "null") + ")");
+                    }
+                }
+            } else {
+                settlementDelivered = drainQueue(omsEgressQueue, omsEgressBytes, settlementSessions);
+            }
+            final boolean broadcastDelivered = drainQueue(marketDataQueue, marketDataBytes, sessions);
             // Refresh the per-session oldest-offer snapshot (service thread) for the age gauge.
             egressSessionMetrics.recomputeOldestOffer();
-            if (deliveredAny) {
-                lastEgressSendMs = System.currentTimeMillis();
+            if (settlementDelivered || broadcastDelivered) {
+                final long now = System.currentTimeMillis();
+                lastEgressSendMs = now;
+                if (settlementDelivered) {
+                    lastSettlementEgressMs = now;
+                }
+                if (broadcastDelivered) {
+                    lastBroadcastEgressMs = now;
+                }
             }
         }
 
@@ -670,7 +720,17 @@ public class AppClusteredService implements ClusteredService {
         }
     };
 
-    // Drains queued egress to every connected session. Moved verbatim out of the aeronBroadcaster
+    /** Test seam: when a settlement-entitled session last received settlement egress (0 = never). */
+    long lastSettlementEgressMs() {
+        return lastSettlementEgressMs;
+    }
+
+    /** Test seam: the broadcaster the publishers enqueue into and the leader flush drains. */
+    MarketDataBroadcaster egressBroadcaster() {
+        return aeronBroadcaster;
+    }
+
+    // Drains queued egress to the given sessions. Moved verbatim out of the aeronBroadcaster
     // anonymous class onto the enclosing class (behavior identical, only re-indented) so the
     // per-drain cap has a package-private unit-test seam; the two call sites in flush() bind here.
     //
@@ -678,7 +738,8 @@ public class AppClusteredService implements ClusteredService {
     // leader empties its entire warm-standby omsEgressQueue before it can process one new command,
     // stalling the node at the worst moment (the core's 60s failover-blindness mechanism). The remainder
     // stays queued and the next flush drains it; nothing is lost, only the per-cycle work is bounded.
-    // The return value and the per-message / per-session retry logic are unchanged.
+    // A session that refuses its offers gets a fixed number of them per flush (EgressStalls), whatever the number of
+    // messages; a session already asked to close gets none.
     boolean drainQueue(Queue<QueuedMessage> queue, AtomicLong queuedBytes, List<ClientSession> sessions) {
         QueuedMessage msg;
         // match#140: signal is now delivery-based, not poll-based. beginDrain() resets the
@@ -692,6 +753,13 @@ public class AppClusteredService implements ClusteredService {
 
             // Send to all connected sessions
             for (ClientSession session : sessions) {
+                if (session.isClosing()) {
+                    continue; // its SessionClose is on the way through the log
+                }
+                if (!egressStalls.mayOffer(session.id())) {
+                    egressFramesWithheld.incrementAndGet();
+                    continue;
+                }
                 int retries = 0;
                 while (retries < 3) {
                     final long result;
@@ -712,8 +780,14 @@ public class AppClusteredService implements ClusteredService {
                     if (result > 0) {
                         // match#140: real delivery to this session — record its last-offer time.
                         egressSessionMetrics.recordDelivered(session.id(), System.currentTimeMillis());
+                        egressStalls.accepted(session.id());
                         break;
                     } else if (result == Publication.BACK_PRESSURED || result == Publication.ADMIN_ACTION) {
+                        egressStalls.refused(session.id());
+                        if (!egressStalls.mayOffer(session.id())) {
+                            retries = 3; // this session's offers of the flush are used up: the frame is lost for it
+                            break;
+                        }
                         retries++;
                         if (cluster != null) {
                             cluster.idleStrategy().idle();
@@ -723,6 +797,7 @@ public class AppClusteredService implements ClusteredService {
                         // break, no retry, nothing dropped differently). match#140: previously
                         // this was invisible — count the disposition and per-session tally so a
                         // whole session going dark is greppable + on /metrics.
+                        egressStalls.refused(session.id());
                         recordEgressSkip(session.id(), result);
                         break;
                     }
@@ -733,7 +808,7 @@ public class AppClusteredService implements ClusteredService {
                 if (retries >= 3) {
                     long n = egressOfferGiveUps.incrementAndGet();
                     if (n == 1 || n % 1000 == 0) {
-                        System.err.println("CRITICAL: egress offer gave up after " + retries
+                        System.err.println("CRITICAL: egress offer gave up after its"
                             + " backpressured retries (session=" + session.id() + ", len=" + msg.length
                             + ", totalGiveUps=" + n + ") — frame lost; gateway will see a chain break");
                     }
@@ -1403,6 +1478,13 @@ public class AppClusteredService implements ClusteredService {
                     .gauge("match_client_sessions", "Connected cluster client sessions", () -> clientSessions.getAllSessions().size())
                     .gauge("match_last_egress_age_ms", "Milliseconds since the last egress send (leader only)",
                             () -> lastEgressSendMs == 0 ? -1 : System.currentTimeMillis() - lastEgressSendMs)
+                    .gauge("match_settlement_sessions",
+                            "Connected sessions that receive settlement egress (FORWARDER, ADMIN)",
+                            () -> clientSessions.getSettlementSessions().size())
+                    .gauge("match_last_settlement_egress_age_ms",
+                            "Milliseconds since a settlement-entitled session (FORWARDER, ADMIN) last received "
+                            + "settlement egress (leader only; -1 = never)",
+                            () -> lastSettlementEgressMs == 0 ? -1 : System.currentTimeMillis() - lastSettlementEgressMs)
                     // match#140: per-session egress delivery observability. A session going dark
                     // (NOT_CONNECTED/CLOSED/MAX_POSITION_EXCEEDED) was an invisible `break`; these
                     // make a single-session blackout greppable + scrapeable. Aggregate + per-disposition.
@@ -1421,6 +1503,14 @@ public class AppClusteredService implements ClusteredService {
                     .counter("match_egress_skips_other_total",
                             "Egress offers skipped for any other non-positive disposition (match#140)",
                             egressSessionMetrics::skipsOther)
+                    .counter("match_egress_frames_withheld_total",
+                            "Egress frames not offered to a session that refused its earlier offers of the same flush"
+                            + " (lost for that session only)", this::egressFramesWithheldTotal)
+                    .counter("match_egress_stalled_session_closes_total",
+                            "Sessions the leader asked the cluster to close because they accepted no egress for the"
+                            + " session timeout", this::egressStallCloseTotal)
+                    .gauge("match_egress_stalled_sessions",
+                            "Sessions whose last egress offer was refused (leader only)", () -> egressStalledSessions)
                     .gauge("match_egress_session_last_offer_age_ms",
                             "Max ms since a successful per-session egress offer across sessions; climbs "
                             + "during a single-session blackout while match_last_egress_age_ms stays "
@@ -1551,7 +1641,7 @@ public class AppClusteredService implements ClusteredService {
     // onSessionMessage — egress is only legal from log-driven callbacks,
     // so a periodic timer is still required to cover idle markets, the trailing batch
     // after trading stops, and resnapshot delivery to a client on a quiet market.
-    private static final long MARKET_DATA_FLUSH_INTERVAL_MS = 250;
+    static final long MARKET_DATA_FLUSH_INTERVAL_MS = 250;
 
     // --- match#25 egress-wedge diagnostics (logging-only; NO behavior change) ---
     // These never touch replicated state, scheduling, or control flow — they only
@@ -1667,11 +1757,14 @@ public class AppClusteredService implements ClusteredService {
             // Egress keep-warm: idle markets produce no market data, but the
             // gateway's stale-egress detection needs periodic egress traffic
             long now = System.currentTimeMillis();
-            if (now - lastEgressSendMs >= EGRESS_KEEP_WARM_INTERVAL_MS
+            if (now - lastBroadcastEgressMs >= EGRESS_KEEP_WARM_INTERVAL_MS
                     && !clientSessions.getAllSessions().isEmpty()) {
                 sendEgressKeepWarm();
                 lastEgressSendMs = now;
+                lastBroadcastEgressMs = now;
             }
+
+            closeStalledSessions();
 
             // Periodic resnapshot (see PERIODIC_RESNAPSHOT_INTERVAL_MS): bounds how
             // long a consumer whose delta chain broke can stay stale. Egress-side
@@ -1690,6 +1783,7 @@ public class AppClusteredService implements ClusteredService {
             if (now - lastEgressDiagMs >= EGRESS_DIAG_INTERVAL_MS) {
                 lastEgressDiagMs = now;
                 System.out.println("EGRESS-DIAG leader-health: sessions=" + clientSessions.getAllSessions().size()
+                        + " settlementSessions=" + clientSessions.getSettlementSessions().size()
                         + " omsQ=" + omsEgressQueue.size() + " mktQ=" + marketDataQueue.size()
                         + " droppedMkt=" + droppedMessages.get() + " droppedOms=" + droppedOmsEgress.get()
                         + " submitted=" + sbeDemuxer.createOrderCount()
@@ -1709,6 +1803,31 @@ public class AppClusteredService implements ClusteredService {
         }
         // match#33: publish plain-long metric writes to the scraper thread.
         nodeMetrics.publish();
+    }
+
+    /**
+     * Ask the cluster to close every session that accepted no egress for {@link EgressStalls#CLOSE_AFTER_FIRES} fires.
+     *
+     * <p>Leader only, like the session timeout: a refused offer is seen on the leader alone (a follower's offer is
+     * a no-op), and the consensus module of the leader answers the request by appending a SessionClose to the log.
+     * Every member, this one included, drops the session when it applies that entry, at the same log position.
+     * Nothing is changed here. A request the consensus module did not take is repeated at the next fire; one whose
+     * entry was lost with the leadership ends with the term, and the new leader counts from zero.</p>
+     */
+    private void closeStalledSessions() {
+        for (final ClientSession session : clientSessions.getAllSessions()) {
+            if (session.isClosing() || !egressStalls.dueToClose(session.id())) {
+                continue;
+            }
+            session.close();
+            if (session.isClosing()) {
+                egressStallCloses.incrementAndGet();
+                System.err.println("CRITICAL: closing session " + session.id() + ": it accepted no egress for "
+                        + EgressStalls.CLOSE_AFTER_FIRES + " flush timer fires (the session timeout); its client must"
+                        + " reconnect");
+            }
+        }
+        egressStalledSessions = egressStalls.stalledCount();
     }
 
     /**
@@ -2062,6 +2181,7 @@ public class AppClusteredService implements ClusteredService {
         // match#140: drop this session from per-session egress observability so a normally-closed
         // session can never freeze match_egress_session_last_offer_age_ms high (stale last-offer ms).
         egressSessionMetrics.removeSession(session.id());
+        egressStalls.remove(session.id());
         System.out.println("Client session closed: " + session.id() + " reason=" + closeReason
                 + " (total sessions=" + clientSessions.getAllSessions().size() + ")");   // match#25 diag: track session count
     }
@@ -2213,10 +2333,14 @@ public class AppClusteredService implements ClusteredService {
                 it.remove();
                 continue;
             }
+            if (session.isClosing()) {
+                continue;
+            }
             final long result = session.offer(keepWarmBuffer, 0, length);
             if (result > 0) {
                 it.remove();
                 epochHelloSentCount++;
+                egressStalls.accepted(session.id());
                 egressSessionMetrics.recordDelivered(session.id(), System.currentTimeMillis());
             }
         }
@@ -2247,10 +2371,17 @@ public class AppClusteredService implements ClusteredService {
             // accounting so a session that only ever sees failed heartbeats is still visible.
             // Transient BACK_PRESSURED/ADMIN_ACTION on a best-effort heartbeat is neither (matches
             // drainQueue's classification: those are the retry branch there, not a dark skip).
+            if (session.isClosing()) {
+                continue;
+            }
             final long result = session.offer(keepWarmBuffer, 0, length);
             if (result > 0) {
                 egressSessionMetrics.recordDelivered(session.id(), System.currentTimeMillis());
-            } else if (result != Publication.BACK_PRESSURED && result != Publication.ADMIN_ACTION) {
+                egressStalls.accepted(session.id());
+                continue;
+            }
+            egressStalls.refused(session.id());
+            if (result != Publication.BACK_PRESSURED && result != Publication.ADMIN_ACTION) {
                 recordEgressSkip(session.id(), result);
             }
         }
@@ -2533,6 +2664,8 @@ public class AppClusteredService implements ClusteredService {
             epochHelloPending.clear(); // Only the leader sends hellos
         }
         flushTimerScheduled = false;
+        egressStalls.clear();
+        egressStalledSessions = 0;
     }
 
     private void runRoleChangeProbe() {

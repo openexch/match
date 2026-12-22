@@ -59,7 +59,10 @@ public final class ArrayOrderBook {
 
     // ---- Price-level node pool (AA tree). Node ids: 1..capacity (0 = NIL). ----
     private final long[] nPrice;     // level price (BST key)
-    private final long[] nTotalQty;  // sum of remaining qty at this level
+    // The sum of remaining qty at this level is nTotalQty + nTotalCarry * 2^63 with 0 <= nTotalQty: exact for any
+    // set of orders, so removals never leave a wrong total behind.
+    private final long[] nTotalQty;
+    private final int[]  nTotalCarry;
     private final int[]  nLeft;      // left child node
     private final int[]  nRight;     // right child node
     private final int[]  nAA;        // AA level (NIL has level 0)
@@ -100,6 +103,7 @@ public final class ArrayOrderBook {
         // Node arrays sized capacity+1 so index 0 can be the NIL sentinel.
         this.nPrice = new long[capacity + 1];
         this.nTotalQty = new long[capacity + 1];
+        this.nTotalCarry = new int[capacity + 1];
         this.nLeft = new int[capacity + 1];
         this.nRight = new int[capacity + 1];
         this.nAA = new int[capacity + 1];
@@ -141,7 +145,7 @@ public final class ArrayOrderBook {
             sOrderId[i] = 0; sQty[i] = 0; sPrice[i] = 0; sNext[i] = 0; sPrev[i] = 0;
         }
         for (int i = 0; i <= capacity; i += 8) {
-            nPrice[i] = 0; nTotalQty[i] = 0; nLeft[i] = 0; nRight[i] = 0; nHead[i] = 0;
+            nPrice[i] = 0; nTotalQty[i] = 0; nTotalCarry[i] = 0; nLeft[i] = 0; nRight[i] = 0; nHead[i] = 0;
         }
     }
 
@@ -196,7 +200,7 @@ public final class ArrayOrderBook {
             nTail[node] = slot;
         }
         nCount[node]++;
-        nTotalQty[node] += quantity;
+        addToTotal(node, quantity);
 
         orderLocations.put(orderId, slot);
         version++;
@@ -260,7 +264,7 @@ public final class ArrayOrderBook {
         if (node == NIL) return false; // inconsistent; nothing to do
 
         unlinkSlot(node, slot);
-        nTotalQty[node] -= sQty[slot];
+        subtractFromTotal(node, sQty[slot]);
         nCount[node]--;
         orderLocations.remove(orderId);
         freeSlot(slot);
@@ -285,7 +289,7 @@ public final class ArrayOrderBook {
         int slot = nHead[node];
         long newQty = sQty[slot] - matchQty;
         sQty[slot] = newQty;
-        nTotalQty[node] -= matchQty;
+        subtractFromTotal(node, matchQty);
 
         boolean emptied = false;
         if (newQty <= 0) {
@@ -357,8 +361,21 @@ public final class ArrayOrderBook {
         return node == NIL ? 0 : nCount[node];
     }
 
+    /** The level's total quantity, {@code Long.MAX_VALUE} when its orders hold more than a long. */
     public long getTotalQuantity(int node) {
-        return node == NIL ? 0 : nTotalQty[node];
+        return node == NIL ? 0 : nTotalCarry[node] != 0 ? Long.MAX_VALUE : nTotalQty[node];
+    }
+
+    private void addToTotal(int node, long quantity) {
+        final long sum = nTotalQty[node] + quantity;
+        nTotalQty[node] = sum & Long.MAX_VALUE;
+        nTotalCarry[node] += (int) (sum >>> 63);
+    }
+
+    private void subtractFromTotal(int node, long quantity) {
+        final long difference = nTotalQty[node] - quantity;
+        nTotalQty[node] = difference & Long.MAX_VALUE;
+        nTotalCarry[node] -= (int) (difference >>> 63);
     }
 
     public long headOrderId(int node) {
@@ -526,6 +543,7 @@ public final class ArrayOrderBook {
     private void copyLevel(int dst, int src) {
         nPrice[dst] = nPrice[src];
         nTotalQty[dst] = nTotalQty[src];
+        nTotalCarry[dst] = nTotalCarry[src];
         nHead[dst] = nHead[src];
         nTail[dst] = nTail[src];
         nCount[dst] = nCount[src];
@@ -611,6 +629,7 @@ public final class ArrayOrderBook {
         int n = nFree[--nFreeTop];
         nPrice[n] = price;
         nTotalQty[n] = 0;
+        nTotalCarry[n] = 0;
         nLeft[n] = NIL;
         nRight[n] = NIL;
         nAA[n] = 1;

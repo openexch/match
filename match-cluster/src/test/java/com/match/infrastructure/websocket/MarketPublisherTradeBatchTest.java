@@ -144,6 +144,24 @@ public class MarketPublisherTradeBatchTest {
     }
 
     @Test
+    public void anAggregateAboveTheLargestLongReportsTheLargestLong() throws Exception {
+        MarketPublisher pub = new MarketPublisher(1, "BTC-USD", null);
+        TradesBatchCapturingBroadcaster bc = new TradesBatchCapturingBroadcaster();
+        pub.setBroadcaster(bc);
+
+        long price = FixedPoint.fromDouble(0.05);
+        for (int i = 1; i <= 3; i++) {
+            pub.onEvent(tradeEvent(i, price, Long.MAX_VALUE - 10, true), i, false);
+        }
+        pub.onShutdown();
+
+        List<DecodedTrade> entries = decodeTradesBatch(bc.tradesBatches.get(0));
+        assertEquals(1, entries.size());
+        assertEquals(3, entries.get(0).tradeCount);
+        assertEquals(Long.MAX_VALUE, entries.get(0).quantity);
+    }
+
+    @Test
     public void preV5DecoderGetsNullValTakerSide() throws Exception {
         // Mixed-version safety: a consumer that believes the stream is v4
         // (header rewritten, as an old peer would have encoded) must read

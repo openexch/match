@@ -33,7 +33,8 @@ import static org.junit.Assert.*;
 /**
  * The ME backup authenticates as REPLICA, and REPLICA may do BackupQuery
  * and nothing else. Three members plus an in-JVM {@link ClusterBackup} built by {@link ClusterBackupApp#backupContext}:
- * (a) no credential: no response, rejected at the authenticator; (b) FORWARDER: authenticated, BackupQuery denied;
+ * (a) no credential, then a REPLICA key id with
+ * another secret: no response, rejected at the authenticator; (b) FORWARDER: authenticated, BackupQuery denied;
  * (c) REPLICA: responses and live-log progress; (d) an ingress client holding the REPLICA key sends templates
  * 7, 8, 9, 10 at behaviour 2 (8 pre-config): every frame refused on every member.
  */
@@ -69,7 +70,7 @@ public class MeBackupAuthorityClusterTest {
         }
     }
 
-    /** A backup process in this JVM, wired as ClusterBackupApp wires it. */
+    /** A backup process in this JVM, wired as ClusterBackupApp wires it; null credentials send none at all. */
     private static final class Backup implements AutoCloseable {
         final Events events = new Events();
         final MediaDriver driver;
@@ -81,8 +82,11 @@ public class MeBackupAuthorityClusterTest {
             this(h, name, credentials, consensusPort, TimeUnit.SECONDS.toNanos(1));
         }
 
-        Backup(final MeClusterHarness h, final String name, final ClusterCredentials credentials, final int consensusPort,
+        Backup(final MeClusterHarness h, final String name, final ClusterCredentials given, final int consensusPort,
                final long intervalNs) {
+            // ClusterBackupApp builds nothing without a key, so the credential-less case is made on the wire below
+            final ClusterCredentials credentials = given == null
+                    ? TestAuth.credentialsOf(ClusterSessionClass.REPLICA) : given;
             dir = new File(h.root, "backup-" + name);
             IoUtil.delete(dir, true);
             final String aeronDir = new File(dir, "driver").getAbsolutePath();
@@ -113,6 +117,9 @@ public class MeBackupAuthorityClusterTest {
             // A query answered by a follower resets the backup (SourceType.LEADER) for the cool-down, 30 s by
             // default; 1 s keeps the test inside its windows without changing what is judged.
             ctx.clusterBackupCoolDownIntervalNs(TimeUnit.SECONDS.toNanos(1));
+            if (given == null) {
+                ctx.credentialsSupplier(new io.aeron.security.NullCredentialsSupplier());
+            }
             backup = ClusterBackup.launch(ctx.errorHandler(t -> System.out.println("[BACKUP] " + name + " error: " + t)));
         }
 
@@ -146,9 +153,8 @@ public class MeBackupAuthorityClusterTest {
     @Test
     public void onlyReplicaMayQueryBackupsAndReplicaSendsNoIngress() throws Exception {
         try (MeClusterHarness h = new MeClusterHarness(PORT_BASE, "backup-authority")) {
-            // Aeron gives every backup request session id -1; the kit authenticates a -1 session only when its
-            // request is alone in a window of the session timeout + 1 s. A short timeout keeps
-            // the phases of this test apart: each phase starts once the previous phase's requests aged out.
+            // A short session timeout keeps the phases of this test apart: each phase starts once the previous
+            // phase's requests aged out, so the counters it reads are its own.
             h.sessionTimeoutMs = 4_000;
             h.startAll();
             h.awaitLeader(null, 30_000);
@@ -165,6 +171,19 @@ public class MeBackupAuthorityClusterTest {
                         sum(h, m -> m.authRejected()) > rejected0);
 
                 MeClusterHarness.await(idle, () -> false, WINDOW_GAP_MS); // (a)'s requests age out
+                // the replica's key id and class with a secret the members do not hold
+                final long rejected1 = sum(h, m -> m.authRejected());
+                final long acceptedBefore = sum(h, m -> m.authAccepted());
+                final ClusterCredentials wrong = ClusterCredentials.fromSpec(
+                        TestAuth.credentialsOf(ClusterSessionClass.REPLICA).keyId() + ":REPLICA:" + "ab".repeat(32));
+                try (Backup wrongSecret = new Backup(h, "wrong-secret", wrong, 26_704)) {
+                    MeClusterHarness.await(idle, () -> false, 10_000);
+                    assertEquals("(a) a wrong secret got a backup response", 0, wrongSecret.events.responses.get());
+                }
+                assertTrue("(a) the wrong secret's query was rejected", sum(h, m -> m.authRejected()) > rejected1);
+                assertEquals("(a) the wrong secret was accepted", acceptedBefore, sum(h, m -> m.authAccepted()));
+
+                MeClusterHarness.await(idle, () -> false, WINDOW_GAP_MS); // the wrong secret's requests age out
                 // (b) FORWARDER: authenticated, BackupQuery denied by the class table
                 final long accepted0 = sum(h, m -> m.authAccepted());
                 final long denied0 = sum(h, m -> m.backupQueriesDenied());
@@ -181,8 +200,7 @@ public class MeBackupAuthorityClusterTest {
                                 && sum(h, m -> scraped(m, "match_auth_sessions_accepted_total")) > accepted0);
 
                 MeClusterHarness.await(idle, () -> false, WINDOW_GAP_MS); // (b)'s requests age out
-                // (c) REPLICA: the working backup, with authentication on. Its query interval exceeds the window, as
-                // the production interval (60 s) exceeds the production window (11 s).
+                // (c) REPLICA: the working backup, with authentication on. One query answers it.
                 try (Backup replica = new Backup(h, "replica", TestAuth.credentialsOf(ClusterSessionClass.REPLICA), 26_703,
                         TimeUnit.SECONDS.toNanos(30))) {
                     final boolean responded = MeClusterHarness.await(idle,

@@ -67,11 +67,14 @@ public class MeEpochHelloTest {
         }
     }
 
+    /** Egress (market data, the stream every session gets, which times the keep-warm) last flowed at {@code ms}. */
     private static void setLastEgressSendMs(final AppClusteredService s, final long ms) {
         try {
-            final Field f = AppClusteredService.class.getDeclaredField("lastEgressSendMs");
-            f.setAccessible(true);
-            f.setLong(s, ms);
+            for (String name : new String[] {"lastEgressSendMs", "lastBroadcastEgressMs"}) {
+                final Field f = AppClusteredService.class.getDeclaredField(name);
+                f.setAccessible(true);
+                f.setLong(s, ms);
+            }
         } catch (ReflectiveOperationException e) {
             throw new AssertionError(e);
         }
