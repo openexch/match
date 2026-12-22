@@ -25,14 +25,15 @@ import static org.junit.Assert.assertTrue;
 /**
  * S4 T5 (match): an incompatible member is a production process ({@code com.match.Main} through
  * {@link CompatLevelMain}) joining a three-member cluster whose other two members run in-process at level N
- * ({@code g1.1}). It stops itself with exit 78 and the R-A4 text, the cluster keeps serving, and no healthy member's
- * validator refused anything. Run with the process member on an EMBEDDED and on an EXTERNAL media driver.
+ * ({@code g1.1}). It stops itself with the R-A4 text, the cluster keeps serving, and no healthy member's
+ * validator refused anything. The exit is 78 when the member's own state holds the other version and 1 when another
+ * member sent it (the units restart it). Run with the process member on an EMBEDDED and on an EXTERNAL media driver.
  *
  * <ul>
  *   <li>N+2 with local state from this cluster: exit 78 at {@code checkBeforeLaunch}, naming the last seen level;
  *       restarted on N it rejoins (recovery).</li>
- *   <li>N+2 with an empty directory: it joins the election, meets the leader's version and exits 78.</li>
- *   <li>another generation ({@code g2.1}), empty directory: exit 78.</li>
+ *   <li>N+2 with an empty directory: it joins the election, meets the leader's version and exits 1.</li>
+ *   <li>another generation ({@code g2.1}), empty directory: exit 1.</li>
  *   <li>N+2 with state appointed leader of a forced election: exit 78 before it can canvass, no healthy member
  *       stopped. The same forced election with the member at N elects it (the kill window is real).</li>
  * </ul>
@@ -48,7 +49,7 @@ public class IncompatibleMemberProcessTest {
     /**
      * Negative controls ({@code -Ds4.control=}), the core's seam shape: {@code a} turns the pre-election check off in
      * the forced-election child (it wins and the assertion "no healthy member stopped" fails); {@code b} gives the
-     * empty-directory child Aeron's default validator (it joins and the assertion "exit == 78" fails).
+     * empty-directory child Aeron's default validator (it joins and the assertion "exit == 1" fails).
      */
     private static final String CONTROL = System.getProperty("s4.control", "");
 
@@ -56,6 +57,7 @@ public class IncompatibleMemberProcessTest {
     private static final MemberCompat N_PLUS_2 = MemberCompat.of(1, 3);
     private static final MemberCompat OTHER_GENERATION = MemberCompat.of(2, 1);
     private static final String FATAL_78 = "Match Engine node FATAL (exit 78): member version incompatible: this build is ";
+    private static final String FATAL_1 = "Match Engine node FATAL (exit 1): member version incompatible: this build is ";
 
     private final MemberProcess.Driver mode;
     private final AtomicInteger refusals = new AtomicInteger();
@@ -135,12 +137,23 @@ public class IncompatibleMemberProcessTest {
     }
 
     private static void assertExit78(final MemberProcess p, final String text) throws Exception {
+        assertExit(p, com.openexchange.cluster.EngineLifecycle.EXIT_CONFIG, text,
+                "install a compatible build, a restart cannot fix this");
+    }
+
+    private static void assertExit1(final MemberProcess p, final String text) throws Exception {
+        assertExit(p, com.openexchange.cluster.EngineLifecycle.EXIT_FATAL, text, "nothing was applied, this member"
+                + " restarts and checks again; if this repeats, install a compatible build");
+    }
+
+    private static void assertExit(final MemberProcess p, final int status, final String text, final String recovery)
+            throws Exception {
         final MemberProcess.Exit exit = p.awaitExit(60_000);
         final String log = p.log();
-        assertEquals("exit == 78: " + log, 78, exit.code());
+        assertEquals("exit == " + status + ": " + log, status, exit.code());
         assertTrue("the R-A4 line: " + log, log.contains(text));
         assertTrue("one line naming the recovery: " + log, log.contains(
-                "a cluster runs level N and N-1 of one generation; install a compatible build, a restart cannot fix this"));
+                "a cluster runs level N and N-1 of one generation; " + recovery));
     }
 
     @Test
@@ -171,7 +184,7 @@ public class IncompatibleMemberProcessTest {
     }
 
     @Test
-    public void aMemberTwoLevelsAheadWithAnEmptyDirectoryExits78AfterItMeetsTheLeader() throws Exception {
+    public void aMemberTwoLevelsAheadWithAnEmptyDirectoryExits1AfterItMeetsTheLeader() throws Exception {
         final MeClusterHarness h = harness(1, "t5-empty", -1);
         h.members[0].start();
         h.members[1].start();
@@ -179,21 +192,21 @@ public class IncompatibleMemberProcessTest {
         configureAndLoad(h, 2);
         final MemberProcess ahead = member(h, 2, N_PLUS_2,
                 "b".equals(CONTROL) ? List.of("-Dtest.member.compat.validator=aeron") : List.of());
-        assertExit78(ahead, FATAL_78 + N_PLUS_2 + " (build ");
-        assertTrue(ahead.log(), ahead.log().contains("the cluster's leader, log or snapshot is " + N));
+        assertExit1(ahead, FATAL_1 + N_PLUS_2 + " (build ");
+        assertTrue(ahead.log(), ahead.log().contains("another member sent " + N));
         assertKeepsServing(h);
     }
 
     @Test
-    public void aMemberOfAnotherGenerationExits78() throws Exception {
+    public void aMemberOfAnotherGenerationExits1() throws Exception {
         final MeClusterHarness h = harness(2, "t5-generation", -1);
         h.members[0].start();
         h.members[1].start();
         h.awaitLeader(null, 30_000);
         configureAndLoad(h, 2);
         final MemberProcess other = member(h, 2, OTHER_GENERATION, List.of());
-        assertExit78(other, FATAL_78 + OTHER_GENERATION + " (build ");
-        assertTrue(other.log(), other.log().contains("the cluster's leader, log or snapshot is " + N));
+        assertExit1(other, FATAL_1 + OTHER_GENERATION + " (build ");
+        assertTrue(other.log(), other.log().contains("another member sent " + N));
         assertKeepsServing(h);
     }
 

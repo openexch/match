@@ -44,8 +44,8 @@ public class AeronCluster {
     /**
      * Runs the node until it stops, then exits through the kit's {@link EngineLifecycle} (the same code
      * the core runs): a fatal fault or a failed start exits non-zero, SIGTERM closes within
-     * {@code ENGINE_SHUTDOWN_TIMEOUT_MS}, a cluster termination exits 0. Never returns normally while the node is
-     * running.
+     * {@code ENGINE_SHUTDOWN_TIMEOUT_MS}, a cluster termination exits 1 (the units restart it).
+     * Never returns normally while the node is running.
      */
     public AeronCluster() {
         // Every line of this process starts with its time (ISO-8601, UTC, milliseconds), whoever writes it: the
@@ -132,9 +132,10 @@ public class AeronCluster {
         // unbounded one.
         com.openexchange.cluster.OffBoxWatermark.checkBoot(clusterConfig.consensusModuleContext().clusterDir());
 
-        // S4: the member version. The validator's refusal stops this node with exit 78; before any Aeron
-        // component, a build more than one level from the last one this node saw (or of another generation)
-        // stops here, so it cannot canvass and win an election that would stop every older follower.
+        // S4: the member version. The validator's refusal stops this node: exit 78 for its own log or snapshot, exit
+        // 1 for what another member sends. Before any Aeron component, a build more than one level from the last one
+        // this node saw (or of another generation) stops here, so it cannot canvass and win an election that would
+        // stop every older follower.
         final com.openexchange.cluster.BuildInfo build = com.openexchange.cluster.BuildInfo.of(AeronCluster.class);
         clusterConfig.memberCompat(MatchMemberCompat.current(),
                 com.openexchange.cluster.MemberCompat.fatalOnRefusal(lifecycle, build));

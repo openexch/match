@@ -7,7 +7,8 @@ import com.openexchange.cluster.MemberCompat;
 /**
  * The matching engine's member version and capability manifest (S4). {@link #MEMBER_COMPAT} is the Aeron app version
  * every match member, and every process that replays the match log, carries; the kit's validator lets one generation
- * run levels N and N-1 together and stops any other member with exit 78.
+ * run levels N and N-1 together and stops any other member: exit 1 when
+ * another member sent the version, 78 when it is in the member's own log or snapshot.
  *
  * <p><b>When to bump.</b> The level rises by exactly one in every release whose {@link #manifest()} changes
  * ({@code MemberCompatManifestTest} fails with "capability manifest changed without a level bump" otherwise; commit

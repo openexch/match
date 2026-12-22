@@ -92,10 +92,11 @@ replay addresses of their clients and archive readers, and the backup host (its 
   stopped. Stopping the driver stops both.
 - Embedded: the driver runs inside the JVM; no driver unit.
 - `match-launch` sets `TRANSPORT_DRIVER_MODE` from the unit and refuses an env file that says otherwise.
-- `Restart=on-failure` with a backoff from 2 s to 60 s; exit 78 (a refused setting) is not restarted, exit 0 (the
-  cluster was terminated) is not restarted, 143 (SIGTERM) is a clean stop. Every other status is restarted: 1 (a fatal
-  fault), 2 (the same error over and over), 3 (a decided restart) and 4 (an error such as out of memory in one of the
-  member's agents).
+- `Restart=on-failure` with a backoff from 2 s to 60 s; exit 78 (a refused setting, or a member version this build
+  cannot run with in the member's own state) is not restarted, 0 and 143 (SIGTERM) are a clean stop. Every other
+  status is restarted: 1 (a fatal fault, another member that sent an incompatible version, or a cluster termination;
+  stop the unit to keep a member down), 2 (the same error over and over), 3 (a decided restart) and 4 (an error such as
+  out of memory in one of the member's agents).
 
 ## Memory and CPU
 

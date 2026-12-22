@@ -63,23 +63,51 @@ final class AgentExit implements ThreadFactory {
         }
     }
 
-    /** A thread for one agent of the member, watched to its end. */
+    /**
+     * A thread for one agent of the member, watched to its end. Call it on the thread that closes the agent later: the
+     * main thread for what it launches, the archive's conductor for its recorder and replayer.
+     */
     @Override
     public Thread newThread(final Runnable agent) {
+        final Thread owner = Thread.currentThread();
         return new Thread(() -> {
             try {
                 agent.run();
             } catch (final Error error) {
                 end(error); // it did not reach the error handler: reporting it failed too
             } finally {
-                // a runner that was closed no longer holds its thread
-                final boolean closed = agent instanceof AgentRunner runner && runner.thread() != Thread.currentThread();
+                final boolean closed = agent instanceof AgentRunner runner && closed(runner, owner);
                 if (!closed && !lifecycle.stopRequested()) {
                     lifecycle.fatal(EngineLifecycle.EXIT_FATAL,
                             "agent " + Thread.currentThread().getName() + " ended while the member runs");
                 }
             }
         });
+    }
+
+    /**
+     * Whether {@code owner} closed the runner of this thread, which is at its end. {@link AgentRunner#close} first
+     * stops the agent and then takes the thread from the runner, so an agent can be here between the two; but it
+     * returns only when this thread is gone. So the owner is in {@code close} now, or it did not close this runner.
+     * When it is there, the runner loses its thread next, unless the owner is closing another one and leaves it.
+     */
+    private static boolean closed(final AgentRunner runner, final Thread owner) {
+        while (runner.thread() == Thread.currentThread()) {
+            if (!closing(owner)) {
+                return runner.thread() != Thread.currentThread();
+            }
+            Thread.onSpinWait();
+        }
+        return true;
+    }
+
+    private static boolean closing(final Thread owner) {
+        for (final StackTraceElement frame : owner.getStackTrace()) {
+            if ("close".equals(frame.getMethodName()) && AgentRunner.class.getName().equals(frame.getClassName())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Halts the process; does not return. Call it on the thread the error was thrown on, whose name is the agent's. */
