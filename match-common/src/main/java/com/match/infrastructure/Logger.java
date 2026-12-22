@@ -70,6 +70,16 @@ public class Logger {
         }
     }
 
+    /**
+     * A WARN line that is printed at every level but OFF: a fault that is counted and must be seen in the log, but
+     * that is a warning and not an error. {@link #warn(String)} prints nothing at the default level.
+     */
+    public void alwaysWarn(String message) {
+        if (currentLevel != Level.OFF) {
+            print(Level.WARN, message);
+        }
+    }
+
     public void info(String format, Object... args) {
         if (currentLevel.priority <= Level.INFO.priority) {
             log(Level.INFO, String.format(format, args));

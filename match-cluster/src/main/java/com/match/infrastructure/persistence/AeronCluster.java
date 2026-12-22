@@ -222,6 +222,17 @@ public class AeronCluster {
         }
     }
 
+    /** The line of the member's {@code count}th Aeron error: at WARN when Aeron itself calls it a warning. */
+    static void logAeronError(final long count, final Throwable t) {
+        final String line = "Aeron error #" + count + ": " + ClientInputErrors.trace(t);
+        if (t instanceof io.aeron.exceptions.AeronException e
+                && e.category() == io.aeron.exceptions.AeronException.Category.WARN) {
+            log.alwaysWarn(line);
+        } else {
+            log.error(line);
+        }
+    }
+
     /** What every Aeron component of this member reports its errors to. */
     static ErrorHandler errorHandler(final EngineLifecycle lifecycle, final DriverMode driverMode,
                                      final AgentExit agentExit) {
@@ -235,8 +246,7 @@ public class AeronCluster {
             if (CLIENT_INPUT_ERRORS.onError(t)) {
                 return;
             }
-            AERON_ERROR_COUNT.incrementAndGet();
-            log.error("Aeron error #%d: %s", AERON_ERROR_COUNT.get(), ClientInputErrors.trace(t));
+            logAeronError(AERON_ERROR_COUNT.incrementAndGet(), t);
             // Hot-loop fail-fast (match#35): the signature is class + message —
             // exactly what stayed byte-identical across thousands of throws in the
             // replay-loop incidents. Any different error resets the streak.
