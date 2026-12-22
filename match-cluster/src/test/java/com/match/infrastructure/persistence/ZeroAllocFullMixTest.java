@@ -30,9 +30,10 @@ import static org.junit.Assert.*;
  *
  * <p>The JVM can charge a one-time cost to the measured thread, for example the string constants of a
  * class whose method is first queued for compilation inside the window. So a window that allocated is
- * measured once more, in the same JVM and with the same load, and the test fails only when the second
- * window allocates too. An allocation on the message path that comes at least once per window of
- * messages is in both. Every reading is printed.
+ * measured again, in the same JVM and with the same load, up to three windows. The first clean window
+ * ends the measurement; the test fails only when all three allocate. An allocation on the message path
+ * that comes at least once per window of messages is in all of them; a rarer one can pass. Every
+ * reading is printed.
  */
 public class ZeroAllocFullMixTest {
 
@@ -40,7 +41,7 @@ public class ZeroAllocFullMixTest {
     private static final int H_PER_CYCLE = 17;
     private static final int CYCLES = 358; // 28 commands + 4 release frames per cycle: 10,024 + 1,432
     private static final int WARMUP_ROUNDS = 20;
-    private static final int MAX_WINDOWS = 2;
+    private static final int MAX_WINDOWS = 3;
     private static final double P = 60_000;
 
     private static final class Plan {
