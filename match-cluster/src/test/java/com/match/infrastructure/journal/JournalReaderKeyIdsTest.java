@@ -41,4 +41,25 @@ public class JournalReaderKeyIdsTest {
     public void namedGatewayKeysAreAccepted() {
         assertArrayEquals(new int[] {1, 3}, SettlementJournalRuntime.readerKeyIds("1, 3", KEYS));
     }
+
+    @Test
+    public void bridgeKeyIdsAreReaderKeyIdsNamedOnce() {
+        final int[] readers = {1, 3};
+        assertArrayEquals(new int[] {3}, SettlementJournalRuntime.bridgeKeyIds(" 3", readers));
+        assertArrayEquals(new int[] {3, 1}, SettlementJournalRuntime.bridgeKeyIds("3,1", readers));
+        final String[][] refused = {
+            {null, "SETTLEMENT_JOURNAL_BRIDGE_KEY_IDS is required"},
+            {" ", "SETTLEMENT_JOURNAL_BRIDGE_KEY_IDS is required"},
+            {"1,", "SETTLEMENT_JOURNAL_BRIDGE_KEY_IDS entry 2 ('') is not a key id"},
+            {"1,x", "SETTLEMENT_JOURNAL_BRIDGE_KEY_IDS entry 2 ('x') is not a key id"},
+            {"1,7", "SETTLEMENT_JOURNAL_BRIDGE_KEY_IDS names key id 7, which is not in"
+                    + " SETTLEMENT_JOURNAL_READER_KEY_IDS"},
+            {"1,3,1", "SETTLEMENT_JOURNAL_BRIDGE_KEY_IDS names key id 1 twice"},
+        };
+        for (final String[] row : refused) {
+            final String message = assertThrows(String.valueOf(row[0]), ClusterConfig.SettingRefusedException.class,
+                    () -> SettlementJournalRuntime.bridgeKeyIds(row[0], readers)).getMessage();
+            assertEquals(row[1], message.substring(0, Math.min(message.length(), row[1].length())));
+        }
+    }
 }

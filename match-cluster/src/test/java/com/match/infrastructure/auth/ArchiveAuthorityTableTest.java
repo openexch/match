@@ -118,7 +118,8 @@ public class ArchiveAuthorityTableTest {
         assertTrue(decoders.containsKey("PurgeRecordingRequestDecoder"));
         final Set<String> all = new TreeSet<>(decoders.keySet());
 
-        final ArchiveAuthority journal = ArchiveAuthority.journal(TestAuth.keyTable(), TestAuth.JOURNAL_READERS);
+        final ArchiveAuthority journal = ArchiveAuthority.journal(TestAuth.keyTable(), TestAuth.JOURNAL_READERS,
+                TestAuth.JOURNAL_BRIDGES);
         final ArchiveAuthority member = ArchiveAuthority.member(TestAuth.keyTable());
 
         // the principals each archive mints for its sessions (none when the gate rejects the credential)
@@ -176,7 +177,8 @@ public class ArchiveAuthorityTableTest {
     /** {@code /metrics}: one series per archive and counter, labelled {@code archive="member"|"journal"}. */
     @Test
     public void theCountersRenderOneSeriesPerArchive() {
-        final ArchiveAuthority journal = ArchiveAuthority.journal(TestAuth.keyTable(), TestAuth.JOURNAL_READERS);
+        final ArchiveAuthority journal = ArchiveAuthority.journal(TestAuth.keyTable(), TestAuth.JOURNAL_READERS,
+                TestAuth.JOURNAL_BRIDGES);
         final ArchiveAuthority member = ArchiveAuthority.member(TestAuth.keyTable());
         principalOf(member, member.ownerCredentials().encodedCredentials());
         principalOf(member, new byte[0]);
@@ -193,7 +195,9 @@ public class ArchiveAuthorityTableTest {
         assertTrue(body, body.contains("\nmatch_archive_auth_rejected_sessions_total{archive=\"journal\"} 1\n"));
         assertTrue(body, body.contains("\nmatch_archive_auth_denied_requests_total{archive=\"member\"} 1\n"));
         assertTrue(body, body.contains("\nmatch_archive_auth_reader_sessions_total{archive=\"journal\"} 0\n"));
-        assertEquals("one HELP and TYPE per name", 4, body.lines().filter(l -> l.startsWith("# TYPE ")).count());
+        assertTrue(body, body.contains("\nmatch_archive_replays_refused_total{archive=\"journal\"} 0\n"));
+        assertFalse(body, body.contains("match_archive_replays_refused_total{archive=\"member\"}"));
+        assertEquals("one HELP and TYPE per name", 5, body.lines().filter(l -> l.startsWith("# TYPE ")).count());
         assertFalse(ArchiveAuthority.renderMetrics(member, null).contains("archive=\"journal\""));
         assertEquals("", ArchiveAuthority.renderMetrics(null, null));
     }

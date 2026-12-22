@@ -368,6 +368,8 @@ public class MeJournalHoleAfterSnapshotDrillTest {
         env.put("SETTLEMENT_JOURNAL_DIR", root.resolve("journal" + node).toString());
         env.put("SETTLEMENT_JOURNAL_READER_KEY_IDS",
                 com.match.infrastructure.persistence.TestAuth.JOURNAL_READER_KEY_IDS);
+        env.put("SETTLEMENT_JOURNAL_BRIDGE_KEY_IDS",
+                com.match.infrastructure.persistence.TestAuth.JOURNAL_BRIDGE_KEY_IDS);
         env.put("TRANSPORT_IDLE_MODE", "backoff");
         env.put("TRANSPORT_DRIVER_THREADING", "shared");
         env.put("TRANSPORT_LOG_TERM_LENGTH", "16m");

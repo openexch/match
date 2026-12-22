@@ -654,6 +654,22 @@ public final class ClusterConfig
     }
 
     /**
+     * The threads of every agent the contexts launch.
+     *
+     * @param agentThreads makes them.
+     */
+    public void agentThreads(final java.util.concurrent.ThreadFactory agentThreads)
+    {
+        this.mediaDriverContext.conductorThreadFactory(agentThreads).senderThreadFactory(agentThreads)
+                .receiverThreadFactory(agentThreads).sharedThreadFactory(agentThreads)
+                .sharedNetworkThreadFactory(agentThreads).nativeResourceAgentThreadFactory(agentThreads);
+        this.archiveContext.threadFactory(agentThreads).recorderThreadFactory(agentThreads)
+                .replayerThreadFactory(agentThreads);
+        this.consensusModuleContext.threadFactory(agentThreads);
+        this.clusteredServiceContexts.forEach((ctx) -> ctx.threadFactory(agentThreads));
+    }
+
+    /**
      * Set the same idle strategy supplier for all contexts: media driver threads (embedded
      * mode only; an external driver reads its own driver.properties), consensus module and
      * every service container. Each agent gets its own instance from the supplier.

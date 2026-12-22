@@ -6,6 +6,7 @@ import com.openexchange.cluster.auth.ClassAuthorisationService;
 import com.openexchange.cluster.auth.ClusterAuthenticator;
 import com.openexchange.cluster.auth.ClusterCredentials;
 import com.openexchange.cluster.auth.ClusterSessionClass;
+import io.aeron.Counter;
 import io.aeron.archive.Archive;
 import io.aeron.archive.codecs.ArchiveIdRequestDecoder;
 import io.aeron.archive.codecs.BoundedReplayRequestDecoder;
@@ -61,7 +62,12 @@ import java.util.concurrent.atomic.AtomicLong;
  *       of a peer's member archive: they present the member's {@code ME_AUTH_CREDENTIAL}.</li>
  * </ul>
  *
- * Any other credential, and a session presenting none, is rejected at connect. Allocation-light; the authenticator
+ * On the journal archive the bridge's keys ({@code SETTLEMENT_JOURNAL_BRIDGE_KEY_IDS}) have replay slots of their own:
+ * a replay request of any other reader is refused with {@code UNAUTHORISED_ACTION}, and counted apart, once the other
+ * readers' share is taken ({@link ReplaySlots}). The archive's answer leaves the reader's session open; the readers
+ * back off and ask again.
+ *
+ * <p>Any other credential, and a session presenting none, is rejected at connect. Allocation-light; the authenticator
  * runs on the archive conductor thread, the counters may be read from any thread.
  */
 public final class ArchiveAuthority {
@@ -113,15 +119,21 @@ public final class ArchiveAuthority {
     private final int[] readerKeyIds;
     /** The principals those keys mint (the authorisation side of the same narrowing), or null. */
     private final byte[][] readerPrincipals;
+    /** The principals of the settlement bridge's keys, or null on an archive without a replay reserve. */
+    private final byte[][] bridgePrincipals;
+    private final ReplaySlots replaySlots = new ReplaySlots();
+    /** The context this authority is installed on: it holds the archive's count of running replays. */
+    private volatile Archive.Context installedOn;
     private final Gate gate = new Gate();
     private final Rows rows = new Rows();
 
     private final AtomicLong ownerSessions = new AtomicLong();
     private final AtomicLong granted = new AtomicLong();
     private final AtomicLong denied = new AtomicLong();
+    private final AtomicLong replaysRefused = new AtomicLong();
 
     private ArchiveAuthority(final String name, final AuthKeyTable keys, final ClusterSessionClass readerClass,
-                             final int[] readerKeyIds) {
+                             final int[] readerKeyIds, final int[] bridgeKeyIds) {
         if (keys == null) {
             throw new IllegalArgumentException("a key table is required (an empty one rejects every reader)");
         }
@@ -140,6 +152,17 @@ public final class ArchiveAuthority {
             this.readerKeyIds = null;
             this.readerPrincipals = null;
         }
+        if (bridgeKeyIds != null) {
+            this.bridgePrincipals = new byte[bridgeKeyIds.length][];
+            for (int i = 0; i < bridgeKeyIds.length; i++) {
+                if (!contains(readerKeyIds, bridgeKeyIds[i])) {
+                    throw new IllegalArgumentException("bridge key id " + bridgeKeyIds[i] + " is not a reader key id");
+                }
+                bridgePrincipals[i] = keys.principalOf(bridgeKeyIds[i]).encode();
+            }
+        } else {
+            this.bridgePrincipals = null;
+        }
         this.name = name;
         final byte[] secret = new byte[32];
         new SecureRandom().nextBytes(secret);
@@ -156,25 +179,34 @@ public final class ArchiveAuthority {
 
     /**
      * The settlement journal archive: owner, and the {@link #JOURNAL_READER} keys {@code readerKeyIds} (any other
-     * key of that class is rejected at connect). No uncredentialed session.
+     * key of that class is rejected at connect). No uncredentialed session. The {@code bridgeKeyIds} among them have
+     * replay slots no other reader can take.
      *
-     * @throws IllegalArgumentException when {@code readerKeyIds} is empty or names a key that is not a
-     *                                  {@link #JOURNAL_READER} key of {@code keys}
+     * @throws IllegalArgumentException when either list is empty, {@code readerKeyIds} names a key that is not a
+     *                                  {@link #JOURNAL_READER} key of {@code keys}, or {@code bridgeKeyIds} one that
+     *                                  is not in {@code readerKeyIds}
      */
-    public static ArchiveAuthority journal(final AuthKeyTable keys, final int[] readerKeyIds) {
+    public static ArchiveAuthority journal(final AuthKeyTable keys, final int[] readerKeyIds,
+                                           final int[] bridgeKeyIds) {
         if (readerKeyIds == null || readerKeyIds.length == 0) {
             throw new IllegalArgumentException("the journal archive needs at least one reader key id");
         }
-        return new ArchiveAuthority("settlement journal archive", keys, JOURNAL_READER, readerKeyIds);
+        if (bridgeKeyIds == null || bridgeKeyIds.length == 0) {
+            throw new IllegalArgumentException("the journal archive needs at least one bridge key id");
+        }
+        return new ArchiveAuthority("settlement journal archive", keys, JOURNAL_READER, readerKeyIds, bridgeKeyIds);
     }
 
     /** A member's cluster archive: owner and {@link #MEMBER_ARCHIVE_READER} readers. No uncredentialed session. */
     public static ArchiveAuthority member(final AuthKeyTable keys) {
-        return new ArchiveAuthority("member archive", keys, MEMBER_ARCHIVE_READER, null);
+        return new ArchiveAuthority("member archive", keys, MEMBER_ARCHIVE_READER, null, null);
     }
 
     /** The setting naming the key ids that may read the settlement journal archive. */
     public static final String JOURNAL_READER_KEY_IDS_ENV = "SETTLEMENT_JOURNAL_READER_KEY_IDS";
+
+    /** The setting naming which of the journal readers' key ids are the settlement bridge's. */
+    public static final String JOURNAL_BRIDGE_KEY_IDS_ENV = "SETTLEMENT_JOURNAL_BRIDGE_KEY_IDS";
 
     /**
      * Parse {@code SETTLEMENT_JOURNAL_READER_KEY_IDS}: a comma list of key ids, each a {@link #JOURNAL_READER} key
@@ -184,10 +216,52 @@ public final class ArchiveAuthority {
      *                                  is not in the table or not of class {@link #JOURNAL_READER}
      */
     public static int[] journalReaderKeyIds(final String value, final AuthKeyTable keys) {
+        final int[] ids = keyIds(JOURNAL_READER_KEY_IDS_ENV, value, "the comma list of the " + JOURNAL_READER
+                + " key ids of ME_AUTH_KEYS that may read the journal archive");
+        for (final int id : ids) {
+            final com.openexchange.cluster.auth.ClusterPrincipal principal = keys.principalOf(id);
+            if (principal == null) {
+                throw new IllegalArgumentException(JOURNAL_READER_KEY_IDS_ENV + " names key id " + id
+                        + ", which is not in ME_AUTH_KEYS");
+            }
+            if (principal.sessionClass() != JOURNAL_READER) {
+                throw new IllegalArgumentException(JOURNAL_READER_KEY_IDS_ENV + " names key id " + id
+                        + " of class " + principal.sessionClass() + "; a journal reader key is of class "
+                        + JOURNAL_READER);
+            }
+        }
+        return ids;
+    }
+
+    /**
+     * Parse {@code SETTLEMENT_JOURNAL_BRIDGE_KEY_IDS}: a comma list of the key ids of {@code readerKeyIds} that the
+     * settlement bridges present. No default.
+     *
+     * @throws IllegalArgumentException naming the setting when it is unset, blank, malformed, names a key twice or
+     *                                  one that is not in {@code readerKeyIds}
+     */
+    public static int[] journalBridgeKeyIds(final String value, final int[] readerKeyIds) {
+        final int[] ids = keyIds(JOURNAL_BRIDGE_KEY_IDS_ENV, value, "the comma list of the key ids of "
+                + JOURNAL_READER_KEY_IDS_ENV + " that the settlement bridges present");
+        for (int i = 0; i < ids.length; i++) {
+            if (!contains(readerKeyIds, ids[i])) {
+                throw new IllegalArgumentException(JOURNAL_BRIDGE_KEY_IDS_ENV + " names key id " + ids[i]
+                        + ", which is not in " + JOURNAL_READER_KEY_IDS_ENV);
+            }
+            for (int j = 0; j < i; j++) {
+                if (ids[j] == ids[i]) {
+                    throw new IllegalArgumentException(JOURNAL_BRIDGE_KEY_IDS_ENV + " names key id " + ids[i]
+                            + " twice");
+                }
+            }
+        }
+        return ids;
+    }
+
+    private static int[] keyIds(final String setting, final String value, final String what) {
         if (value == null || value.isBlank()) {
-            throw new IllegalArgumentException(JOURNAL_READER_KEY_IDS_ENV + " is required when the settlement journal"
-                    + " is enabled (no default): the comma list of the " + JOURNAL_READER
-                    + " key ids of ME_AUTH_KEYS that may read the journal archive");
+            throw new IllegalArgumentException(setting + " is required when the settlement journal is enabled"
+                    + " (no default): " + what);
         }
         final String[] parts = value.split(",", -1);
         final int[] ids = new int[parts.length];
@@ -196,25 +270,22 @@ public final class ArchiveAuthority {
             try {
                 ids[i] = Integer.parseInt(p);
             } catch (final NumberFormatException e) {
-                throw new IllegalArgumentException(JOURNAL_READER_KEY_IDS_ENV + " entry " + (i + 1) + " ('" + p
+                throw new IllegalArgumentException(setting + " entry " + (i + 1) + " ('" + p
                         + "') is not a key id; expected a comma list of decimal key ids");
-            }
-            final com.openexchange.cluster.auth.ClusterPrincipal principal = keys.principalOf(ids[i]);
-            if (principal == null) {
-                throw new IllegalArgumentException(JOURNAL_READER_KEY_IDS_ENV + " names key id " + ids[i]
-                        + ", which is not in ME_AUTH_KEYS");
-            }
-            if (principal.sessionClass() != JOURNAL_READER) {
-                throw new IllegalArgumentException(JOURNAL_READER_KEY_IDS_ENV + " names key id " + ids[i]
-                        + " of class " + principal.sessionClass() + "; a journal reader key is of class "
-                        + JOURNAL_READER);
             }
         }
         return ids;
     }
 
-    /** Install the authenticator and the authorisation service on {@code ctx}; returns it. */
+    /**
+     * Install the authenticator and the authorisation service on {@code ctx}, and the replay maximum the reserve is
+     * counted from where this archive has one; returns it.
+     */
     public Archive.Context install(final Archive.Context ctx) {
+        if (bridgePrincipals != null) {
+            ctx.maxConcurrentReplays(ReplaySlots.MAX_REPLAYS);
+            installedOn = ctx;
+        }
         return ctx.authenticatorSupplier(() -> gate).authorisationServiceSupplier(() -> rows);
     }
 
@@ -264,6 +335,11 @@ public final class ArchiveAuthority {
         return denied.get();
     }
 
+    /** Replay requests refused because only the bridge's replay slots were left. */
+    public long replaysRefusedCount() {
+        return replaysRefused.get();
+    }
+
     /** The archive label of the member's cluster archive on {@code /metrics}. */
     public static final String MEMBER_ARCHIVE_LABEL = "member";
     /** The archive label of the settlement journal archive on {@code /metrics}. */
@@ -292,12 +368,19 @@ public final class ArchiveAuthority {
         series(out, "match_archive_auth_denied_requests_total",
                 "Archive requests refused with UNAUTHORISED_ACTION (a mutation or a stop of a replay from a reader)",
                 member, journal, ArchiveAuthority::deniedCount);
+        series(out, "match_archive_replays_refused_total",
+                "Replay requests of readers other than the settlement bridge, refused because only the bridge's replay"
+                        + " slots were left (the reader asks again)",
+                null, journal, ArchiveAuthority::replaysRefusedCount);
         return out.toString();
     }
 
     private static void series(final StringBuilder out, final String name, final String help,
                                final ArchiveAuthority member, final ArchiveAuthority journal,
                                final java.util.function.ToLongFunction<ArchiveAuthority> value) {
+        if (member == null && journal == null) {
+            return;
+        }
         out.append("# HELP ").append(name).append(' ').append(help).append('\n');
         out.append("# TYPE ").append(name).append(" counter\n");
         if (member != null) {
@@ -384,16 +467,38 @@ public final class ArchiveAuthority {
                 ok = true;
             } else {
                 ok = readRows.isAuthorised(protocolId, actionId, type, encodedPrincipal)
-                        && (readerPrincipals == null || isReaderPrincipal(encodedPrincipal));
+                        && (readerPrincipals == null || contains(readerPrincipals, encodedPrincipal));
+            }
+            if (ok && bridgePrincipals != null && isReplay(actionId) && !replaySlotFor(encodedPrincipal)) {
+                replaysRefused.incrementAndGet();
+                return false;
             }
             (ok ? granted : denied).incrementAndGet();
             return ok;
         }
     }
 
-    private boolean isReaderPrincipal(final byte[] encodedPrincipal) {
-        for (final byte[] p : readerPrincipals) {
-            if (Arrays.equals(p, encodedPrincipal)) {
+    private static boolean isReplay(final int actionId) {
+        return actionId == ReplayRequestDecoder.TEMPLATE_ID || actionId == BoundedReplayRequestDecoder.TEMPLATE_ID;
+    }
+
+    /** Whether a replay request of {@code principal}, authorised otherwise, may take a slot now; counts it if so. */
+    private boolean replaySlotFor(final byte[] principal) {
+        final long nowNs = System.nanoTime();
+        final Archive.Context ctx = installedOn;
+        final Counter running = ctx == null ? null : ctx.replaySessionCounter();
+        final long taken = running == null ? ReplaySlots.MAX_REPLAYS : replaySlots.taken(running.get(), nowNs);
+        if (taken >= ReplaySlots.OTHER_READERS_LIMIT && !contains(bridgePrincipals, principal)
+                && !Arrays.equals(principal, OWNER_PRINCIPAL)) {
+            return false;
+        }
+        replaySlots.granted(nowNs);
+        return true;
+    }
+
+    private static boolean contains(final byte[][] principals, final byte[] principal) {
+        for (final byte[] p : principals) {
+            if (Arrays.equals(p, principal)) {
                 return true;
             }
         }

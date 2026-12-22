@@ -1453,7 +1453,20 @@ public class AppClusteredService implements ClusteredService {
                     .counter("match_ingress_unauthorized_total",
                             "Ingress frames refused by the session-class rows: no mutation, journal, journalSeq or egress",
                             sbeDemuxer::unauthorizedRejectCount)
-                    .counter("match_aeron_errors_total", "Aeron error handler invocations", AeronCluster.AERON_ERROR_COUNT::get)
+                    .counter("match_aeron_errors_total",
+                            "Aeron error handler invocations, without what clients sent and the member refused or could not read",
+                            AeronCluster.AERON_ERROR_COUNT::get)
+                    .counter("match_archive_refused_requests_total",
+                            "Requests this member's archives refused and reported: not authorised, on another"
+                                    + " connection's session, or on no session; and the control sessions they ended",
+                            () -> AeronCluster.CLIENT_INPUT_ERRORS.count(ClientInputErrors.Kind.REFUSED_REQUEST))
+                    .counter("match_malformed_client_frames_total",
+                            "Frames of remote clients this member could not read (archive control, cluster ingress,"
+                                    + " consensus), and connect requests with an invalid response channel",
+                            () -> AeronCluster.CLIENT_INPUT_ERRORS.count(ClientInputErrors.Kind.MALFORMED_FRAME))
+                    .counter("match_driver_refused_channels_total",
+                            "Channels this member's media driver refused and streams a receiver refused (embedded driver)",
+                            () -> AeronCluster.CLIENT_INPUT_ERRORS.count(ClientInputErrors.Kind.REFUSED_CHANNEL))
                     // Durability, scrapeable. These four are the whole answer to "is this cluster still writing restore
                     // points and still reclaiming disk" — the question that went
                     // unanswered for sixteen hours on 2026-07-25.
