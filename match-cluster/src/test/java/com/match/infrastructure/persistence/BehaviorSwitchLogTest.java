@@ -208,6 +208,31 @@ public class BehaviorSwitchLogTest {
         s.onTerminate(cluster);
     }
 
+    /** Before a genesis the next build writes the lowest wire, as this build does; a genesis at behaviour 3 moves it. */
+    @Test
+    public void beforeAGenesisTheServicesOwnFramesCarryTheLowestWire() {
+        final AppClusteredService s = AppClusteredService.withEngine(NextBuild.engine());
+        s.failFast = () -> { throw new AssertionError("failFast"); };
+        final MeStubCluster cluster = new MeStubCluster();
+        s.onStart(cluster, null);
+        s.onRoleChange(cluster.role);
+        s.onNewLeadershipTermEvent(1, cluster.nextPosition(), cluster.time, 0, 0, 7, TimeUnit.MICROSECONDS,
+                NextBuild.leader(NextBuild.LEVEL).appVersion());
+        final JournalHeadRequestTest.Client forwarder = new JournalHeadRequestTest.Client(31);
+        cluster.sessions.add(forwarder);
+        s.onSessionOpen(forwarder, cluster.time);
+        assertEquals("heartbeat, open orders and journal head", java.util.Set.of(14), ownFrames(s, cluster, forwarder));
+
+        send(s, cluster, TestAuth.session(5, com.openexchange.cluster.auth.ClusterSessionClass.ADMIN),
+                engineConfig(1, 3, G, 15, 1_000));
+        assertEquals(3L, engineOf(s).meIdentity().behaviorVersion());
+        final JournalHeadRequestTest.Client later = new JournalHeadRequestTest.Client(32);
+        cluster.sessions.add(later);
+        s.onSessionOpen(later, cluster.time);
+        assertEquals(java.util.Set.of(15), ownFrames(s, cluster, later));
+        s.onTerminate(cluster);
+    }
+
     private static void send(final AppClusteredService s, final MeStubCluster cluster,
                              final io.aeron.cluster.service.ClientSession session, final byte[] frame) {
         s.onSessionMessage(session, cluster.time, new UnsafeBuffer(frame), 0, frame.length,

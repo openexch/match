@@ -2,8 +2,8 @@
 package com.match.application.engine;
 
 /**
- * The versions a member writes now: the row of the recorded behaviour in its {@link BehaviorVersions}, the newest row
- * before a config is recorded. Egress and journal ask once per frame, so a frame has one version. Safe from any thread;
+ * The versions a member writes now: the row of the recorded behaviour in its {@link BehaviorVersions}, the first row,
+ * which every build of the member generation has, before a config is recorded. Egress and journal ask once per frame, so a frame has one version. Safe from any thread;
  * allocates nothing.
  *
  * <p>Market data and settlement egress are encoded off the service thread: an event published just before a switch can

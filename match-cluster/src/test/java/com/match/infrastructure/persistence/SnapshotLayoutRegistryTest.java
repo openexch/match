@@ -3,6 +3,7 @@ package com.match.infrastructure.persistence;
 
 import com.match.application.engine.Engine;
 import com.match.application.engine.EngineConfigStateMachine;
+import com.match.application.engine.NextBuild;
 import com.match.infrastructure.persistence.BehaviourTwoLog.Replica;
 import com.match.infrastructure.persistence.DurableLedgerV2Test.Run;
 import com.openexchange.cluster.SnapshotLayouts;
@@ -30,6 +31,7 @@ import static com.match.infrastructure.persistence.DurableLedgerV2Test.create;
 import static com.match.infrastructure.persistence.DurableLedgerV2Test.order;
 import static com.match.infrastructure.persistence.DurableLedgerV2Test.releaseFrame;
 import static com.match.infrastructure.persistence.DurableLedgerV2Test.upTo;
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertThrows;
@@ -349,7 +351,7 @@ public class SnapshotLayoutRegistryTest {
         }
         assertEquals("behaviour 2 only", 1, supported);
         assertTrue("behaviour 1 is retired", !com.match.application.engine.BehaviorVersions.PRODUCTION.supports(1));
-        // before the genesis the image is the current layout's
+        // before the genesis the image is in the first behaviour's layout
         assertEquals(6, SnapshotCodec.layoutFor(SnapshotCodec.LAYOUTS, Engine.deferredUntilConfig()).version());
     }
 
@@ -478,5 +480,19 @@ public class SnapshotLayoutRegistryTest {
         } catch (final NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    /** Before the genesis a build with a newer current layout writes what this build writes, and each reads the other. */
+    @Test
+    public void anImageBeforeTheGenesisIsTheSameOnBothBuilds() {
+        final Engine older = NextBuild.inTermOf(Engine.deferredUntilConfig(), 64L, 0);
+        final Engine newer = NextBuild.inTermOf(NextBuild.engine(), 64L, 0);
+        final byte[] image = image(SnapshotCodec.LAYOUTS, older);
+        assertArrayEquals(image, image(NEXT_BUILD, newer));
+        final Engine back = NextBuild.engine();
+        SnapshotCodec.deserialize(NEXT_BUILD, new UnsafeBuffer(image), 0, image.length, back);
+        assertTrue(back.isVirgin());
+        assertEquals(64L, back.termPosition());
+        assertArrayEquals(image, image(NEXT_BUILD, back));
     }
 }

@@ -32,8 +32,10 @@ public class BehaviorVersionsTest {
     }
 
     @Test
-    public void theRowOfTheRecordedBehaviourDecidesAndTheNewestBeforeAConfig() {
-        assertEquals(15, NextBuild.TABLE.row(0).orderWire());
+    public void theRowOfTheRecordedBehaviourDecidesAndTheFirstBeforeAConfig() {
+        assertEquals(BehaviorVersions.PRODUCTION.row(0), NextBuild.TABLE.row(0));
+        assertEquals(14, NextBuild.TABLE.row(0).orderWire());
+        assertEquals(2, NextBuild.TABLE.row(0).meJournal());
         assertEquals(14, NextBuild.TABLE.row(2).orderWire());
         assertEquals(2, NextBuild.TABLE.row(2).meJournal());
         assertEquals(15, NextBuild.TABLE.row(3).orderWire());

@@ -92,7 +92,8 @@ import java.util.Arrays;
  *
  * <p><b>Layouts.</b> The envelope version names the image's layout. {@link #LAYOUTS} is the set this build
  * carries; it refuses every other version by name. The layout it WRITES is the one the recorded behaviour version
- * maps to (the current layout before the genesis), never a property of the jar, so members running different builds
+ * maps to (before the genesis: the first behaviour of the table, which every build of the member generation has),
+ * never a property of the jar, so members running different builds
  * at one log position write identical bytes. An image whose envelope version is not the one its own recorded
  * behaviour writes is refused.</p>
  *
@@ -197,10 +198,13 @@ public final class SnapshotCodec {
     private SnapshotCodec() {
     }
 
-    /** The layout an engine's image is written in: its recorded behaviour's, the current one before the genesis. */
+    /**
+     * The layout an engine's image is written in: its recorded behaviour's. Before the genesis the one of the first
+     * behaviour in the table, never the build's current one: a later build may have a newer current layout.
+     */
     static SnapshotLayouts.Layout<Layout> layoutFor(final SnapshotLayouts<Layout> layouts, final Engine engine) {
         final com.match.application.engine.EngineConfigState config = engine.getEngineConfig();
-        return config == null ? layouts.current() : layouts.writtenBy(config.behaviorVersion);
+        return layouts.writtenBy(config == null ? engine.behaviors().first().behavior() : config.behaviorVersion);
     }
 
     /**
@@ -287,7 +291,7 @@ public final class SnapshotCodec {
 
     /**
      * {@link #serialize(Engine, java.util.concurrent.TimeUnit, MutableDirectBuffer)} against a given set of layouts: the layout written is
-     * the one the engine's recorded behaviour version maps to (the current one before the genesis).
+     * the one the engine's recorded behaviour version maps to (the first behaviour's before the genesis).
      */
     public static int serialize(SnapshotLayouts<Layout> layouts, Engine engine,
                                 java.util.concurrent.TimeUnit clusterTimeUnit, MutableDirectBuffer dst) {
@@ -504,7 +508,7 @@ public final class SnapshotCodec {
         if (carried != layoutFor(layouts, engine)) {
             throw new IllegalStateException("matching snapshot layout v" + carried.version() + " does not belong to "
                     + (engine.getEngineConfig() == null ? "an image before the genesis, which is written in v"
-                    + layouts.current().version() : "behaviour " + engine.getEngineConfig().behaviorVersion
+                    + layoutFor(layouts, engine).version() : "behaviour " + engine.getEngineConfig().behaviorVersion
                     + ", which writes v" + layoutFor(layouts, engine).version()));
         }
         return decoded;

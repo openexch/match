@@ -70,6 +70,14 @@ public final class BehaviorVersions {
         this.rows = List.of(rows);
     }
 
+    /**
+     * The row of the lowest behaviour, which every build of the member generation has: no row is dropped within one.
+     * What is written before a config is recorded is written by it.
+     */
+    public Row first() {
+        return rows.get(0);
+    }
+
     /** The row of the highest behaviour this build runs. */
     public Row newest() {
         return rows.get(rows.size() - 1);
@@ -90,13 +98,14 @@ public final class BehaviorVersions {
     }
 
     /**
-     * The row whose versions a member writes at the recorded behaviour; the newest one before a config is recorded (0).
+     * The row whose versions a member writes at the recorded behaviour; {@link #first} before a config is recorded (0),
+     * so members on different builds write the same then too, and a sender that copies the version is not dropped.
      *
      * @throws IllegalStateException for a behaviour this build does not run (such a member never serves)
      */
     public Row row(final long recordedBehavior) {
         if (recordedBehavior == 0) {
-            return newest();
+            return first();
         }
         final Row r = find(recordedBehavior);
         if (r == null) {

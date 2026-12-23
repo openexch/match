@@ -78,8 +78,8 @@ public class BehaviorSwitchTest {
     public void beforeTheSwitchTheRecordsCarryTheOldVersion() {
         try (BehaviourTwoHarness h = new BehaviourTwoHarness(
                 NextBuild.inTermOf(NextBuild.engine(), 32L, NextBuild.LEVEL))) {
-            assertEquals("before a config: the newest", 15, h.engine.versions().orderWire());
-            assertEquals(3, h.engine.versions().meJournal());
+            assertEquals("before a config: the first row", 14, h.engine.versions().orderWire());
+            assertEquals(2, h.engine.versions().meJournal());
             h.apply(fresh2(), 64L);
             h.apply(config(2, 2, G, 14, 50_000), 128L);
             final List<byte[]> frames = h.drain();
@@ -236,7 +236,11 @@ public class BehaviorSwitchTest {
                 assertEquals(genesis.describe(), Decision.FRESH, h.apply(genesis, 64L));
                 assertEquals(genesis.behaviorVersion, h.engine.meIdentity().behaviorVersion());
                 assertEquals(genesis.maxWireVersion, h.engine.getEngineConfig().maxWireVersion);
-                assertEquals(1, h.drain().size());
+                final List<byte[]> frames = h.drain();
+                assertEquals(1, frames.size());
+                final BehaviorVersions.Row row = NextBuild.TABLE.row(genesis.behaviorVersion);
+                assertEquals("record 5 in its behaviour's version", row.meJournal(), versionOf(frames.get(0)));
+                assertEquals(row.orderWire(), h.engine.versions().orderWire());
                 assertEquals(0, h.failFast.get());
             }
         }
