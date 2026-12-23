@@ -48,9 +48,6 @@ public class AeronCluster {
      * Never returns normally while the node is running.
      */
     public AeronCluster() {
-        // Every line of this process starts with its time (ISO-8601, UTC, milliseconds), whoever writes it: the
-        // logger, the [TAG] lines on System.out and System.err, a library.
-        com.openexchange.cluster.LogTimestamps.install();
         // A fault goes to the log at ERROR; that a watchdog was armed is information. Every lifecycle bound, the
         // rejoin probe, CLUSTER_PORT_STRIDE and the retention floor's settings are required (no default): one that is
         // unset, malformed or out of range refuses the start here with exit 78, before anything is registered.
