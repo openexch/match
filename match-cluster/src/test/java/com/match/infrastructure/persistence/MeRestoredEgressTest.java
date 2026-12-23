@@ -40,7 +40,7 @@ public class MeRestoredEgressTest {
         try {
             s.onStart(c, null);
             s.onRoleChange(c.role);
-            s.onNewLeadershipTermEvent(4, c.logPosition, c.time, 0, 0, 7, TimeUnit.MICROSECONDS, 0);
+            s.onNewLeadershipTermEvent(4, c.nextPosition(), c.time, 0, 0, 7, TimeUnit.MICROSECONDS, 0);
             s.onTimerEvent(s.lastArmedFlushTimerId(), c.time + 250);
             assertFalse("the restored session received egress", restored.offered.isEmpty());
             assertEquals("the keep-warm reached the session no onSessionOpen announced", CLUSTER_HEARTBEAT,
@@ -94,7 +94,7 @@ public class MeRestoredEgressTest {
             try {
                 final long sessionId = client.clusterSessionId();
                 assertTrue(MeClusterHarness.offer(client,
-                        BehaviourTwoLog.engineConfig(1, 2, com.match.application.engine.BehaviourTwoHarness.G, 13, 1_000),
+                        BehaviourTwoLog.engineConfig(1, 2, com.match.application.engine.BehaviourTwoHarness.G, 14, 1_000),
                         10_000) > 0);
                 assertTrue("record 5 on every member", MeClusterHarness.await(client,
                         () -> h.engineConfigRecords.get() >= MeClusterHarness.MEMBERS, 20_000));

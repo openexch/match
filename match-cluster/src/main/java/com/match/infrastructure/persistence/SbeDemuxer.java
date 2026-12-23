@@ -29,7 +29,7 @@ import java.nio.ByteOrder;
  *
  * <p>The ingress gate runs on log apply, on every member and on every replay (Aeron appends ingress without reading
  * it), so every member must judge a frame alike: a change to what it accepts is a member compatibility generation
- * change ({@link MatchMemberCompat}, g3.0 for the exact layout), never a level within one, and a new generation starts
+ * change ({@link MatchMemberCompat}, g3.0 for the exact layout, g7.0 for order schema 14 only), never a level within one, and a new generation starts
  * from a clean genesis.</p>
  */
 public class SbeDemuxer {
@@ -84,20 +84,19 @@ public class SbeDemuxer {
 
     // The wire identity every ingress frame must carry. All order-schema messages share the
     // schema id, so a single header gate covers every template. The version gate is a RANGE
-    // [MIN_SUPPORTED_SCHEMA_VERSION, EXPECTED_SCHEMA_VERSION], not an exact match: additive
+    // [MIN_SUPPORTED_SCHEMA_VERSION, maxSupportedVersion], not an exact match: additive
     // schema evolution must let an older-but-supported producer keep flowing during a rolling
     // upgrade instead of forcing a lockstep multi-repo deploy.
     private static final int EXPECTED_SCHEMA_ID = MessageHeaderDecoder.SCHEMA_ID;
-    private static final int EXPECTED_SCHEMA_VERSION = MessageHeaderDecoder.SCHEMA_VERSION;
 
-    // Floor of the supported ingress version range: 13, the clean genesis of microsecond cluster time. A log of
-    // this genesis holds no earlier frame and no earlier producer speaks to it, so a pre-13 frame is dropped by the
+    // Floor of the supported ingress version range: 14, the order schema of this clean genesis. A log of
+    // this genesis holds no earlier frame and no earlier producer speaks to it, so a pre-14 frame is dropped by the
     // header gate before any body decode. Package-private so the gate tests track the real constant.
-    static final int MIN_SUPPORTED_SCHEMA_VERSION = 13;
+    static final int MIN_SUPPORTED_SCHEMA_VERSION = 14;
 
     /**
      * The root block of {@code templateId} at header {@code version}, -1 for a template this build does not serve
-     * on ingress. Every version of the supported range (13 up) has the generated BLOCK_LENGTH, so the version does
+     * on ingress. Every version of the supported range (14 up) has the generated BLOCK_LENGTH, so the version does
      * not change it today; a frame of an in-range version is held to exactly it. An above-ceiling template 9 is held
      * to it as a minimum: SBE is append-only, so its first root bytes keep their meaning in every later version.
      */
@@ -168,13 +167,13 @@ public class SbeDemuxer {
         this.engineConfigHandler = handler;
     }
 
-    // The highest header version this jar accepts: EXPECTED_SCHEMA_VERSION in production. A
+    // The highest header version this jar accepts, from its version table. A
     // field, not the constant, only so a test can stand in for a later jar (the
     // ceiling rule must not depend on it).
     private final int maxSupportedVersion;
 
     public SbeDemuxer(Engine engine) {
-        this(engine, EXPECTED_SCHEMA_VERSION);
+        this(engine, engine.behaviors().maxOrderWire());
     }
 
     /** Test seam: a demuxer that accepts header versions up to {@code maxSupportedVersion}. */

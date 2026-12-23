@@ -37,7 +37,7 @@ public class SbeDemuxerEngineConfigTest {
                 .behaviorVersion(2)
                 .commandLedgerCapacity(100_000)
                 .genesisId(com.match.application.engine.BehaviourTwoHarness.G)
-                .maxWireVersion(13);
+                .maxWireVersion(14);
         EngineConfigEncoder.MarketsEncoder group = encoder.marketsCount(marketNums.length);
         for (int i = 0; i < marketNums.length; i++) {
             group.next()
@@ -174,7 +174,7 @@ public class SbeDemuxerEngineConfigTest {
         return v11Group + group.length;
     }
 
-    /** A pre-13 EngineConfig (here v11, block 17) is below the wire floor: dropped by its header, never decoded. */
+    /** A pre-14 EngineConfig (here v11, block 17) is below the wire floor: dropped by its header, never decoded. */
     @Test
     public void v11EngineConfigFrameIsDroppedBelowTheFloor() {
         Engine engine = Engine.deferredUntilConfig();
@@ -201,7 +201,7 @@ public class SbeDemuxerEngineConfigTest {
         int len = encodeEngineConfig(4L, EngineImpl.ARRAY, 4096, 100, 0, ONE_MARKET, ONE_SYMBOL);
         new EngineConfigEncoder().wrap(buffer, MessageHeaderEncoder.ENCODED_LENGTH)
                 .behaviorVersion(2).commandLedgerCapacity(4_294_967_294L)
-                .genesisId(-0x1234_5678_9ABC_DEF0L).maxWireVersion(13);
+                .genesisId(-0x1234_5678_9ABC_DEF0L).maxWireVersion(14);
         demuxer.dispatchTrusted(buffer, 0, len, 1000L);
 
         assertEquals(0, demuxer.decodeRejectCount());
@@ -209,7 +209,7 @@ public class SbeDemuxerEngineConfigTest {
         assertEquals(2L, config.behaviorVersion);
         assertEquals(4_294_967_294L, config.commandLedgerCapacity);
         assertEquals(-0x1234_5678_9ABC_DEF0L, config.genesisId);
-        assertEquals(13L, config.maxWireVersion);
+        assertEquals(14L, config.maxWireVersion);
         assertEquals("group found at 8 + 35", 7, config.markets[0].marketId);
     }
 

@@ -83,7 +83,7 @@ public final class ScenarioRunner {
                 1, direct ? com.match.application.engine.EngineConfigState.IMPL_DIRECT
                         : com.match.application.engine.EngineConfigState.IMPL_ARRAY,
                 direct ? 0 : 4096, cap, direct ? 64 : 0, defs, behaviour, 100_000,
-                0x1234_5678_9ABC_DEF1L, 13);
+                0x1234_5678_9ABC_DEF1L, 14);
         genesis = true;
         sink.recordOutcomes();
         engine = Engine.deferredUntilConfig();

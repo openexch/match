@@ -67,7 +67,7 @@ public class PaddedFrameEveryMemberClusterTest {
             final MeClusterHarness.Member leader = h.awaitLeader(null, 30_000);
             try (AeronCluster admin = h.connect(ClusterSessionClass.ADMIN);
                  AeronCluster forwarder = h.connect(ClusterSessionClass.FORWARDER)) {
-                assertTrue(MeClusterHarness.offer(admin, engineConfig(1, 2, G, 13, 1_000), 10_000) > 0);
+                assertTrue(MeClusterHarness.offer(admin, engineConfig(1, 2, G, 14, 1_000), 10_000) > 0);
                 assertTrue(MeClusterHarness.await(admin,
                         () -> h.engineConfigRecords.get() >= MeClusterHarness.MEMBERS, 20_000));
                 assertTrue(MeClusterHarness.offer(forwarder, create(1_001, 0, 100, 0, 59_000, 1), 10_000) > 0);

@@ -34,7 +34,7 @@ public class MeSettlementEgressEntitlementTest {
         b.putShort(0, (short) 8, ByteOrder.LITTLE_ENDIAN);
         b.putShort(2, (short) templateId, ByteOrder.LITTLE_ENDIAN);
         b.putShort(4, (short) 1, ByteOrder.LITTLE_ENDIAN);
-        b.putShort(6, (short) 13, ByteOrder.LITTLE_ENDIAN);
+        b.putShort(6, (short) 14, ByteOrder.LITTLE_ENDIAN);
         b.putLong(8, seq, ByteOrder.LITTLE_ENDIAN);
         return b;
     }
@@ -170,7 +170,7 @@ public class MeSettlementEgressEntitlementTest {
         try {
             s.onStart(c, null);
             s.onRoleChange(c.role);
-            s.onNewLeadershipTermEvent(4, c.logPosition, c.time, 0, 0, 7, TimeUnit.MICROSECONDS, 0);
+            s.onNewLeadershipTermEvent(4, c.nextPosition(), c.time, 0, 0, 7, TimeUnit.MICROSECONDS, 0);
             assertEquals("non-vacuous: both sessions came from the container", 2, s.restoredSessionCount());
 
             final List<Long> expected = enqueue(s.egressBroadcaster(), 1, 9);
@@ -197,7 +197,7 @@ public class MeSettlementEgressEntitlementTest {
         try {
             s.onStart(c, null);
             s.onRoleChange(c.role);
-            s.onNewLeadershipTermEvent(4, c.logPosition, c.time, 0, 0, 7, TimeUnit.MICROSECONDS, 0);
+            s.onNewLeadershipTermEvent(4, c.nextPosition(), c.time, 0, 0, 7, TimeUnit.MICROSECONDS, 0);
             s.onTimerEvent(s.lastArmedFlushTimerId(), c.time + 250); // first fire: the keep-warm to both
             assertEquals(1, count(gateway, CLUSTER_HEARTBEAT));
 

@@ -56,7 +56,7 @@ public class EngineConfigBehaviorTableTest {
             assertEquals(1L, r5.configVersion());
             assertEquals(2L, r5.behaviorVersion());
             assertEquals(50_000L, r5.ledgerCapacity());
-            assertEquals(13, r5.maxWireVersion());
+            assertEquals(14, r5.maxWireVersion());
             assertEquals(ConfigDecision.FRESH, r5.decision());
 
             final MeIdentity id = h.engine.meIdentity();
@@ -66,7 +66,7 @@ public class EngineConfigBehaviorTableTest {
             final EngineConfigState recorded = h.engine.getEngineConfig();
             assertEquals("the four are recorded as decoded", 2L, recorded.behaviorVersion);
             assertEquals(G, recorded.genesisId);
-            assertEquals(13L, recorded.maxWireVersion);
+            assertEquals(14L, recorded.maxWireVersion);
             assertEquals(50_000L, recorded.commandLedgerCapacity);
             assertEquals(1, h.sm.acceptedCount());
             assertEquals(0, h.failFast.get());
@@ -98,17 +98,17 @@ public class EngineConfigBehaviorTableTest {
     @Test
     public void freshAtTwoStructuralRules() {
         final EngineConfigState[] invalid = {
-                config(0, 2, G, 13, 50_000),                         // cv 0
-                config(4_294_967_295L, 2, G, 13, 50_000),            // cv uint32 null
-                config(1, 2, 0, 13, 50_000),                         // genesisId 0
-                config(1, 2, -1, 13, 50_000),                        // genesisId negative
+                config(0, 2, G, 14, 50_000),                         // cv 0
+                config(4_294_967_295L, 2, G, 14, 50_000),            // cv uint32 null
+                config(1, 2, 0, 14, 50_000),                         // genesisId 0
+                config(1, 2, -1, 14, 50_000),                        // genesisId negative
                 config(1, 2, G, 11, 50_000),                         // ceiling below v12
                 config(1, 2, G, 65_535, 50_000),                     // ceiling uint16 null
-                config(1, 2, G, 13, 0),                              // capacity 0
-                config(1, 2, G, 13, 1L << 31),                       // capacity above int32
-                config(1, 0, G, 13, 50_000),                         // behaviour unset (0)
-                config(1, 1, G, 13, 50_000),                         // behaviour 1 (retired)
-                config(1, 4_294_967_295L, G, 13, 50_000),            // behaviour uint32 null
+                config(1, 2, G, 14, 0),                              // capacity 0
+                config(1, 2, G, 14, 1L << 31),                       // capacity above int32
+                config(1, 0, G, 14, 50_000),                         // behaviour unset (0)
+                config(1, 1, G, 14, 50_000),                         // behaviour 1 (retired)
+                config(1, 4_294_967_295L, G, 14, 50_000),            // behaviour uint32 null
         };
         for (EngineConfigState c : invalid) {
             try (BehaviourTwoHarness h = BehaviourTwoHarness.configMode()) {
@@ -125,7 +125,7 @@ public class EngineConfigBehaviorTableTest {
         }
         // The boundaries themselves are valid.
         assertNull(config(4_294_967_294L, 2, Long.MAX_VALUE, 65_534, Integer.MAX_VALUE).invalidReason());
-        assertNull(config(1, 4_294_967_294L, 1, 13, 1).invalidReason());
+        assertNull(config(1, 4_294_967_294L, 1, 14, 1).invalidReason());
     }
 
     // ---- row 2: a genesis records only a behaviour this build runs ----
@@ -134,7 +134,7 @@ public class EngineConfigBehaviorTableTest {
     public void genesisAtBehaviourOneOrThreeIsInvalid() {
         for (final long t : new long[] {1, 3}) {
             try (BehaviourTwoHarness h = BehaviourTwoHarness.configMode()) {
-                assertEquals("behaviour " + t, REJECTED_INVALID, h.apply(config(1, t, G, 13, 50_000), 64L));
+                assertEquals("behaviour " + t, REJECTED_INVALID, h.apply(config(1, t, G, 14, 50_000), 64L));
                 assertTrue("no engines", h.engine.getEngines().isEmpty());
                 assertNull("nothing recorded", h.engine.getEngineConfig());
                 assertFalse("no identity", h.engine.meIdentity().isBound());
@@ -150,12 +150,11 @@ public class EngineConfigBehaviorTableTest {
 
     /**
      * A genesis under a wire ceiling above what this jar decodes is INVALID with nothing bound, like a genesis at an
-     * unsupported behaviour (before, it bound the identity on every member and then every member exited 78). A
-     * BUMP above the jar after the genesis keeps its semantics (EngineConfigCrossCheckTest.ceilingAboveJarHalts).
+     * unsupported behaviour (before, it bound the identity on every member and then every member exited 78).
      */
     @Test
     public void genesisAboveTheJarCeilingIsInvalid() {
-        final long above = EngineConfigStateMachine.SUPPORTED_MAX_WIRE_VERSION + 1L;
+        final long above = BehaviorVersions.PRODUCTION.maxOrderWire() + 1L;
         try (BehaviourTwoHarness h = BehaviourTwoHarness.configMode()) {
             assertEquals(REJECTED_INVALID, h.apply(config(1, 2, G, above, 50_000), 64L));
             assertTrue("no engines", h.engine.getEngines().isEmpty());
@@ -166,7 +165,7 @@ public class EngineConfigBehaviorTableTest {
             assertEquals(1, h.sm.rejectCount());
             assertEquals("a refused genesis is not a node-local failure", 0, h.failFast.get());
             // Positive control: the jar's own ceiling is a genesis.
-            assertEquals(FRESH, h.apply(config(1, 2, G, EngineConfigStateMachine.SUPPORTED_MAX_WIRE_VERSION, 50_000),
+            assertEquals(FRESH, h.apply(config(1, 2, G, BehaviorVersions.PRODUCTION.maxOrderWire(), 50_000),
                     128L));
             assertTrue(h.engine.meIdentity().isBound());
             assertEquals(0, h.failFast.get());
@@ -201,7 +200,7 @@ public class EngineConfigBehaviorTableTest {
             h.apply(fresh2(), 64L);
             h.drain();
             final EngineConfigState before = h.engine.getEngineConfig();
-            assertEquals(REJECTED_INVALID, h.apply(config(1, 0, G, 13, 50_000), 128L));
+            assertEquals(REJECTED_INVALID, h.apply(config(1, 0, G, 14, 50_000), 128L));
             assertSame(before, h.engine.getEngineConfig());
             assertEquals(2L, h.engine.meIdentity().nextJournalSeq());
             assertEquals(0, h.sm.duplicateCount());
@@ -221,9 +220,9 @@ public class EngineConfigBehaviorTableTest {
             assertEquals("no seq consumed", 2L, h.engine.meIdentity().nextJournalSeq());
             assertTrue("no record 5", h.drain().isEmpty());
 
-            assertEquals("another genesisId at the same cv", STALE, h.apply(config(1, 2, G2, 13, 50_000), 192L));
+            assertEquals("another genesisId at the same cv", STALE, h.apply(config(1, 2, G2, 14, 50_000), 192L));
             assertEquals("another genesisId at a higher cv", REJECTED_GENESIS,
-                    h.apply(config(2, 2, G2, 13, 50_000), 256L));
+                    h.apply(config(2, 2, G2, 14, 50_000), 256L));
             assertEquals(G, h.engine.getEngineConfig().genesisId);
             assertEquals(G, h.engine.meIdentity().meEpoch());
             assertEquals(1, h.sm.duplicateCount());
@@ -234,11 +233,11 @@ public class EngineConfigBehaviorTableTest {
     @Test
     public void staleAtTwo() {
         try (BehaviourTwoHarness h = BehaviourTwoHarness.configMode()) {
-            h.apply(config(5, 2, G, 13, 50_000), 64L);
+            h.apply(config(5, 2, G, 14, 50_000), 64L);
             h.drain();
-            assertEquals(STALE, h.apply(config(4, 2, G, 13, 50_000), 128L));
+            assertEquals(STALE, h.apply(config(4, 2, G, 14, 50_000), 128L));
             final EngineConfigState changed = EngineConfigState.of(5, EngineConfigState.IMPL_ARRAY, 8192, 100, 0,
-                    BehaviourTwoHarness.btcMarket(), 2, 50_000, G, 13);
+                    BehaviourTwoHarness.btcMarket(), 2, 50_000, G, 14);
             assertEquals("equal cv with a changed field", STALE, h.apply(changed, 192L));
             assertEquals("equal cv at t 1: behaviour 1 is structurally invalid, never DUPLICATE", REJECTED_INVALID,
                     h.apply(config(5, 1, 0, 0, 100_000), 256L));
@@ -257,7 +256,7 @@ public class EngineConfigBehaviorTableTest {
         try (BehaviourTwoHarness h = BehaviourTwoHarness.configMode()) {
             h.apply(fresh2(), 64L);
             h.drain();
-            assertEquals(BUMP, h.apply(config(2, 2, G, 13, 50_000), 128L));
+            assertEquals(BUMP, h.apply(config(2, 2, G, 14, 50_000), 128L));
             assertEquals(2L, h.engine.getEngineConfig().configVersion);
             assertEquals(1, h.sm.bumpCount());
             assertEquals(2, h.sm.acceptedCount());
@@ -271,33 +270,22 @@ public class EngineConfigBehaviorTableTest {
             assertEquals(ConfigDecision.BUMP, r5.decision());
 
             // Refusals at a higher cv.
-            assertEquals(REJECTED_CHANGE, h.apply(config(3, 2, G, 13, 60_000), 192L));
+            assertEquals(REJECTED_CHANGE, h.apply(config(3, 2, G, 14, 60_000), 192L));
             final EngineConfigState otherMarket = EngineConfigState.of(3, EngineConfigState.IMPL_ARRAY, 4096, 100, 0,
                     new EngineConfigState.MarketDef[]{new EngineConfigState.MarketDef(1, "BTC-USD",
                             FixedPoint.fromDouble(50_000.0), FixedPoint.fromDouble(150_000.0),
-                            FixedPoint.fromDouble(2.0))}, 2, 50_000, G, 13);
+                            FixedPoint.fromDouble(2.0))}, 2, 50_000, G, 14);
             assertEquals(REJECTED_CHANGE, h.apply(otherMarket, 256L));
             assertEquals(2L, h.engine.getEngineConfig().configVersion);
             assertEquals(3L, h.engine.meIdentity().nextJournalSeq());
             assertTrue(h.drain().isEmpty());
 
-            // Raising the ceiling is a BUMP on every replica (this 13-jar then halts, check b).
-            assertEquals(BUMP, h.apply(config(3, 2, G, 14, 50_000), 320L));
-            assertEquals(14L, h.engine.getEngineConfig().maxWireVersion);
-            assertEquals(3L, h.engine.getEngineConfig().configVersion);
-            assertEquals("journalSeq 3 consumed on the replica", 4L, h.engine.meIdentity().nextJournalSeq());
-            assertEquals(1, h.failFast.get());
-            assertTrue("record 5 not written on the halted node", h.drain().isEmpty());
-
-            // The ceiling never lowers.
-            assertEquals(REJECTED_CEILING_LOWERED, h.apply(config(4, 2, G, 13, 50_000), 384L));
-            assertEquals(14L, h.engine.getEngineConfig().maxWireVersion);
-            assertEquals(3L, h.engine.getEngineConfig().configVersion);
-            assertEquals(3, h.sm.rejectCount());
+            assertEquals(2, h.sm.rejectCount());
+            assertEquals(0, h.failFast.get());
         }
     }
 
-    // ---- rows 10, 11 (row 10, a downgrade, needs a recorded behaviour above 2: none exists yet) ----
+    // ---- a behaviour other than the recorded one, on this build (BehaviorSwitchTest has the switch itself) ----
 
     @Test
     public void downgradeAndSkipRefused() {
@@ -306,7 +294,9 @@ public class EngineConfigBehaviorTableTest {
             h.drain();
             assertEquals("behaviour 1 is invalid before the downgrade row", REJECTED_INVALID,
                     h.apply(config(2, 1, 0, 0, 100_000), 128L));
-            assertEquals(REJECTED_SWITCH, h.apply(config(2, 3, G, 13, 50_000), 192L));
+            assertEquals("a jump", REJECTED_SWITCH, h.apply(config(2, 4, G, 14, 50_000), 160L));
+            assertEquals("one step up, which this build does not know", REJECTED_SWITCH,
+                    h.apply(config(2, 3, G, 14, 50_000), 192L));
             assertEquals(2L, h.engine.getEngineConfig().behaviorVersion);
             assertEquals(1L, h.engine.getEngineConfig().configVersion);
             assertEquals(0, h.failFast.get());

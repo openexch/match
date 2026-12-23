@@ -57,7 +57,7 @@ final class EpochHelloNode {
     /** The image: EngineConfig (ARRAY, markets 1 and 2) at 64, one resting bid on market 1 at 192. */
     static byte[] image() {
         final List<byte[]> f = new ArrayList<>();
-        f.add(engineConfigWith(1, 2, G, 13, 50_000, false, 4096, 100, 0, MARKETS));
+        f.add(engineConfigWith(1, 2, G, 14, 50_000, false, 4096, 100, 0, MARKETS));
         f.add(durableCreate(1, 100, 9001, 0, 59_000, 1));
         final List<Entry> log = positioned(f);
         try (Replica r = new Replica()) {
@@ -85,7 +85,7 @@ final class EpochHelloNode {
     EpochHelloNode attach(final Cluster.Role role, final long term) {
         cluster.role = role;
         MeStubCluster.attach(s, cluster);
-        s.onNewLeadershipTermEvent(term, cluster.logPosition, cluster.time, 0, 0, 7, TimeUnit.MICROSECONDS, 0);
+        s.onNewLeadershipTermEvent(term, cluster.nextPosition(), cluster.time, 0, 0, 7, TimeUnit.MICROSECONDS, 0);
         rig = new PublisherRig(svc.engine(), PublisherRig.broadcasterOf(s), MARKETS);
         return this;
     }
@@ -99,7 +99,7 @@ final class EpochHelloNode {
     void promote(final long term) {
         cluster.role = Cluster.Role.LEADER;
         s.onRoleChange(Cluster.Role.LEADER);
-        s.onNewLeadershipTermEvent(term, cluster.logPosition, cluster.time, 0, 0, 7, TimeUnit.MICROSECONDS, 0);
+        s.onNewLeadershipTermEvent(term, cluster.nextPosition(), cluster.time, 0, 0, 7, TimeUnit.MICROSECONDS, 0);
     }
 
     void demote() {

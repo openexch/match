@@ -107,7 +107,7 @@ public class MeSessionAuthorityTest {
     @Test
     public void aboveCeilingDurableFromNonForwarderJournalsNothing() {
         try (Run r = fresh(1_000)) {
-            final byte[] above = withHeaderVersion(create(621, 0, 100, 0, 59_000, 1), 14);
+            final byte[] above = withHeaderVersion(create(621, 0, 100, 0, 59_000, 1), 15);
             assertTrue("ADMIN above-ceiling template 9: no INVALID record 3", sendAs(r, ADMIN, above).isEmpty());
             assertTrue(sendAs(r, GATEWAY, above).isEmpty());
             assertEquals(0, r.r.demuxer.aboveCeilingInvalidCount());
@@ -121,16 +121,16 @@ public class MeSessionAuthorityTest {
     @Test
     public void engineConfigFromForwarderIsRefusedInEveryState() {
         try (Replica r = new Replica()) {
-            assertTrue(applyAs(r, FORWARDER, new Entry(engineConfig(1, 2, G, 13, 1_000), 64L, 1_000L)).isEmpty());
-            assertTrue(applyAs(r, GATEWAY, new Entry(engineConfig(1, 2, G, 13, 1_000), 128L, 1_001L)).isEmpty());
+            assertTrue(applyAs(r, FORWARDER, new Entry(engineConfig(1, 2, G, 14, 1_000), 64L, 1_000L)).isEmpty());
+            assertTrue(applyAs(r, GATEWAY, new Entry(engineConfig(1, 2, G, 14, 1_000), 128L, 1_001L)).isEmpty());
             assertNull("pre-config: nothing recorded", r.h.engine.getEngineConfig());
             assertEquals(0, r.h.decisions.size());
             assertEquals(2, r.demuxer.unauthorizedRejectCount());
-            applyAs(r, ADMIN, new Entry(engineConfig(1, 2, G, 13, 1_000), 192L, 1_002L));
+            applyAs(r, ADMIN, new Entry(engineConfig(1, 2, G, 14, 1_000), 192L, 1_002L));
             assertEquals(1, r.h.decisions.size());
             assertEquals(1, r.h.engine.getEngineConfig().configVersion);
             assertTrue("behaviour 2: a FORWARDER BUMP is refused",
-                    applyAs(r, FORWARDER, new Entry(engineConfig(2, 2, G, 13, 2_000), 320L, 1_003L)).isEmpty());
+                    applyAs(r, FORWARDER, new Entry(engineConfig(2, 2, G, 14, 2_000), 320L, 1_003L)).isEmpty());
             assertEquals(1, r.h.decisions.size());
             assertEquals(1, r.h.engine.getEngineConfig().configVersion);
         }
@@ -152,7 +152,7 @@ public class MeSessionAuthorityTest {
 
     /** Every ingress template this build serves, as REPLICA would send it. */
     private static List<byte[]> everyTemplate(final long h) {
-        return List.of(openOrdersRequest(7), engineConfig(2, 2, G, 13, 2_000), create(h, 0, 100, 0, 59_000, 1),
+        return List.of(openOrdersRequest(7), engineConfig(2, 2, G, 14, 2_000), create(h, 0, 100, 0, 59_000, 1),
                 releaseFrame(1, order(h)));
     }
 
@@ -177,7 +177,7 @@ public class MeSessionAuthorityTest {
             try (Replica r = new Replica()) {
                 final List<Long> served = new ArrayList<>();
                 r.demuxer.setOpenOrdersSnapshotRequestHandler(served::add);
-                applyAs(r, ADMIN, new Entry(engineConfig(1, 2, G, 13, 1_000), 64L, 1_000L));
+                applyAs(r, ADMIN, new Entry(engineConfig(1, 2, G, 14, 1_000), 64L, 1_000L));
                 final byte[] before = r.snapshot();
                 final long seq = nextJournalSeq(r.h.engine);
                 long p = 192;
@@ -306,7 +306,7 @@ public class MeSessionAuthorityTest {
             assertArrayEquals(LaunchModeServices.stateWithoutLogTime(before),
                     LaunchModeServices.stateWithoutLogTime(r.snapshot())); // the log time alone moves
             // Positive control: the genesis then serves the same create.
-            applyAs(r, ADMIN, new Entry(engineConfig(1, 2, G, 13, 1_000), p += 128, p));
+            applyAs(r, ADMIN, new Entry(engineConfig(1, 2, G, 14, 1_000), p += 128, p));
             assertFalse(applyAs(r, FORWARDER, new Entry(create(652, 0, 100, 0, 59_000, 1), p += 128, p)).isEmpty());
             assertEquals(1, r.demuxer.createOrderCount());
         }

@@ -545,7 +545,7 @@ public class EmbeddedClusterTest {
                         + "(got " + (clusterHeartbeatCount.get() - before) + " in 5s, expected >= 2)",
                 clusterHeartbeatCount.get() >= before + 2);
         // The keep-warm (v12 added meEpoch) carries the bound meEpoch: the genesis id.
-        assertEquals("keep-warm header version", 13, lastHeartbeatVersion);
+        assertEquals("keep-warm header version", 14, lastHeartbeatVersion);
         assertEquals("keep-warm root block", ClusterHeartbeatDecoder.BLOCK_LENGTH, lastHeartbeatBlock);
         assertEquals("keep-warm meEpoch", com.match.application.engine.TestEngines.GENESIS_ID, lastHeartbeatMeEpoch);
 

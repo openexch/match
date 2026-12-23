@@ -169,7 +169,7 @@ public class SettlementJournalTest {
         final SettlementJournal journal = new SettlementJournal(1 << 16);
         final com.match.application.engine.MeIdentity identity =
                 com.match.application.engine.MeIdentityTestAccess.restored(0x1234_5678_9ABC_DEF1L, 20L, 2L);
-        journal.bindIdentity(identity);
+        journal.bindIdentity(new com.match.application.engine.RecordedVersions(identity));
         journal.appendTrade(11L, 1000L, 42L, 3, 11L, 100001L, 22L, 100002L,
                 6_012_345_000L, 25_000_000L, true, 1_752_100_000_123_000L, 9_011L, 9_022L);
         journal.appendTerminal(12L, 1001L, 22L, 100002L, 3, 2 /* FILLED */, 1_752_100_000_124_000L, 9_022L, 0);

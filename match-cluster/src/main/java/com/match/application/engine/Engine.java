@@ -88,6 +88,44 @@ public class Engine {
         this.logTime = logTime;
     }
 
+    // The member level of the current term's leader, from the app version its term event carries in the log, and the
+    // log position of that event; -1 before the first one. Replicated state like the log time: written into the
+    // snapshot, because a member restored in mid-term never sees that term's event again.
+    private int termLevel = -1;
+    private long termPosition = -1L;
+
+    /**
+     * Apply the leadership term event at {@code position}: {@code leader} is the member version its leader runs. An
+     * event at or below the last applied one is a repeat (a reader that starts at an image can be handed an event the
+     * image already holds) and changes nothing.
+     *
+     * @return false for a repeat
+     */
+    public boolean onLeadershipTerm(final long position, final com.openexchange.cluster.MemberCompat leader) {
+        if (position <= termPosition) {
+            return false;
+        }
+        termPosition = position;
+        termLevel = leader.level();
+        return true;
+    }
+
+    /** The member level of the current term's leader; -1 before the first term event. */
+    public int termLevel() {
+        return termLevel;
+    }
+
+    /** The log position of the last applied term event; -1 before the first one. */
+    public long termPosition() {
+        return termPosition;
+    }
+
+    /** Snapshot restore only: the term the image recorded. */
+    public void restoreTerm(final long termPosition, final int termLevel) {
+        this.termPosition = termPosition;
+        this.termLevel = termLevel;
+    }
+
     // Event sink (optional - set via setEventPublisher). Interface, not the concrete
     // MatchEventPublisher, so matching output can be captured synchronously in tests.
     private MatchEventSink eventPublisher;
@@ -599,6 +637,8 @@ public class Engine {
     // the genesis (FRESH) or filled by a snapshot restore. The journal and the heartbeat
     // hold this reference.
     private final MeIdentity meIdentity = new MeIdentity();
+    private final BehaviorVersions behaviors;
+    private final RecordedVersions versions;
 
     // The creation values this engine was built from: copied from the accepted config.
     // null/0 until a config is accepted.
@@ -606,7 +646,9 @@ public class Engine {
     private int effectiveBookCapacity;
 
     // Deferred construction: builds NO engines.
-    private Engine() {
+    private Engine(final BehaviorVersions behaviors) {
+        this.behaviors = behaviors;
+        this.versions = new RecordedVersions(meIdentity, behaviors);
         this.engines = new Int2ObjectHashMap<>();
         logger.info("Engine deferred: no engines until an EngineConfig is logged"
                 + " (order commands before that are refused, nothing changes)");
@@ -619,7 +661,22 @@ public class Engine {
      * and the capacities.
      */
     public static Engine deferredUntilConfig() {
-        return new Engine();
+        return new Engine(BehaviorVersions.PRODUCTION);
+    }
+
+    /** Tests only, and package-private for that: an engine of a build with another version table. */
+    static Engine deferredUntilConfig(final BehaviorVersions behaviors) {
+        return new Engine(behaviors);
+    }
+
+    /** The version table of the build this engine runs in. */
+    public BehaviorVersions behaviors() {
+        return behaviors;
+    }
+
+    /** The versions of the frames this member writes now. */
+    public RecordedVersions versions() {
+        return versions;
     }
 
     /** The engine-owned genesis identity (one instance for the engine's lifetime). */
@@ -643,8 +700,8 @@ public class Engine {
     }
 
     /**
-     * Replace the recorded config WITHOUT touching engines: the BUMP decision (a raised
-     * configVersion and wire ceiling over the same creation values).
+     * Replace the recorded config WITHOUT touching engines: the BUMP and SWITCH decisions (a raised
+     * configVersion, wire ceiling or behaviour over the same creation values).
      */
     void setEngineConfig(EngineConfigState config) {
         this.engineConfig = config;

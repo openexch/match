@@ -601,7 +601,7 @@ public class MeJournalHoleAfterSnapshotDrillTest {
                 .behaviorVersion(2)
                 .commandLedgerCapacity(50_000)
                 .genesisId(G)
-                .maxWireVersion(13);
+                .maxWireVersion(14);
         encoder.marketsCount(1).next()
                 .marketId(1)
                 .symbol("BTC-USD")

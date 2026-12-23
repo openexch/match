@@ -45,7 +45,7 @@ public class SnapshotStateHashTest {
 
     private static List<Entry> log(final int orders) {
         final List<Entry> out = new ArrayList<>();
-        out.add(new Entry(engineConfig(1, 2, com.match.application.engine.BehaviourTwoHarness.G, 13, 50_000), 64L,
+        out.add(new Entry(engineConfig(1, 2, com.match.application.engine.BehaviourTwoHarness.G, 14, 50_000), 64L,
                 1_000L));
         long p = 192;
         for (int i = 0; i < orders; i++) {

@@ -70,15 +70,27 @@ This policy starts with member generation **g6.0** and requires a clean genesis.
 unchanged. The package manifest provides it as `market-worst-price-bound: 1` and requires `market-worst-price-sent`
 1..1, a core that sends the price.
 
+## Behaviour switch
+
+The recorded behaviour version decides the rules and the versions of every egress frame and journal record, never the
+build. An `EngineConfig` with the recorded behaviour + 1 (and a higher `configVersion`) switches a running exchange to
+it. `maxWireVersion` goes up the same way, by one per command. Neither ever goes down.
+
+A step is accepted only when the leader of the current term runs a member level that has it. Under an older leader
+every member refuses it. Under a newer leader, a member whose build does not have it stops with exit 78 before it
+records anything; install the leader's build on it. This build has behaviour 2 only, so it accepts no switch.
+
+This starts with member generation **g7.0** (order schema 14 only, snapshot layout 6) and requires a clean genesis.
+
 ## Package manifest
 
 Each published package carries a `manifest.json` (contract 2) that states what the build speaks at run time:
 
 - `provides`: the interface versions the jars serve, printed by
   `java -cp match-cluster.jar com.match.infrastructure.persistence.PackageInterfaces` from the code's own constants
-  (order schema 13, ME journal schema 2, behaviour 2, config status format 1, and the rest).
+  (order schema 14, ME journal schema 2, behaviour 2, config status format 1, and the rest).
 - `requires`: the inclusive version range of each interface the jars read or replay, from `interfaces.json`
-  (order schema 13..13, behaviour 2..2, Aeron protocol 1..1, worst price of a market order 1..1). A test holds each range to the decoder's floor and
+  (order schema 14..14, behaviour 2..2, Aeron protocol 1..1, worst price of a market order 1..1). A test holds each range to the decoder's floor and
   ceiling, or the supported behaviour versions, in the code.
 - `settings`: the environment variables the member accepts under its `MATCH_` and `ME_` prefixes, from the same
   list its unknown-setting refusal uses.

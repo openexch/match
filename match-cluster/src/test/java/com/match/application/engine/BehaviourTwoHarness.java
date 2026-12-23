@@ -58,7 +58,7 @@ public final class BehaviourTwoHarness implements AutoCloseable {
     public BehaviourTwoHarness(Engine engine, Shape shape) {
         this.engine = engine;
         this.shape = shape;
-        journal.bindIdentity(engine.meIdentity());
+        journal.bindIdentity(engine.versions());
         if (shape == Shape.JOURNALED || shape == Shape.RINGLESS) {
             publisher.setSettlementJournal(journal);
         }
@@ -139,9 +139,9 @@ public final class BehaviourTwoHarness implements AutoCloseable {
                 behaviorVersion, commandLedgerCapacity, genesisId, maxWireVersion);
     }
 
-    /** The standard behaviour-2 genesis config: cv 1, t 2, genesis G, ceiling 12, capacity 50000. */
+    /** The standard behaviour-2 genesis config: cv 1, t 2, genesis G, ceiling 14, capacity 50000. */
     public static EngineConfigState fresh2() {
-        return config(1, 2, G, 13, 50_000);
+        return config(1, 2, G, 14, 50_000);
     }
 
     // ---- journal frame helpers ----

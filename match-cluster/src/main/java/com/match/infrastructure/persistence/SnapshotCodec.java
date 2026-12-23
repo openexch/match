@@ -62,6 +62,8 @@ import java.util.Arrays;
  *   repeat numBookClocks:              // one per market engine, ASCENDING marketId
  *     [marketId : int][bookVersion : long][bookTime : long]
  *   [numBookClocks : int]
+ *   [termPosition : long]              // log position of the last leadership term event ({@link Engine#termPosition()})
+ *   [termLevel : int]                  // the member level of its leader ({@link Engine#termLevel()}); -1/-1 before any
  *   [clusterTimeUnit : byte]           // the unit of every time in the image: 1 ms, 2 us, 3 ns ({@link #unitCode})
  *   [logTime : long]                   // the engine's monotone log time ({@link Engine#logTime()})
  * </pre>
@@ -70,21 +72,23 @@ import java.util.Arrays;
  * member publishes a quiet market with the version and time a member that never restarted publishes. The unit byte
  * is the cluster time unit the writer had bound from its log; the service refuses an image whose unit differs from
  * the one it bound ({@link #clusterTimeUnit}), before anything is decoded, and the reader refuses an unknown code.
- * Aeron's snapshot marker carries the unit of Aeron's own snapshots; this byte makes our image say it too.</p>
+ * Aeron's snapshot marker carries the unit of Aeron's own snapshots; this byte makes our image say it too.
+ * The term is in the image because a member restored in mid-term never sees that term's event again, and because a
+ * reader that is handed an event the image already holds must not go back to it.</p>
  *
- * <p><b>One layout, envelope 5.</b> This build runs behaviour 2 only, so every image is envelope version 5: the
+ * <p><b>One layout, envelope 6.</b> This build runs behaviour 2 only, so every image is envelope version 6: the
  * positional body (omsMap section included), then, once a config is recorded, the config block, the identity block
  * and the ledger v2 block (marker 4, also when empty), then the time trailer. Before the genesis the image is the
  * body and the trailer only, and it must be virgin (no market, no order, an empty omsMap, both id generators at 1,
  * no book clock); only the log time may have moved. The reader checks R1-R11 (R11: the omsMap
- * keys and the resting legs are in bijection). Envelopes 1 to 4 are retired and refused by their envelope version
- * before anything is decoded: envelope 3 was the behaviour-1 layout (ledger v1), envelope 4 the same body as
- * envelope 5 with a time trailer that has no cluster time unit byte. An identity block naming behaviour 1 is refused
+ * keys and the resting legs are in bijection). Envelopes 1 to 5 are retired and refused by their envelope version
+ * before anything is decoded: envelope 3 was the behaviour-1 layout (ledger v1), envelopes 4 and 5 the same body as
+ * envelope 6 with a time trailer without the term (and in 4 without the cluster time unit byte). An identity block naming behaviour 1 is refused
  * before anything is installed.</p>
  *
  * <pre>
  *   Durable envelope (always; a payload without it is refused):
- *   [DURABLE_MAGIC : long][envelope version : int = 5][payload length : int][CRC32C : int][payload]</pre>
+ *   [DURABLE_MAGIC : long][envelope version : int = 6][payload length : int][CRC32C : int][payload]</pre>
  *
  * <p><b>Layouts.</b> The envelope version names the image's layout. {@link #LAYOUTS} is the set this build
  * carries; it refuses every other version by name. The layout it WRITES is the one the recorded behaviour version
@@ -117,20 +121,24 @@ public final class SnapshotCodec {
     /**
      * Retired envelope versions: 1 = behaviour 1 (ledger v1), 2 = behaviour >= 2 (ledger v2), both without the
      * log time; 3 = the envelope-1 body + log time (behaviour 1, retired with it); 4 = the envelope-2 body + a time
-     * trailer without the cluster time unit byte (the layout before cluster time in microseconds).
+     * trailer without the cluster time unit byte (the layout before cluster time in microseconds); 5 = envelope 6
+     * without the term in the time trailer.
      */
     static final int ENVELOPE_V1 = 1;
     static final int ENVELOPE_V2 = 2;
     static final int ENVELOPE_V3 = 3;
     static final int ENVELOPE_V4 = 4;
-    /** The envelope version this build writes and reads: the envelope-2 body + the time trailer with its unit byte. */
     static final int ENVELOPE_V5 = 5;
-    /** The log time, the last field of an envelope-5 payload. */
+    /** The envelope version this build writes and reads: the envelope-2 body + the time trailer with the term. */
+    static final int ENVELOPE_V6 = 6;
+    /** The log time, the last field of an envelope-6 payload. */
     static final int LOG_TIME_LENGTH = 8;
     /** The cluster time unit byte, just before the log time. */
     static final int CLUSTER_TIME_UNIT_LENGTH = 1;
-    /** The fixed end of the time trailer: the book clock count, the cluster time unit and the log time. */
-    static final int TIME_TRAILER_FIXED_LENGTH = 4 + CLUSTER_TIME_UNIT_LENGTH + LOG_TIME_LENGTH;
+    /** The term, just before the cluster time unit: the position (8) and the leader's member level (4). */
+    static final int TERM_LENGTH = 8 + 4;
+    /** The fixed end of the time trailer: the book clock count, the term, the cluster time unit and the log time. */
+    static final int TIME_TRAILER_FIXED_LENGTH = 4 + TERM_LENGTH + CLUSTER_TIME_UNIT_LENGTH + LOG_TIME_LENGTH;
     /** Unit byte values. 0 and every other value are not a unit (a corrupt image). */
     static final byte UNIT_MILLISECONDS = 1;
     static final byte UNIT_MICROSECONDS = 2;
@@ -171,13 +179,15 @@ public final class SnapshotCodec {
     }
 
     /**
-     * The layouts this build carries: envelope 5, written from behaviour 2 on (and before the genesis). Envelope 4
+     * The layouts this build carries: envelope 6, written from behaviour 2 on (and before the genesis). Envelope 5
+     * (the trailer without the term), envelope 4
      * (the trailer without the unit byte), envelope 3 (the behaviour-1 layout) and envelopes 1 and 2 (the bodies
      * without the log time) are retired at this clean genesis. A next layout joins as the current one with the
-     * behaviour version that adopts it; envelope 5 then becomes the previous one.
+     * behaviour version that adopts it; envelope 6 then becomes the previous one.
      */
     public static final SnapshotLayouts<Layout> LAYOUTS = SnapshotLayouts.<Layout>of("matching snapshot")
-            .current(ENVELOPE_V5, ENVELOPE_V5, 2L, envelope(ENVELOPE_V5))
+            .current(ENVELOPE_V6, ENVELOPE_V6, 2L, envelope(ENVELOPE_V6))
+            .retired(ENVELOPE_V5, ENVELOPE_V5)
             .retired(ENVELOPE_V4, ENVELOPE_V4)
             .retired(ENVELOPE_V3, ENVELOPE_V3)
             .retired(ENVELOPE_V2, ENVELOPE_V2)
@@ -365,8 +375,8 @@ public final class SnapshotCodec {
         // genesis NOTHING is written here (the image is the virgin body and the trailer).
         // Markets are already normalized (marketId-ascending) in EngineConfigState, so these
         // bytes are deterministic across replicas and across serialize passes.
-        if (envelopeVersion != ENVELOPE_V5) {
-            throw new IllegalStateException("[SNAPSHOT] this build writes envelope 5 only, not " + envelopeVersion);
+        if (envelopeVersion != ENVELOPE_V6) {
+            throw new IllegalStateException("[SNAPSHOT] this build writes envelope 6 only, not " + envelopeVersion);
         }
         final com.match.application.engine.EngineConfigState config = engine.getEngineConfig();
         if (config != null) {
@@ -434,6 +444,9 @@ public final class SnapshotCodec {
         }
         // The time trailer ends the payload: the book clocks, their count, the unit, the log time.
         pos = writeBookClocks(engine, dst, pos);
+        dst.putLong(pos, engine.termPosition());
+        dst.putInt(pos + 8, engine.termLevel());
+        pos += TERM_LENGTH;
         dst.putByte(pos, unitCode);
         pos += CLUSTER_TIME_UNIT_LENGTH;
         dst.putLong(pos, engine.logTime());
@@ -509,7 +522,7 @@ public final class SnapshotCodec {
                     + "): refusing a bare or foreign snapshot image");
         }
         final int envelopeVersion = src.getInt(offset + ENVELOPE_VERSION_OFFSET);
-        if (envelopeVersion != expectedEnvelopeVersion || envelopeVersion != ENVELOPE_V5
+        if (envelopeVersion != expectedEnvelopeVersion || envelopeVersion != ENVELOPE_V6
                 || src.getInt(offset + ENVELOPE_LENGTH_OFFSET) != length - ENVELOPE_HEADER_LENGTH)
             throw new IllegalStateException("Unsupported/truncated durable snapshot");
         {
@@ -539,6 +552,14 @@ public final class SnapshotCodec {
                 || (long) bookClockCount * BOOK_CLOCK_LENGTH > length - TIME_TRAILER_FIXED_LENGTH) {
             throw new IllegalStateException("[SNAPSHOT] book clock count " + bookClockCount + " out of range"
                     + " (corrupt snapshot)");
+        }
+        final int termAt = offset + length - TIME_TRAILER_FIXED_LENGTH + 4;
+        final long termPosition = src.getLong(termAt);
+        final int termLevel = src.getInt(termAt + 8);
+        if (termPosition < 0 ? termPosition != -1L || termLevel != -1
+                : termLevel < 0 || termLevel > com.openexchange.cluster.MemberCompat.MAX_LEVEL) {
+            throw new IllegalStateException("[SNAPSHOT] leadership term out of range: position " + termPosition
+                    + " leader level " + termLevel + " (corrupt snapshot)");
         }
         int pos = offset;
         final int end = offset + length - TIME_TRAILER_FIXED_LENGTH - bookClockCount * BOOK_CLOCK_LENGTH;
@@ -580,7 +601,7 @@ public final class SnapshotCodec {
         // keys strictly ascending and its values >= 1; the bijection with the resting legs is checked once the books
         // are restored.
         if (end - pos < 4) {
-            throw new IllegalStateException("[SNAPSHOT] R11: envelope 5 without the omsMap section (corrupt snapshot)");
+            throw new IllegalStateException("[SNAPSHOT] R11: envelope 6 without the omsMap section (corrupt snapshot)");
         }
         final int omsMapCount = src.getInt(pos);
         pos += 4;
@@ -616,11 +637,12 @@ public final class SnapshotCodec {
                         + " (a clean genesis is required)");
             }
             engine.restoreLogTime(logTime);
+            engine.restoreTerm(termPosition, termLevel);
             return new Decoded(orderIdGen, tradeIdGen, clusterTimeUnit, 0,
                     offset + length - originalOffset, false, false);
         }
         if (src.getByte(pos) != 1) {
-            throw new IllegalStateException("[SNAPSHOT] envelope 5: byte " + src.getByte(pos) + " where the"
+            throw new IllegalStateException("[SNAPSHOT] envelope 6: byte " + src.getByte(pos) + " where the"
                     + " engineConfig block (marker 1) or the end of the blocks must be (corrupt snapshot)");
         }
         pos += 1;
@@ -654,7 +676,7 @@ public final class SnapshotCodec {
         }
         // The identity block directly follows the config block, always.
         if (!(pos + 1 <= end && src.getByte(pos) == IDENTITY_MARKER)) {
-            throw new IllegalStateException("[SNAPSHOT] envelope 5 without the identity block (marker 3)"
+            throw new IllegalStateException("[SNAPSHOT] envelope 6 without the identity block (marker 3)"
                     + " after the config block (corrupt snapshot)");
         }
         if (end - pos < IDENTITY_BLOCK_LENGTH) {
@@ -703,7 +725,7 @@ public final class SnapshotCodec {
                         behaviorVersion, commandLedgerCapacity, genesisId, maxWireVersion);
         // A recorded config was validated at accept time, so an invalid one here means snapshot corruption: fail
         // the boot loudly rather than build or record a half-wrong engine. A structurally valid but unsupported
-        // value (behaviour 3, ceiling 13) is restored; the node-local check then halts the node.
+        // value (a behaviour or ceiling above the jar's) is restored; the node-local check then halts the node.
         final String invalid = config.invalidReason();
         if (invalid != null) {
             throw new IllegalStateException(
@@ -746,6 +768,7 @@ public final class SnapshotCodec {
         engine.restoreIdentity(meEpoch, nextJournalSeq, behaviorVersion);
         engine.restoreLedgerV2(ledger);
         engine.restoreLogTime(logTime);
+        engine.restoreTerm(termPosition, termLevel);
         return new Decoded(orderIdGen, tradeIdGen, clusterTimeUnit,
                 0, offset + length - originalOffset, true, true);
     }
@@ -866,7 +889,7 @@ public final class SnapshotCodec {
 
     /**
      * The length of the time trailer at the end of a sealed image of {@code imageLength} bytes: the book clocks,
-     * their count, the unit byte and the log time. The blocks before it end at {@code imageLength - timeTrailerLength}.
+     * their count, the term, the unit byte and the log time. The blocks before it end at {@code imageLength - timeTrailerLength}.
      */
     static int timeTrailerLength(final DirectBuffer image, final int imageLength) {
         return TIME_TRAILER_FIXED_LENGTH + image.getInt(imageLength - TIME_TRAILER_FIXED_LENGTH) * BOOK_CLOCK_LENGTH;

@@ -72,8 +72,9 @@ record OfflineReplay(long snapshotPosition, long targetPosition, int events, Str
                         engine.onTimerEvent(id, position, timestamp);
                     }
                     case 5 -> {
-                        require(length == 0, "invalid term");
-                        engine.onNewLeadershipTermEvent(id, position, timestamp, unit);
+                        require(length == Integer.BYTES, "invalid term: no leader app version");
+                        engine.onNewLeadershipTermEvent(id, position, timestamp, unit,
+                                java.nio.ByteBuffer.wrap(payload).getInt());
                     }
                     default -> throw new IOException("unknown callback");
                 }

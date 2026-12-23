@@ -10,7 +10,8 @@ package com.match.application.engine;
  *
  * <p>The settlement journal and the heartbeat hold THIS reference, never a copy, so a later bind
  * is seen by both. Every field is written on the cluster service thread only. {@link #meEpoch} is
- * volatile because the /metrics scraper reads it ({@code match_engine_me_epoch}).</p>
+ * volatile because the /metrics scraper reads it ({@code match_engine_me_epoch}). The behaviour is the one value that
+ * changes after the bind: one step up, by a switch.</p>
  *
  * <p>Invariant on every restore and after every decision: bound iff a config is recorded, and then
  * {@code meEpoch == genesisId > 0}, {@code behaviorVersion >= 2} and {@code nextJournalSeq >= 2}.</p>
@@ -31,7 +32,8 @@ public final class MeIdentity {
             throw new ExceptionInInitializerError(e);
         }
     }
-    private long behaviorVersion;
+    // Volatile: the egress publisher threads read it for the version of a frame (RecordedVersions).
+    private volatile long behaviorVersion;
 
     /** True once the genesis (FRESH) or a restore has bound the epoch. */
     public boolean isBound() {
@@ -41,6 +43,11 @@ public final class MeIdentity {
     /** The recorded genesisId once bound, else 0 (stamped on every journal record and heartbeat). */
     public long meEpoch() {
         return meEpoch;
+    }
+
+    /** The highest journalSeq assigned so far; 0 before the first record. */
+    public long journalHead() {
+        return Math.max(0L, nextJournalSeq() - 1);
     }
 
     /** The next journalSeq to allocate; 0 while unbound. Safe from any thread (acquire). */
@@ -73,6 +80,20 @@ public final class MeIdentity {
         NEXT_JOURNAL_SEQ.setRelease(this, 1L);
         this.behaviorVersion = recordedBehaviorVersion;
         this.meEpoch = genesisId;
+    }
+
+    /**
+     * A switch: the recorded behaviour goes up by one.
+     *
+     * @throws IllegalStateException when unbound or for any other step (the state machine decided it, so this is a
+     *                               programming error)
+     */
+    void switchBehavior(final long next) {
+        if (!isBound() || next != behaviorVersion + 1) {
+            throw new IllegalStateException("behaviour " + behaviorVersion + " -> " + next + " is not one step up of a"
+                    + " bound identity");
+        }
+        this.behaviorVersion = next;
     }
 
     /**

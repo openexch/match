@@ -47,7 +47,7 @@ public class MeStalledSessionClusterTest {
             final MeClusterHarness.Member leader = h.awaitLeader(null, 30_000);
             try (AeronCluster reading = h.connect(ClusterSessionClass.ADMIN);
                  AeronCluster silent = h.connect(ClusterSessionClass.FORWARDER)) {
-                assertTrue(MeClusterHarness.offer(reading, engineConfig(1, 2, G, 13, 1_000), 10_000) > 0);
+                assertTrue(MeClusterHarness.offer(reading, engineConfig(1, 2, G, 14, 1_000), 10_000) > 0);
                 assertTrue(MeClusterHarness.await(reading,
                         () -> h.engineConfigRecords.get() >= MeClusterHarness.MEMBERS, 20_000));
                 assertTrue(MeClusterHarness.await(reading, () -> everyMemberHolds(h, 2), 20_000));

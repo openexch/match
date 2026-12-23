@@ -60,10 +60,10 @@ public final class EngineConfigState {
     /** Largest legal uint32 value (4294967295 is the SBE uint32 null). */
     public static final long UINT32_MAX_VALUE = 4_294_967_294L;
     /**
-     * Smallest recordable wire ceiling: order schema 13, the wire floor of this genesis (SbeDemuxer drops every
+     * Smallest recordable wire ceiling: order schema 14, the wire floor of this genesis (SbeDemuxer drops every
      * earlier header), so a lower ceiling would leave no frame to accept.
      */
-    public static final long MIN_MAX_WIRE_VERSION = 13L;
+    public static final long MIN_MAX_WIRE_VERSION = 14L;
     /** Largest legal uint16 value (65535 is the SBE uint16 null). */
     public static final long UINT16_MAX_VALUE = 65_534L;
 
@@ -271,12 +271,12 @@ public final class EngineConfigState {
     }
 
     /**
-     * Row 15 (BUMP): this config with {@code configVersion} and {@code maxWireVersion}
-     * replaced; every other field (the other two v12 values and the markets) is kept.
+     * BUMP and SWITCH: this config with {@code configVersion}, {@code behaviorVersion} and {@code maxWireVersion}
+     * replaced; every other field (the creation values, the ledger capacity and the genesis id) is kept.
      */
-    public EngineConfigState withConfigVersionAndCeiling(long newConfigVersion, long newMaxWireVersion) {
+    public EngineConfigState withVersions(long newConfigVersion, long newBehaviorVersion, long newMaxWireVersion) {
         return new EngineConfigState(newConfigVersion, impl, bookCapacity, maxMatchesPerOrder,
-                maxOrdersPerLevel, markets, behaviorVersion, commandLedgerCapacity, genesisId,
+                maxOrdersPerLevel, markets, newBehaviorVersion, commandLedgerCapacity, genesisId,
                 newMaxWireVersion);
     }
 

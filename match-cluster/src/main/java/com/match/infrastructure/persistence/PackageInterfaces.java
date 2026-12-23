@@ -52,8 +52,8 @@ public final class PackageInterfaces {
     /** The interfaces this build provides, by manifest name. */
     public static Map<String, Integer> provides() {
         final Map<String, Integer> p = new TreeMap<>();
-        p.put("order-wire", com.match.infrastructure.generated.MessageHeaderDecoder.SCHEMA_VERSION);
-        p.put("me-journal", com.match.infrastructure.mejournal.generated.MessageHeaderEncoder.SCHEMA_VERSION);
+        p.put("order-wire", com.match.application.engine.BehaviorVersions.PRODUCTION.newest().orderWire());
+        p.put("me-journal", com.match.application.engine.BehaviorVersions.PRODUCTION.newest().meJournal());
         p.put("match-behaviour", Arrays.stream(MatchMemberCompat.behaviors()).max().orElseThrow());
         p.put("config-status", ConfigStatusWriter.FORMAT_VERSION);
         p.put("cluster-auth", CLUSTER_AUTH);

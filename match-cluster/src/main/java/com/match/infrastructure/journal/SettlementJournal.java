@@ -2,6 +2,7 @@
 package com.match.infrastructure.journal;
 
 import com.match.application.engine.MeIdentity;
+import com.match.application.engine.RecordedVersions;
 import com.match.domain.commands.DurableOutcomeView;
 import com.match.infrastructure.Logger;
 import com.match.infrastructure.mejournal.generated.BooleanType;
@@ -35,7 +36,8 @@ import java.nio.ByteBuffer;
  * has stalled; blocking degrades this node to a lagging replica while the other replicas'
  * journals continue — the correct trade for money integrity.
  *
- * Wire: ME journal schemaId 4 version 2 ({@code me-journal-schema.xml}).
+ * Wire: ME journal schemaId 4 ({@code me-journal-schema.xml}); the version in every header is the one of the
+ * recorded behaviour ({@link RecordedVersions#meJournal()}), whatever build this is.
  * Every record is encoded whole into {@link #scratch} and offered as ONE ring
  * message, which the writer agent offers as ONE unfragmented frame; the largest legal frame is
  * {@link #MAX_FRAME_LENGTH} (a 48-entry {@code CommandRelease}), below the 1376 B payload of the
@@ -74,6 +76,7 @@ public final class SettlementJournal {
      * service thread starts (thread start publishes it); read on the service thread.
      */
     private MeIdentity identity = new MeIdentity();
+    private RecordedVersions versions = new RecordedVersions(identity);
 
     /** Spin count between escalating "journal stalled" logs while blocked on a full ring. */
     private static final long SPINS_PER_STALL_LOG = 50_000_000L;
@@ -101,14 +104,12 @@ public final class SettlementJournal {
     }
 
     /**
-     * Bind the engine's {@link MeIdentity}; every later append stamps its meEpoch (and
-     * record 3 its behaviour). Called once at bootstrap (AppClusteredService.setSettlementJournal).
+     * Bind the engine's {@link MeIdentity} and versions; every later append stamps its meEpoch, the journal version
+     * of its behaviour (and record 3 the behaviour itself). Called once at bootstrap (AppClusteredService.setSettlementJournal).
      */
-    public void bindIdentity(final MeIdentity engineIdentity) {
-        if (engineIdentity == null) {
-            throw new IllegalArgumentException("MeIdentity must not be null");
-        }
-        this.identity = engineIdentity;
+    public void bindIdentity(final RecordedVersions engineVersions) {
+        this.versions = java.util.Objects.requireNonNull(engineVersions, "engineVersions");
+        this.identity = engineVersions.identity();
     }
 
     /** The ring the {@link JournalWriterAgent} drains. */
@@ -199,7 +200,7 @@ public final class SettlementJournal {
     }
 
     /**
-     * Record 5 ({@code EngineConfig}): the journaled state-machine decision (FRESH or BUMP). {@code journalSeq} is the state machine's allocation; meEpoch is
+     * Record 5 ({@code EngineConfig}): the journaled state-machine decision (FRESH, BUMP or SWITCH). {@code journalSeq} is the state machine's allocation; meEpoch is
      * stamped from the bound identity.
      */
     public void appendEngineConfig(final long journalSeq, final long egressSeq, final long configVersion,
@@ -317,11 +318,12 @@ public final class SettlementJournal {
     }
 
     /**
-     * Write to the ring; on a full ring, spin until space frees (block, never shed).
+     * Stamp the frame's journal version and write it to the ring; on a full ring, spin until space frees (block, never shed).
      * Escalates with an ERROR log periodically so a stalled journal archive is impossible
      * to miss, mirroring the existing RING BUFFER FULL idiom in MatchEventPublisher.
      */
     private void blockingWrite(final int msgTypeId, final int length, final long entryId) {
+        headerEncoder.version(versions.meJournal()); // still wrapped on this frame's header
         if (ringBuffer.write(msgTypeId, scratch, 0, length)) {
             return;
         }

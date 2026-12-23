@@ -307,7 +307,7 @@ public class AppClusteredService implements ClusteredService {
     public void setSettlementJournal(final com.match.infrastructure.journal.SettlementJournal journal) {
         // The journal stamps meEpoch from THE engine's identity (a reference, not a copy).
         if (journal != null) {
-            journal.bindIdentity(engine.meIdentity());
+            journal.bindIdentity(engine.versions());
         }
         eventPublisher.setSettlementJournal(journal);
         settlementJournal = journal;
@@ -1169,7 +1169,7 @@ public class AppClusteredService implements ClusteredService {
     }
 
     /**
-     * The EngineConfig handler: the decision table, then, when the recorded config changed (FRESH, BUMP), the
+     * The EngineConfig handler: the decision table, then, when the recorded config changed (FRESH, BUMP, SWITCH), the
      * config status of the entry that applied it. Every other decision records nothing and writes nothing.
      */
     private void applyEngineConfig(final com.match.application.engine.EngineConfigState incoming) {
@@ -1251,7 +1251,7 @@ public class AppClusteredService implements ClusteredService {
                     // decision table + the refusal before the genesis.
                     .gauge("match_supported_behavior_versions",
                             "Behavior versions this build supports, as a bitmask (bit v-1): 2 = {2}",
-                            () -> com.match.application.engine.EngineConfigStateMachine.SUPPORTED_BEHAVIOR_VERSIONS_MASK)
+                            () -> engine.behaviors().mask())
                     .gauge("match_engine_behavior_version",
                             "Recorded behaviour version of the replicated EngineConfig; 0 when none is recorded",
                             engineConfigStateMachine::recordedBehaviorVersion)
@@ -1266,7 +1266,7 @@ public class AppClusteredService implements ClusteredService {
                             () -> (long) MatchMemberCompat.WIRE_FLOOR)
                     .gauge("match_supported_max_wire_version",
                             "Highest order-schema version this build decodes",
-                            () -> (long) com.match.application.engine.EngineConfigStateMachine.SUPPORTED_MAX_WIRE_VERSION)
+                            () -> (long) engine.behaviors().maxOrderWire())
                     .gauge("match_engine_max_wire_version",
                             "Recorded wire ceiling (maxWireVersion) of the replicated EngineConfig; 0 when none is recorded",
                             engineConfigStateMachine::recordedMaxWireVersion)
@@ -1288,6 +1288,9 @@ public class AppClusteredService implements ClusteredService {
                     .counter("match_engine_config_bumps_total",
                             "EngineConfig BUMP decisions: recorded configVersion and wire ceiling raised",
                             engineConfigStateMachine::bumpCount)
+                    .counter("match_engine_config_switches_total",
+                            "EngineConfig SWITCH decisions: the recorded behaviour went up by one",
+                            engineConfigStateMachine::switchCount)
                     .counter("match_ingress_above_ceiling_invalid_total",
                             "DurableOrderCommand frames above the recorded wire ceiling, journaled as INVALID (record 3 result 8)",
                             sbeDemuxer::aboveCeilingInvalidCount)
@@ -1627,7 +1630,9 @@ public class AppClusteredService implements ClusteredService {
     private void encodeAndSendOpenOrdersChunk(long requestId, long snapshotMaxOrderId,
                                               int chunkIndex, boolean isLast,
                                               long[] orderIds, int count) {
-        openOrdersEncoder.wrapAndApplyHeader(openOrdersBuffer, 0, openOrdersHeaderEncoder)
+        openOrdersEncoder.wrapAndApplyHeader(openOrdersBuffer, 0, openOrdersHeaderEncoder);
+        openOrdersHeaderEncoder.version(engine.versions().orderWire());
+        openOrdersEncoder
                 .requestId(requestId)
                 .snapshotMaxOrderId(snapshotMaxOrderId)
                 .chunkIndex(chunkIndex)
@@ -1733,7 +1738,9 @@ public class AppClusteredService implements ClusteredService {
         applicationCallbackDepth++;
         try {
             bindClusterTime(timeUnit, "term " + leadershipTermId + " event");
-            applyOnNewLeadershipTermEvent(leadershipTermId, logTime(timestamp));
+            if (engine.onLeadershipTerm(logPosition, com.openexchange.cluster.MemberCompat.fromAppVersion(appVersion))) {
+                applyOnNewLeadershipTermEvent(leadershipTermId, logTime(timestamp));
+            } // else: a repeat of an event this member's state already holds
         } catch (RuntimeException | Error failure) {
             failApplicationCallback();
             throw failure;
@@ -1876,7 +1883,8 @@ public class AppClusteredService implements ClusteredService {
                 MarketPublisher publisher = new MarketPublisher(
                     market.marketId,
                     market.symbol,
-                    subscriptionManager
+                    subscriptionManager,
+                    engine.versions()
                 );
                 publisher.setMatchingEngine(engine.getEngine(market.marketId));
                 publisher.setBroadcaster(aeronBroadcaster);
@@ -2406,6 +2414,7 @@ public class AppClusteredService implements ClusteredService {
      */
     int encodeKeepWarm(final org.agrona.MutableDirectBuffer dst, final int memberId, final long nowUs) {
         keepWarmEncoder.wrapAndApplyHeader(dst, 0, keepWarmHeaderEncoder);
+        keepWarmHeaderEncoder.version(engine.versions().orderWire());
         keepWarmEncoder
             // v8: nodeId is uint8 on the wire (member ids are 0-2); SBE's Java codec
             // takes uint8 as short.

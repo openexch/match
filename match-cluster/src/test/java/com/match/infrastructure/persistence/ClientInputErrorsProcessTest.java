@@ -182,7 +182,7 @@ public class ClientInputErrorsProcessTest {
         node = rig.startNodeOnDriver(env);
         try (AeronCluster admin = cluster(ClusterSessionClass.ADMIN)) {
             assertTrue("config accepted", MeClusterHarness.offer(admin,
-                    BehaviourTwoLog.engineConfig(1, 2, GENESIS, 13, 1_000), 10_000) > 0);
+                    BehaviourTwoLog.engineConfig(1, 2, GENESIS, 14, 1_000), 10_000) > 0);
         }
         orders(1, 10);
         sender = Aeron.connect(new Aeron.Context().aeronDirectoryName(node.aeronDir().toString())

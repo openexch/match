@@ -44,7 +44,8 @@ public class MarketPublisherWireV9Test {
     /** #136: each aggregation bucket carries the min (first-arriving) tradeId, unchanged by later merges. */
     @Test
     public void tradesBatchCarriesBucketFirstTradeId() throws Exception {
-        MarketPublisher pub = new MarketPublisher(1, "BTC-USD", null);
+        MarketPublisher pub = new MarketPublisher(1, "BTC-USD", null,
+                com.match.application.engine.Engine.deferredUntilConfig().versions());
         CapturingBroadcaster bc = new CapturingBroadcaster();
         pub.setBroadcaster(bc);
 
@@ -85,7 +86,8 @@ public class MarketPublisherWireV9Test {
     /** Every TradeExecutionBatch entry carries the per-trade deterministic cluster timestamp. */
     @Test
     public void tradeExecutionBatchCarriesPerEntryClusterTimestamp() throws Exception {
-        MarketPublisher pub = new MarketPublisher(1, "BTC-USD", null);
+        MarketPublisher pub = new MarketPublisher(1, "BTC-USD", null,
+                com.match.application.engine.Engine.deferredUntilConfig().versions());
         CapturingBroadcaster bc = new CapturingBroadcaster();
         pub.setBroadcaster(bc);
 
@@ -111,7 +113,8 @@ public class MarketPublisherWireV9Test {
     /** Every OrderStatusBatch entry carries the per-order deterministic cluster timestamp. */
     @Test
     public void orderStatusBatchCarriesPerEntryClusterTimestamp() throws Exception {
-        MarketPublisher pub = new MarketPublisher(1, "BTC-USD", null);
+        MarketPublisher pub = new MarketPublisher(1, "BTC-USD", null,
+                com.match.application.engine.Engine.deferredUntilConfig().versions());
         CapturingBroadcaster bc = new CapturingBroadcaster();
         pub.setBroadcaster(bc);
 

@@ -299,7 +299,7 @@ public class SbeDemuxerTest {
     // ==================== Schema-Version Gate (supported range) ====================
     //
     // The gate accepts versions in [MIN_SUPPORTED_SCHEMA_VERSION, SCHEMA_VERSION] and drops
-    // everything else BEFORE any body decode. Today the floor equals the ceiling (both 13, the
+    // everything else BEFORE any body decode. Today the floor equals the ceiling (both 14, the
     // clean genesis of microsecond cluster time), so the range degenerates to an exact match: the
     // below-floor and above-ceiling tests prove exactly that. All assertions reference the
     // constants, never literal versions, so a future additive ceiling keeps them meaningful: the
@@ -378,7 +378,7 @@ public class SbeDemuxerTest {
 
         demuxer.dispatchTrusted(buffer, 0, len, System.nanoTime());
 
-        // The recorded ceiling (13, the jar's top) decides first: a template 9 above it is journaled INVALID.
+        // The recorded ceiling (14, the jar's top) decides first: a template 9 above it is journaled INVALID.
         assertEquals("Above-ceiling durable frame is the above-ceiling INVALID",
                 1L, demuxer.aboveCeilingInvalidCount());
         assertEquals(0L, demuxer.schemaRejectCount());
@@ -598,7 +598,7 @@ public class SbeDemuxerTest {
     public void v11DurableCommandIsDroppedBelowTheFloor() {
         try (Durable d = new Durable()) {
             d.demuxer.dispatchTrusted(buffer, 0, encodeDurableV11(1), 1000L);
-            assertEquals("a pre-13 frame is a schema reject, before any body decode", 1, d.demuxer.schemaRejectCount());
+            assertEquals("a pre-14 frame is a schema reject, before any body decode", 1, d.demuxer.schemaRejectCount());
             assertEquals(0, d.demuxer.decodeRejectCount());
             assertEquals("never recorded", 0, d.engine.ledgerV2().size());
             assertTrue("nothing journaled", d.drain().isEmpty());

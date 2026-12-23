@@ -35,7 +35,8 @@ public class MarketPublisherOrderStatusReasonTest {
 
     /** Feed three order statuses (two rejects with reasons + one plain NEW) through one flush window. */
     private static byte[] encodeThreeStatuses(int rejectReason1, int rejectReason2) {
-        MarketPublisher pub = new MarketPublisher(1, "BTC-USD", null);
+        MarketPublisher pub = new MarketPublisher(1, "BTC-USD", null,
+                com.match.application.engine.Engine.deferredUntilConfig().versions());
         OrderStatusBatchCapturingBroadcaster bc = new OrderStatusBatchCapturingBroadcaster();
         pub.setBroadcaster(bc);
 
@@ -96,7 +97,8 @@ public class MarketPublisherOrderStatusReasonTest {
         // group blockLength by one and set the header version to 5. A v6 reader must then read the
         // reason as the nullValue 255 ("unknown / upstream too old to say") while every other field
         // parses.
-        MarketPublisher pub = new MarketPublisher(1, "BTC-USD", null);
+        MarketPublisher pub = new MarketPublisher(1, "BTC-USD", null,
+                com.match.application.engine.Engine.deferredUntilConfig().versions());
         OrderStatusBatchCapturingBroadcaster bc = new OrderStatusBatchCapturingBroadcaster();
         pub.setBroadcaster(bc);
         feed(pub, statusEvent(77L, OrderStatusType.REJECTED, OrderRejectReason.PRICE_OFF_TICK));
@@ -148,7 +150,8 @@ public class MarketPublisherOrderStatusReasonTest {
      */
     @Test
     public void endOfBatchEmitsWithoutWaitingForTheConflationFlush() {
-        MarketPublisher pub = new MarketPublisher(1, "BTC-USD", null);
+        MarketPublisher pub = new MarketPublisher(1, "BTC-USD", null,
+                com.match.application.engine.Engine.deferredUntilConfig().versions());
         OrderStatusBatchCapturingBroadcaster bc = new OrderStatusBatchCapturingBroadcaster();
         pub.setBroadcaster(bc);
 

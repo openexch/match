@@ -39,7 +39,7 @@ public class BoundedInputsDeterminismTest {
         final EngineConfigEncoder e = new EngineConfigEncoder();
         e.wrapAndApplyHeader(buffer, 0, new MessageHeaderEncoder()).configVersion(1)
                 .impl(array ? EngineImpl.ARRAY : EngineImpl.DIRECT).bookCapacity(array ? 256 : 0).maxMatchesPerOrder(100)
-                .maxOrdersPerLevel(array ? 0 : 64).behaviorVersion(2).commandLedgerCapacity(64).genesisId(G).maxWireVersion(13);
+                .maxOrdersPerLevel(array ? 0 : 64).behaviorVersion(2).commandLedgerCapacity(64).genesisId(G).maxWireVersion(14);
         e.marketsCount(1).next().marketId(MARKET).symbol("LOW-USD").minPrice(MIN).maxPrice(MIN + 100 * TICK).tickSize(TICK);
         return Arrays.copyOf(buffer.byteArray(), MessageHeaderEncoder.ENCODED_LENGTH + e.encodedLength());
     }

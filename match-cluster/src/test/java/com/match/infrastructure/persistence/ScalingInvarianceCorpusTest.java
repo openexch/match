@@ -83,7 +83,7 @@ public class ScalingInvarianceCorpusTest {
         service.flushIntervalInClusterUnits = converted;
         MeStubCluster.attach(service, cluster); // binds the unit the stub reports, as a term event or snapshot does
         assertEquals(unit, service.clusterTime().unit());
-        service.onNewLeadershipTermEvent(1, cluster.logPosition, cluster.time, 0, 0, 7, unit, 0);
+        service.onNewLeadershipTermEvent(1, cluster.nextPosition(), cluster.time, 0, 0, 7, unit, 0);
         final long[] armed = cluster.schedules.get(cluster.schedules.size() - 1);
         final long ahead = armed[1] - cluster.time;
         final long expected = unit.convert(FLUSH_INTERVAL_MS, TimeUnit.MILLISECONDS);

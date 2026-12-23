@@ -66,7 +66,7 @@ public class ClusterTimeHaltTest {
         }
 
         void term(final long term, final long timestamp, final TimeUnit unit) {
-            svc.service.onNewLeadershipTermEvent(term, cluster.logPosition, timestamp, 0, 0, 7, unit, 0);
+            svc.service.onNewLeadershipTermEvent(term, cluster.nextPosition(), timestamp, 0, 0, 7, unit, 0);
         }
 
         void apply(final ClusterSessionClass c, final long timestamp, final byte[] frame) {

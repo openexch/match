@@ -64,7 +64,8 @@ public class MarketPublisherTimeFieldsTest {
             com.match.infrastructure.persistence.SnapshotCodec.deserialize(image, 0, length, engine);
             assertEquals(impl + ": the log time rode the image", T2, engine.logTime());
             engine.republishRestoredBooks();
-            final MarketPublisher pub = new MarketPublisher(MARKET, "BTC-USD", null);
+            final MarketPublisher pub = new MarketPublisher(MARKET, "BTC-USD", null,
+                com.match.application.engine.Engine.deferredUntilConfig().versions());
             final Capture bc = new Capture();
             pub.setMatchingEngine(engine.getEngine(MARKET));
             pub.setBroadcaster(bc);
@@ -82,7 +83,8 @@ public class MarketPublisherTimeFieldsTest {
 
     private static void bookFramesCarryTheClusterTimeOfTheLastChange(final String impl) {
         final Engine engine = TestEngines.withCompiledMarkets(impl);
-        final MarketPublisher pub = new MarketPublisher(MARKET, "BTC-USD", null);
+        final MarketPublisher pub = new MarketPublisher(MARKET, "BTC-USD", null,
+                com.match.application.engine.Engine.deferredUntilConfig().versions());
         final Capture bc = new Capture();
         pub.setMatchingEngine(engine.getEngine(MARKET));
         pub.setBroadcaster(bc);
@@ -102,7 +104,8 @@ public class MarketPublisherTimeFieldsTest {
 
     @Test
     public void tradeAndStatusEntriesCarryClusterTimeAndTheBatchCarriesTheWallClock() throws Exception {
-        final MarketPublisher pub = new MarketPublisher(MARKET, "BTC-USD", null);
+        final MarketPublisher pub = new MarketPublisher(MARKET, "BTC-USD", null,
+                com.match.application.engine.Engine.deferredUntilConfig().versions());
         final Capture bc = new Capture();
         pub.setBroadcaster(bc);
 
@@ -142,7 +145,8 @@ public class MarketPublisherTimeFieldsTest {
     @Test
     public void controlAPublisherThatStampsTheWallClockIsNamed() {
         final Engine engine = TestEngines.withCompiledMarkets();
-        final MarketPublisher pub = new MarketPublisher(MARKET, "BTC-USD", null);
+        final MarketPublisher pub = new MarketPublisher(MARKET, "BTC-USD", null,
+                com.match.application.engine.Engine.deferredUntilConfig().versions());
         pub.bookClusterTime = false;
         final Capture bc = new Capture();
         pub.setMatchingEngine(engine.getEngine(MARKET));
@@ -211,7 +215,8 @@ public class MarketPublisherTimeFieldsTest {
      */
     @Test
     public void controlAPublisherThatStampsMillisecondsIsNamed() throws Exception {
-        final MarketPublisher pub = new MarketPublisher(MARKET, "BTC-USD", null);
+        final MarketPublisher pub = new MarketPublisher(MARKET, "BTC-USD", null,
+                com.match.application.engine.Engine.deferredUntilConfig().versions());
         pub.wallClockMicros = false;
         final Capture bc = new Capture();
         pub.setBroadcaster(bc);

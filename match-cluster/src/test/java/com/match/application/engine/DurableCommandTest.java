@@ -69,13 +69,13 @@ public class DurableCommandTest {
         journal.ringBuffer().read((t,b,i,n)->{ byte[] v=new byte[n]; b.getBytes(i,v); result.add(v); },1024);
         return result;
     }
-    // Independent wire fixture: schema 1/v13, template 9, block 80 (timeInForce @71, expectedOldRemaining @72).
+    // Independent wire fixture: schema 1/v14, template 9, block 80 (timeInForce @71, expectedOldRemaining @72).
     private void sendWire(long id, int kind, long old, long price, int tif, long expectedOldRemaining) {
         var b = new ExpandableArrayBuffer();
         b.putShort(0, (short)80, ByteOrder.LITTLE_ENDIAN);
         b.putShort(2, (short)9, ByteOrder.LITTLE_ENDIAN);
         b.putShort(4, (short)1, ByteOrder.LITTLE_ENDIAN);
-        b.putShort(6, (short)13, ByteOrder.LITTLE_ENDIAN);
+        b.putShort(6, (short)14, ByteOrder.LITTLE_ENDIAN);
         long[] values = {OMS, (id<<2)|kind, 100, OMS, old, price, QTY};
         for (int i=0; i<7; i++) b.putLong(8+i*8, values[i], ByteOrder.LITTLE_ENDIAN);
         b.putLong(64, 0, ByteOrder.LITTLE_ENDIAN);

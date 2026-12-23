@@ -27,7 +27,7 @@ public class JournalSeqSpliceDeterminismTest {
     static List<Entry> log() {
         final List<byte[]> f = new ArrayList<>();
         // ---- A ----
-        f.add(engineConfig(1, 2, G, 13, 50_000));                       // 0 FRESH (seq 1)
+        f.add(engineConfig(1, 2, G, 14, 50_000));                       // 0 FRESH (seq 1)
         f.add(durableCreate(1, 100, 9001, 1, 59_000, 1));               // 1 ask rests (order 1)
         f.add(durableCreate(2, 101, 9002, 1, 59_001, 1));               // 2 ask rests (order 2)
         f.add(durableCreate(3, 200, 9003, 0, 59_001, 2));               // 3 multi-trade command, ends A
@@ -39,7 +39,7 @@ public class JournalSeqSpliceDeterminismTest {
         f.add(retiredTemplate(1));                                      // 8 retired template: counted drop
         f.add(retiredTemplate(2));                                      // 9 retired template: counted drop
         f.add(durableCreate(1, 100, 9001, 1, 59_000, 1));               // 10 retry of entry 1: suppressed
-        f.add(engineConfig(2, 2, G, 13, 50_000));                       // 11 BUMP
+        f.add(engineConfig(2, 2, G, 14, 50_000));                       // 11 BUMP
         f.add(durableCreate(6, 500, 9006, 0, 57_000, 1));               // 12 bid rests
         return positioned(f);
     }
