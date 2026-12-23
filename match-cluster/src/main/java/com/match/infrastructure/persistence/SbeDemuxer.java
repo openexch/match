@@ -29,8 +29,15 @@ import java.nio.ByteOrder;
  *
  * <p>The ingress gate runs on log apply, on every member and on every replay (Aeron appends ingress without reading
  * it), so every member must judge a frame alike: a change to what it accepts is a member compatibility generation
- * change ({@link MatchMemberCompat}, g3.0 for the exact layout, g7.0 for order schema 14 only), never a level within one, and a new generation starts
- * from a clean genesis.</p>
+ * change ({@link MatchMemberCompat}, g3.0 for the exact layout, g7.0 for order schema 14 only), never a level within
+ * one, and a new generation starts from a clean genesis.</p>
+ *
+ * <p><b>A header version is judged by the recorded wire ceiling first, not by the jar.</b> Before a genesis nothing is
+ * recorded, and every build takes the lowest order wire of the member generation
+ * ({@link com.match.application.engine.EngineConfigState#MIN_MAX_WIRE_VERSION}, 14) as the ceiling, for every template.
+ * Judged by the jar's range, an older member would drop the genesis that a newer one applies. A sender therefore never
+ * stamps its own newest version: it stamps the version of the frames it receives from the engine, and 14 until the
+ * first one. 14 is accepted in every state.</p>
  */
 public class SbeDemuxer {
     private final Engine engine;
@@ -50,9 +57,9 @@ public class SbeDemuxer {
     private long schemaRejectCount;  // header schemaId/version outside this build's supported range
     private long decodeRejectCount;  // a body decode threw (e.g. out-of-range enum byte) — poison input, expected
     private long applyErrorCount;
-    // Frames above the RECORDED wire ceiling (only once a config is recorded). A
-    // template 9 whose v12 prefix is a valid intent is journaled INVALID (record 3 result 8);
-    // every other template is a counted drop. Same discipline as the reject counters.
+    // Frames above the wire ceiling (recordedCeiling()). After the genesis a template 9 whose
+    // known prefix is a valid intent is journaled INVALID (record 3 result 8); before it, it is the
+    // pre-config drop. Every other template is a counted drop. Same discipline as the reject counters.
     private long aboveCeilingInvalidCount;
     private long aboveCeilingDropCount;
     // Frames whose template id this build does not serve on ingress (retired ids such as 1-3 and
@@ -256,16 +263,16 @@ public class SbeDemuxer {
         // frame can never reach an out-of-range enum. The version check is a RANGE, not an
         // exact match: additive schema evolution must let an older-but-supported producer keep
         // flowing during a rolling upgrade; anything below the floor (pre-range history) or
-        // above this build's ceiling (fields this build cannot decode) is still dropped here.
+        // above this build's newest version (fields it cannot decode) is still dropped here.
         final int schemaId = headerDecoder.schemaId();
         final int version = headerDecoder.version();
-        // With a recorded config, a frame above the RECORDED
-        // ceiling is decided from the header and the replicated ceiling only, never by this
+        // A frame above the recorded ceiling (before a genesis: the generation's lowest wire)
+        // is decided from the header and that ceiling only, never by this
         // jar's supported version, so every member journals the same record at the same
         // position whatever its jar. It runs ahead of the version drop below: a later jar whose
         // supported version exceeds the recorded ceiling must still journal INVALID, exactly
         // like the members still at the ceiling. Cost on the hot path: one field
-        // read and a null check (no config recorded) or a behaviour compare.
+        // read and a null check.
         // The schema id first (another schema never reaches the ceiling rule), then the shared wire gate: above the
         // recorded ceiling, then this jar's range.
         final com.openexchange.cluster.WireCeiling.Verdict verdict = schemaId != EXPECTED_SCHEMA_ID
@@ -279,8 +286,9 @@ public class SbeDemuxer {
                 final long n = ++aboveCeilingDropCount;
                 if (shouldLogReject(n)) {
                     System.err.println("INGRESS REFUSED (above ceiling): templateId=" + headerDecoder.templateId()
-                            + " version=" + version + " is above the recorded maxWireVersion="
-                            + engine.getEngineConfig().maxWireVersion + " clusterSessionId=" + clusterSessionId
+                            + " version=" + version + " is above the "
+                            + (engine.configured() ? "recorded maxWireVersion=" : "wire ceiling before a genesis=")
+                            + recordedCeiling() + " clusterSessionId=" + clusterSessionId
                             + "; aboveCeilingDrops=" + n);
                 }
                 return;
@@ -638,11 +646,12 @@ public class SbeDemuxer {
     }
 
     /**
-     * The ceiling the wire gate reads: the recorded {@code maxWireVersion}, 0 (the rule is off) when no config is
-     * recorded.
+     * The ceiling the wire gate reads: the recorded {@code maxWireVersion}. With nothing recorded, the lowest order
+     * wire of the member generation: a constant that every build of the generation has, not this jar's newest version.
      */
     private long recordedCeiling() {
-        return engine.configured() ? engine.getEngineConfig().maxWireVersion : 0L;
+        return engine.configured() ? engine.getEngineConfig().maxWireVersion
+                : com.match.application.engine.EngineConfigState.MIN_MAX_WIRE_VERSION;
     }
 
     /** Scrapeable (match_ingress_above_ceiling_invalid_total): template-9 frames above the
@@ -652,7 +661,7 @@ public class SbeDemuxer {
     }
 
     /** Scrapeable (match_ingress_above_ceiling_drops_total): frames of any other template above
-     *  the recorded ceiling, dropped without mutation or journal. */
+     *  the recorded ceiling (before a genesis: the generation's lowest wire), dropped without mutation or journal. */
     public long aboveCeilingDropCount() {
         return aboveCeilingDropCount;
     }

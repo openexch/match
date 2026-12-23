@@ -77,7 +77,7 @@ public class BehaviorSwitchClusterTest {
                 orders(h, forwarder, 1, 6);
                 h.union.values().forEach(f -> assertEquals("before the switch", 2, version(f)));
 
-                send(admin, engineConfig(2, 3, G, 14, 1_000));
+                send(admin, engineConfig(2, 3, G, 15, 1_000));
                 assertTrue("record 5 of the switch on every member", MeClusterHarness.await(admin,
                         () -> h.engineConfigRecords.get() >= 2 * MeClusterHarness.MEMBERS, 20_000));
                 final long at = h.union.lastKey();
@@ -136,7 +136,7 @@ public class BehaviorSwitchClusterTest {
                 final long before = older.lastJournalSeq.get();
                 assertEquals("the three agree up to here", 0, h.unionMismatches.get());
 
-                send(admin, engineConfig(2, 3, G, 14, 1_000));
+                send(admin, engineConfig(2, 3, G, 15, 1_000));
                 assertTrue("the older member stops", MeClusterHarness.await(admin, () -> older.failFast.get() > 0,
                         20_000));
                 assertEquals(1, older.failFast.get());

@@ -22,7 +22,9 @@ import java.util.List;
  *       {@link Verdict#REFUSE};</li>
  *   <li>unknown, term level above the own one: this build cannot tell what the others do: {@link Verdict#STOP}.</li>
  * </ul>
- * <p>No two members that go on have answered differently.</p>
+ * <p>No two members that go on have answered differently. This reads an unknown value as one that a higher level
+ * brought, so a row is never dropped within a member generation: only a new generation, which starts from a clean
+ * genesis, may leave one out.</p>
  */
 public final class BehaviorVersions {
 
@@ -137,6 +139,15 @@ public final class BehaviorVersions {
             }
         }
         return judge(-1, termLevel);
+    }
+
+    /**
+     * False when this build knows {@code behavior} and its order wire is above {@code ceiling}: the engine would write
+     * a version that it refuses to receive. True for a behaviour this build does not know (it cannot tell).
+     */
+    public boolean ceilingCovers(final long behavior, final long ceiling) {
+        final Row r = find(behavior);
+        return r == null || r.orderWire() <= ceiling;
     }
 
     private Verdict judge(final int broughtBy, final int termLevel) {

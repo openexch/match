@@ -28,13 +28,13 @@ public class BehaviorSwitchLogTest {
     private record Step(long position, int leaderLevel, byte[] frame) {
     }
 
-    /** Terms of an old leader, a refused switch, a new leader, the switch, a raise of the ceiling, and orders between. */
+    /** Terms of an old leader, a refused switch, a new leader, the switch with its ceiling, a bump, and orders between. */
     private static List<Step> log() {
         final List<Step> log = new ArrayList<>();
         log.add(new Step(64, 0, null));
         final byte[][] first = {engineConfig(1, 2, G, 14, 1_000), create(1, 0, 100, 0, 59_000, 2),
-                engineConfig(2, 3, G, 14, 1_000), create(2, 0, 101, 1, 59_000, 1)};
-        final byte[][] second = {create(3, 0, 102, 0, 58_000, 1), engineConfig(2, 3, G, 14, 1_000),
+                engineConfig(2, 3, G, 15, 1_000), create(2, 0, 101, 1, 59_000, 1)};
+        final byte[][] second = {create(3, 0, 102, 0, 58_000, 1), engineConfig(2, 3, G, 15, 1_000),
                 create(4, 0, 103, 1, 59_000, 1), engineConfig(3, 3, G, 15, 1_000), create(5, 0, 104, 0, 57_000, 3)};
         long p = 64;
         for (final byte[] f : first) {
@@ -199,7 +199,7 @@ public class BehaviorSwitchLogTest {
 
         send(s, cluster, admin, engineConfig(1, 2, G, 14, 1_000));
         assertEquals(java.util.Set.of(14), ownFrames(s, cluster, forwarder));
-        send(s, cluster, admin, engineConfig(2, 3, G, 14, 1_000));
+        send(s, cluster, admin, engineConfig(2, 3, G, 15, 1_000));
         assertEquals(3L, engineOf(s).meIdentity().behaviorVersion());
         final JournalHeadRequestTest.Client later = new JournalHeadRequestTest.Client(32);
         cluster.sessions.add(later);

@@ -16,10 +16,17 @@ import com.match.infrastructure.Logger;
  * level the leader of the current term runs ({@link Engine#termLevel()}, replicated state), and {@link
  * BehaviorVersions} says which level brought which behaviour and wire. Before the first term event the level counts
  * as 0. A build that knows the change accepts it only in a term whose leader has at least that level; a build that
- * does not know it refuses while the leader's level is not above its own, and stops when it is. So one early command
- * changes nothing on any member, and a member left on the old build under a new leader stops before it writes a
- * record. What every build refuses alike (row 0, an engine that is not virgin, a jump, a step down) is refused first,
- * so no member stops for it.</p>
+ * does not know it refuses while the leader's level is not above its own, and stops when it is, before it writes a
+ * record. So a command under an old leader changes nothing and stops nobody. Under a new leader it stops every member
+ * still on the old build, and the engine cannot prevent that: the log carries the leader's level only. A tool that
+ * sends a genesis, a switch or a higher ceiling therefore first asks every member for its build, and sends only when
+ * all of them have the change. A stopped member meets the entry again at every start and comes back only on a build
+ * that has it. What every build refuses alike (row 0, an engine that is not virgin, a jump, a step down) is refused
+ * first, so no member stops for it.</p>
+ *
+ * <p><b>A behaviour is recorded only under a ceiling that covers its order wire</b>, else the engine would write a
+ * version that it refuses to receive. A build that knows the behaviour refuses such a genesis or switch; one that does
+ * not know it judges as above. The ceiling may rise before the switch or in the same command.</p>
  *
  * <p><b>Decision table</b> (first match wins after row 0). This build runs behaviour 2 only, so it
  * refuses every switch; behaviour 1 is retired (a clean genesis starts at 2), and the numbering of the rows is kept:</p>
@@ -29,7 +36,8 @@ import com.match.infrastructure.Logger;
  *   <li>(row 1, FRESH at behaviour 1, is retired.)</li>
  *   <li>none recorded, the engine not virgin: REJECTED_INVALID. None recorded, the behaviour or the ceiling not
  *       carried by the build or the term's leader: REJECTED_INVALID, or STOPPED (exit 78) where the leader's level is
- *       above this build's. Nothing is bound in either case. Otherwise FRESH (engines from config, four recorded,
+ *       above this build's. The ceiling below the behaviour's order wire: REJECTED_INVALID. Nothing is bound in any
+ *       of these cases. Otherwise FRESH (engines from config, four recorded,
  *       identity bound, journalSeq 1 consumed, record 5 FRESH).</li>
  *   <li>(rows 3 to 7, the removed launch mode and a recorded behaviour 1, are retired.)</li>
  *   <li>R, {@code sameBehaviourTwoConfig}: DUPLICATE.</li>
@@ -43,6 +51,7 @@ import com.match.infrastructure.Logger;
  *   <li>same, t = R.t + 1 or the ceiling one step up, and the build or the term's leader does not carry it:
  *       REJECTED_SWITCH or REJECTED_CEILING_RAISED, or STOPPED (exit 78) where the leader's level is above this
  *       build's.</li>
+ *   <li>same, t = R.t + 1 under a ceiling below its order wire: REJECTED_SWITCH.</li>
  *   <li>same, t = R.t + 1: SWITCH (R.cv, R.t and R.maxWireVersion raised, the identity's behaviour with them, next
  *       journalSeq, record 5 SWITCH in the new behaviour's journal version).</li>
  *   <li>otherwise: BUMP (R.cv and R.maxWireVersion raised, next journalSeq, record 5 BUMP).</li>
@@ -50,7 +59,8 @@ import com.match.infrastructure.Logger;
  *
  * <p>Record 5 is appended through the injected {@link DecisionJournal}. A member that stops writes none. At the
  * genesis and after a restore the node-local check runs first (a recorded behaviour or ceiling the jar does not
- * carry), so no core can bind an epoch whose producer could not run it.</p>
+ * carry, or a ceiling below the behaviour's order wire), so no core can bind an epoch whose producer could not run
+ * it.</p>
  *
  * <p>Counters are plain longs written on the service thread and read by the /metrics scraper —
  * the same discipline as {@code SbeDemuxer}'s ingress counters. The fail-fast hook is injected
@@ -148,6 +158,9 @@ public final class EngineConfigStateMachine {
             if (behavior == BehaviorVersions.Verdict.REFUSE) {
                 return reject(Decision.REJECTED_INVALID, "genesis at behaviour " + t + notCarried(), null, incoming);
             }
+            if (!engine.behaviors().ceilingCovers(t, incoming.maxWireVersion)) {
+                return reject(Decision.REJECTED_INVALID, "genesis at " + notCovered(incoming), null, incoming);
+            }
             if (ceiling == BehaviorVersions.Verdict.REFUSE) {
                 return reject(Decision.REJECTED_INVALID, "genesis at maxWireVersion " + incoming.maxWireVersion
                         + notCarried(), null, incoming);
@@ -211,6 +224,9 @@ public final class EngineConfigStateMachine {
             return reject(Decision.REJECTED_SWITCH, "behaviour " + recorded.behaviorVersion + " -> " + t
                     + notCarried(), recorded, incoming);
         }
+        if (switches && !engine.behaviors().ceilingCovers(t, incoming.maxWireVersion)) {
+            return reject(Decision.REJECTED_SWITCH, "switch to " + notCovered(incoming), recorded, incoming);
+        }
         if (ceiling == BehaviorVersions.Verdict.REFUSE) {
             return reject(Decision.REJECTED_CEILING_RAISED, "maxWireVersion " + recorded.maxWireVersion + " -> "
                     + incoming.maxWireVersion + notCarried(), recorded, incoming);
@@ -224,6 +240,13 @@ public final class EngineConfigStateMachine {
     // Before the first term event the level counts as 0.
     private int termLevel() {
         return Math.max(0, engine.termLevel());
+    }
+
+    // Only for a behaviour this build knows.
+    private String notCovered(EngineConfigState config) {
+        return "behaviour " + config.behaviorVersion + " writes order wire "
+                + engine.behaviors().row(config.behaviorVersion).orderWire() + ", above maxWireVersion "
+                + config.maxWireVersion;
     }
 
     private String notCarried() {
@@ -333,14 +356,14 @@ public final class EngineConfigStateMachine {
 
     /**
      * The node-local checks (fail-fast: never a reject from node-local truth): (a) the recorded
-     * behaviour is one this jar runs, (b) the jar is not below the recorded wire ceiling. Every
-     * failing one is logged CRITICAL naming the recorded value and this node's value, then the
+     * behaviour is one this jar runs, (b) the jar is not below the recorded wire ceiling, (c) that ceiling
+     * covers the order wire of the recorded behaviour. Every failing one is logged CRITICAL naming the recorded value and this node's value, then the
      * fail-fast (exit 78) runs AT MOST ONCE.
      *
      * @return true when every check passed
      */
     private boolean nodeLocalCheck(String context, EngineConfigState recorded) {
-        final java.util.List<String> failures = new java.util.ArrayList<>(2);
+        final java.util.List<String> failures = new java.util.ArrayList<>(3);
         // (a) the recorded behaviour is one this jar runs.
         if (!engine.behaviors().supports(recorded.behaviorVersion)) {
             failures.add("(a) recorded behaviorVersion=" + recorded.behaviorVersion
@@ -351,6 +374,10 @@ public final class EngineConfigStateMachine {
                 recorded.maxWireVersion, engine.behaviors().maxOrderWire(), "order-schema");
         if (jarBelow != null) {
             failures.add("(b) " + jarBelow);
+        }
+        // (c) no decision records a behaviour under a ceiling below its order wire.
+        if (!engine.behaviors().ceilingCovers(recorded.behaviorVersion, recorded.maxWireVersion)) {
+            failures.add("(c) recorded " + notCovered(recorded));
         }
         if (failures.isEmpty()) {
             System.out.println("[ENGINE-CONFIG] node-local check OK (" + context + ")");

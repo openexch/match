@@ -61,7 +61,8 @@ public final class EngineConfigState {
     public static final long UINT32_MAX_VALUE = 4_294_967_294L;
     /**
      * Smallest recordable wire ceiling: order schema 14, the wire floor of this genesis (SbeDemuxer drops every
-     * earlier header), so a lower ceiling would leave no frame to accept.
+     * earlier header), so a lower ceiling would leave no frame to accept. It is also the ceiling every build applies
+     * to a frame's header before a genesis. A constant of the member generation: it changes only with a new one.
      */
     public static final long MIN_MAX_WIRE_VERSION = 14L;
     /** Largest legal uint16 value (65535 is the SBE uint16 null). */

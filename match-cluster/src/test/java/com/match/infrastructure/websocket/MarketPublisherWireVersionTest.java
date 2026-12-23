@@ -49,7 +49,7 @@ public class MarketPublisherWireVersionTest {
             egress(engine, pub, 128L, 1);
             assertEquals("behaviour 2 on the next build", 14, out.only(EVERY_TEMPLATE));
 
-            assertEquals(Decision.SWITCH, h.apply(config(2, 3, G, 14, 50_000), 1_024L));
+            assertEquals(Decision.SWITCH, h.apply(config(2, 3, G, 15, 50_000), 1_024L));
             out.seen.clear();
             egress(engine, pub, 1_152L, 11);
             // the book is a delta now: its snapshot went out before

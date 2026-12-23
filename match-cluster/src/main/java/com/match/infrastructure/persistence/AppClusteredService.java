@@ -1297,7 +1297,7 @@ public class AppClusteredService implements ClusteredService {
                             "DurableOrderCommand frames above the recorded wire ceiling, journaled as INVALID (record 3 result 8)",
                             sbeDemuxer::aboveCeilingInvalidCount)
                     .counter("match_ingress_above_ceiling_drops_total",
-                            "Frames of any other template above the recorded wire ceiling, dropped without mutation or journal",
+                            "Frames of any other template above the recorded wire ceiling (14 before a genesis), dropped without mutation or journal",
                             sbeDemuxer::aboveCeilingDropCount)
                     .counter("match_dark_engine_config_records_total",
                             "EngineConfig FRESH/BUMP decisions applied but not journaled because the settlement journal is off on this node",

@@ -2,10 +2,14 @@
 package com.match.infrastructure.persistence;
 
 import com.match.application.engine.BehaviourTwoHarness;
+import com.match.application.engine.Engine;
+import com.match.application.engine.EngineConfigStateMachine;
+import com.match.application.engine.NextBuild;
 import com.match.domain.FixedPoint;
 import com.match.domain.commands.DurableCommandOutcome;
 import org.junit.Test;
 
+import java.util.ArrayList;
 import java.util.List;
 
 import static com.match.application.engine.BehaviourTwoHarness.G;
@@ -15,7 +19,7 @@ import static org.junit.Assert.*;
 /**
  * Frames above the RECORDED wire ceiling. Decided from the
  * header and the replicated ceiling only, so every replica journals the same record at the same
- * position whatever its jar.
+ * position whatever its jar. Before a genesis the ceiling is the generation's lowest wire.
  */
 public class AboveCeilingFrameTest {
 
@@ -147,17 +151,6 @@ public class AboveCeilingFrameTest {
         }
     }
 
-    @Test
-    public void beforeTheGenesisTheSchemaGateDecides() {
-        try (Replica r = new Replica()) {
-            assertNull("no config recorded: no ceiling", r.h.engine.getEngineConfig());
-            r.apply(new Entry(withHeaderVersion(durable(7, 0, 100, 9001, 0, 0, 59_000, 1, 0, 0), 15), POS, TS));
-            assertEquals(1, r.demuxer.schemaRejectCount());
-            assertEquals(0, r.demuxer.aboveCeilingInvalidCount());
-            assertEquals(0, r.demuxer.aboveCeilingDropCount());
-            assertTrue(r.h.drain().isEmpty());
-        }
-    }
     /**
      * A later jar (supported version 15) at recorded ceiling 14 journals a v15
      * template 9 as INVALID, byte-equal to a v14 member at the same position. The rule reads the
@@ -194,6 +187,80 @@ public class AboveCeilingFrameTest {
             final List<byte[]> f = v15Jar.apply(new Entry(v15, POS, TS));
             assertEquals(DurableCommandOutcome.APPLIED, BehaviourTwoHarness.record3(f.get(0)).result());
             assertEquals(1, v15Jar.h.engine.ledgerV2().size());
+        }
+    }
+
+    // ---- before a genesis: this build beside the next one ----
+
+    /** This build and the next one, both before the genesis, in a term whose leader runs {@code level}. */
+    private static List<Replica> bothBuilds(final int level) {
+        return List.of(new Replica(NextBuild.inTermOf(Engine.deferredUntilConfig(), 32L, level)),
+                new Replica(NextBuild.inTermOf(NextBuild.engine(), 32L, level), NextBuild.ORDER_WIRE));
+    }
+
+    /** Header 15 is in the next build's range and above this one's: both drop it, and the same genesis at 14 goes. */
+    @Test
+    public void aGenesisAboveTheLowestWireIsDroppedByBothBuilds() {
+        for (int level = 0; level <= NextBuild.LEVEL; level++) {
+            final List<byte[]> after = new ArrayList<>();
+            for (final Replica r : bothBuilds(level)) {
+                try (r) {
+                    final String at = "level " + level + ", " + r.h.engine.behaviors();
+                    r.h.engine.advanceLogTime(TS); // the time of an entry counts on every member, dropped or not
+                    final byte[] before = r.snapshot();
+                    assertEquals(at, 0, r.apply(new Entry(
+                            withHeaderVersion(engineConfig(1, 2, G, 14, 50_000), 15), POS, TS)).size());
+                    assertTrue(at + ": never reached the table", r.h.decisions.isEmpty());
+                    assertTrue(at, r.h.engine.isVirgin());
+                    assertArrayEquals(at + ": no state changed", before, r.snapshot());
+                    assertEquals(at, 1, r.demuxer.aboveCeilingDropCount());
+                    assertEquals(at, 0, r.demuxer.schemaRejectCount());
+                    assertEquals(at, 0, r.h.failFast.get());
+
+                    assertEquals(at + ": record 5", 1,
+                            r.apply(new Entry(engineConfig(1, 2, G, 14, 50_000), POS + 128, TS)).size());
+                    assertEquals(at, List.of(EngineConfigStateMachine.Decision.FRESH), r.h.decisions);
+                    after.add(r.snapshot());
+                }
+            }
+            assertArrayEquals("both builds hold the same state", after.get(0), after.get(1));
+        }
+    }
+
+    /** The same for a template that is served before a genesis: the question for the journal head. */
+    @Test
+    public void aHeadRequestAboveTheLowestWireIsDroppedByBothBuilds() {
+        for (int level = 0; level <= NextBuild.LEVEL; level++) {
+            for (final Replica r : bothBuilds(level)) {
+                try (r) {
+                    final String at = "level " + level + ", " + r.h.engine.behaviors();
+                    final List<Long> asked = new ArrayList<>();
+                    r.demuxer.setJournalHeadRequestHandler((session, term, timeUs) -> asked.add(term));
+                    r.apply(new Entry(withHeaderVersion(JournalHeadRequestTest.headRequest(3, 5), 15), POS, TS));
+                    assertTrue(at, asked.isEmpty());
+                    assertEquals(at, 1, r.demuxer.aboveCeilingDropCount());
+                    assertEquals(at, 0, r.demuxer.schemaRejectCount());
+                    r.apply(new Entry(JournalHeadRequestTest.headRequest(4, 5), POS + 128, TS));
+                    assertEquals(at, List.of(4L), asked);
+                }
+            }
+        }
+    }
+
+    /** An order above the lowest wire has no epoch to be journaled under: the same drop as an order at 14. */
+    @Test
+    public void anOrderAboveTheLowestWireIsThePreGenesisDropOnBothBuilds() {
+        for (final Replica r : bothBuilds(NextBuild.LEVEL)) {
+            try (r) {
+                final byte[] order = durableCreate(7, 100, 9001, 0, 59_000, 1);
+                assertEquals(0, r.apply(new Entry(withHeaderVersion(order, 15), POS, TS)).size());
+                assertEquals(0, r.apply(new Entry(order, POS + 128, TS)).size());
+                assertEquals("both the same drop", 2, r.demuxer.preConfigOrderRejectCount());
+                assertEquals(0, r.demuxer.schemaRejectCount());
+                assertEquals(0, r.demuxer.aboveCeilingInvalidCount());
+                assertEquals(0, r.demuxer.aboveCeilingDropCount());
+                assertTrue(r.h.engine.isVirgin());
+            }
         }
     }
 }

@@ -21,8 +21,8 @@ import static com.match.application.engine.BehaviourTwoHarness.config;
 import static org.junit.Assert.*;
 
 /**
- * The node-local checks (a) supported behaviour, (b) wire ceiling within the jar ((c) and (d) went
- * with the launch mode). A failure halts the node and never rejects; record 5 is not written by a
+ * The node-local checks (a) supported behaviour, (b) wire ceiling within the jar, (c) wire ceiling at or above the
+ * order wire of the recorded behaviour. A failure halts the node and never rejects; record 5 is not written by a
  * node that failed the check. A genesis no level up to the term leader's carries is INVALID instead.
  */
 public class EngineConfigCrossCheckTest {
@@ -136,7 +136,7 @@ public class EngineConfigCrossCheckTest {
         for (String check : new String[]{"(a)", "(b)"}) {
             assertTrue(check + " logged: " + err, err.contains("CRITICAL (snapshot-restore): " + check));
         }
-        assertFalse("checks (c) and (d) are gone with the launch mode: " + err,
+        assertFalse("(c) is not asked of a behaviour this jar does not know, and there is no (d): " + err,
                 err.contains("(c)") || err.contains("(d)"));
     }
 
@@ -183,5 +183,23 @@ public class EngineConfigCrossCheckTest {
         assertEquals("failFast once", 1, node.failFast.get());
         assertTrue(err, err.contains("CRITICAL: snapshot refused:"));
         assertTrue(err, err.contains("R11"));
+    }
+
+    /** On a build that knows behaviour 3 (order wire 15): an image with it under ceiling 14 is not served. */
+    @Test
+    public void restoreOfACeilingBelowTheBehavioursWireHalts() {
+        final byte[] uncovered = withRecordedBehaviour(imageAt(config(1, 2, G, 14, 50_000)), 3);
+        final byte[] covered = withRecordedBehaviour(
+                withRecordedCeiling(imageAt(config(1, 2, G, 14, 50_000)), 15), 3);
+        for (final byte[] image : new byte[][]{uncovered, covered}) {
+            try (BehaviourTwoHarness h = new BehaviourTwoHarness(com.match.application.engine.NextBuild.engine())) {
+                SnapshotCodec.deserialize(new org.agrona.concurrent.UnsafeBuffer(image), 0, image.length, h.engine);
+                final boolean[] served = new boolean[1];
+                final String err = stderrOf(() -> served[0] = h.sm.checkAfterRestore());
+                assertEquals(err, image == covered, served[0]);
+                assertEquals(image == covered ? 0 : 1, h.failFast.get());
+                assertEquals(err, image != covered, err.contains("CRITICAL (snapshot-restore): (c)"));
+            }
+        }
     }
 }
