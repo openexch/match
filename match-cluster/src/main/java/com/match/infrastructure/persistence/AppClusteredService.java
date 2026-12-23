@@ -906,6 +906,8 @@ public class AppClusteredService implements ClusteredService {
         // P1.2 (match#31): OMS-requested open-order membership snapshot
         sbeDemuxer.setOpenOrdersSnapshotRequestHandler(this::emitOpenOrdersSnapshot);
 
+        sbeDemuxer.setJournalHeadRequestHandler(this::onJournalHeadRequest);
+
         // Slice C: EngineConfig commands route to the decision table. Order commands before the
         // genesis are refused by the demuxer (counted, nothing changes).
         sbeDemuxer.setEngineConfigHandler(this::applyEngineConfig);
@@ -1648,6 +1650,60 @@ public class AppClusteredService implements ClusteredService {
         aeronBroadcaster.broadcastReliable(openOrdersBuffer, 0, length);
     }
 
+    // ---- the journal head, asked through the log ----
+
+    // Leader only: the answers no offer took yet, by asking session, {checkTerm, checkTimeUs, journalHead}. The head is
+    // the one at the question's own log position, however late the answer leaves. A session's newer question replaces
+    // its older one. Node-local egress: no replicated state, no journal record, nothing in the snapshot.
+    private final org.agrona.collections.Long2ObjectHashMap<long[]> journalHeadPending =
+            new org.agrona.collections.Long2ObjectHashMap<>();
+    private final MessageHeaderEncoder journalHeadHeaderEncoder = new MessageHeaderEncoder();
+    private final com.match.infrastructure.generated.JournalHeadEncoder journalHeadEncoder =
+            new com.match.infrastructure.generated.JournalHeadEncoder();
+    private final UnsafeBuffer journalHeadBuffer = new UnsafeBuffer(new byte[MessageHeaderEncoder.ENCODED_LENGTH
+            + com.match.infrastructure.generated.JournalHeadEncoder.BLOCK_LENGTH]);
+
+    /**
+     * A RequestJournalHead at its log position. Every member applies it and changes nothing; the leader answers the
+     * session that asked. The question came back through the log, so a majority of the members holds it: a leader cut
+     * off from them never gets here, and every record this ME assigned before the question was asked is in the answer.
+     */
+    private void onJournalHeadRequest(final long clusterSessionId, final long checkTerm, final long checkTimeUs) {
+        if (cluster == null || cluster.role() != Cluster.Role.LEADER) {
+            return;
+        }
+        journalHeadPending.put(clusterSessionId,
+                new long[] {checkTerm, checkTimeUs, engine.meIdentity().journalHead()});
+        sendJournalHeads();
+    }
+
+    /** Offer every waiting answer once, to its own session only; one that is not taken waits for the next entry. */
+    private void sendJournalHeads() {
+        if (journalHeadPending.isEmpty()) {
+            return;
+        }
+        final var it = journalHeadPending.entrySet().iterator();
+        while (it.hasNext()) {
+            it.next();
+            final ClientSession session = cluster.getClientSession(it.getLongKey());
+            if (session == null || session.isClosing()) {
+                it.remove();
+                continue;
+            }
+            final long[] answer = it.getValue();
+            journalHeadEncoder.wrapAndApplyHeader(journalHeadBuffer, 0, journalHeadHeaderEncoder)
+                    .checkTerm(answer[0])
+                    .checkTimeUs(answer[1])
+                    .journalHead(answer[2]);
+            journalHeadHeaderEncoder.version(engine.versions().orderWire());
+            if (session.offer(journalHeadBuffer, 0, journalHeadBuffer.capacity()) > 0) {
+                it.remove();
+                egressStalls.accepted(session.id());
+                egressSessionMetrics.recordDelivered(session.id(), System.currentTimeMillis());
+            }
+        }
+    }
+
     private boolean flushTimerScheduled = false;
 
     // Idle/trailing market-data flush + egress keep-warm cadence. Relaxed from 10ms
@@ -1773,6 +1829,7 @@ public class AppClusteredService implements ClusteredService {
 
             // The epoch hello, before the keep-warm (which a busy ME never sends).
             sendEpochHellos();
+            sendJournalHeads();
 
             // Egress keep-warm: idle markets produce no market data, but the
             // gateway's stale-egress detection needs periodic egress traffic
@@ -2199,6 +2256,7 @@ public class AppClusteredService implements ClusteredService {
         logTime(timestamp); // advances the engine's log time
         clientSessions.removeSession(session);
         epochHelloPending.remove(session.id());
+        journalHeadPending.remove(session.id());
         // match#140: drop this session from per-session egress observability so a normally-closed
         // session can never freeze match_egress_session_last_offer_age_ms high (stale last-offer ms).
         egressSessionMetrics.removeSession(session.id());
@@ -2304,6 +2362,7 @@ public class AppClusteredService implements ClusteredService {
         // leader can push egress at the rate work arrives.
         if (cluster != null && cluster.role() == Cluster.Role.LEADER) {
             aeronBroadcaster.flush();
+            sendJournalHeads();
         }
     }
 
@@ -2682,6 +2741,7 @@ public class AppClusteredService implements ClusteredService {
         // onSessionMessage is a reschedule of that same id, never a second chain.
         if (newRole != Cluster.Role.LEADER) {
             epochHelloPending.clear(); // Only the leader sends hellos
+            journalHeadPending.clear(); // ... and answers
         }
         flushTimerScheduled = false;
         egressStalls.clear();

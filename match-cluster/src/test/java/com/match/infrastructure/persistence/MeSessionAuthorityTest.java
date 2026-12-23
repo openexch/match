@@ -152,7 +152,7 @@ public class MeSessionAuthorityTest {
 
     /** Every ingress template this build serves, as REPLICA would send it. */
     private static List<byte[]> everyTemplate(final long h) {
-        return List.of(openOrdersRequest(7), engineConfig(2, 2, G, 14, 2_000), create(h, 0, 100, 0, 59_000, 1),
+        return List.of(openOrdersRequest(7), JournalHeadRequestTest.headRequest(7, 8), engineConfig(2, 2, G, 14, 2_000), create(h, 0, 100, 0, 59_000, 1),
                 releaseFrame(1, order(h)));
     }
 
@@ -166,7 +166,7 @@ public class MeSessionAuthorityTest {
             for (byte[] f : everyTemplate(631)) {
                 assertTrue(applyAs(r, REPLICA, new Entry(f, p += 128, p)).isEmpty());
             }
-            assertEquals(4, r.demuxer.unauthorizedRejectCount());
+            assertEquals(5, r.demuxer.unauthorizedRejectCount());
             assertEquals("no pre-config refusal either: the class refuses first", 0,
                     r.demuxer.preConfigOrderRejectCount());
             assertNull(r.h.engine.getEngineConfig());
@@ -184,7 +184,7 @@ public class MeSessionAuthorityTest {
                 for (byte[] f : everyTemplate(632)) {
                     assertTrue("behaviour " + behaviour, applyAs(r, REPLICA, new Entry(f, p += 128, p)).isEmpty());
                 }
-                assertEquals("behaviour " + behaviour, 4, r.demuxer.unauthorizedRejectCount());
+                assertEquals("behaviour " + behaviour, 5, r.demuxer.unauthorizedRejectCount());
                 assertArrayEquals(LaunchModeServices.stateWithoutLogTime(before), LaunchModeServices.stateWithoutLogTime(r.snapshot())); // the log time alone moves
                 assertEquals(seq, nextJournalSeq(r.h.engine));
                 assertEquals(1, r.h.decisions.size());

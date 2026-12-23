@@ -181,6 +181,60 @@ public class BehaviorSwitchLogTest {
         assertEquals(logTime + 5_000, engine.logTime());
     }
 
+    /** The frames the service encodes itself (heartbeat, open orders, journal head) carry the recorded order wire. */
+    @Test
+    public void theServicesOwnFramesFollowTheRecordedBehaviour() {
+        final AppClusteredService s = AppClusteredService.withEngine(NextBuild.engine());
+        s.failFast = () -> { throw new AssertionError("failFast"); };
+        final MeStubCluster cluster = new MeStubCluster();
+        s.onStart(cluster, null);
+        s.onRoleChange(cluster.role);
+        s.onNewLeadershipTermEvent(1, cluster.nextPosition(), cluster.time, 0, 0, 7, TimeUnit.MICROSECONDS,
+                NextBuild.leader(NextBuild.LEVEL).appVersion());
+        final JournalHeadRequestTest.Client forwarder = new JournalHeadRequestTest.Client(31);
+        cluster.sessions.add(forwarder);
+        s.onSessionOpen(forwarder, cluster.time);
+        final io.aeron.cluster.service.ClientSession admin =
+                TestAuth.session(5, com.openexchange.cluster.auth.ClusterSessionClass.ADMIN);
+
+        send(s, cluster, admin, engineConfig(1, 2, G, 14, 1_000));
+        assertEquals(java.util.Set.of(14), ownFrames(s, cluster, forwarder));
+        send(s, cluster, admin, engineConfig(2, 3, G, 14, 1_000));
+        assertEquals(3L, engineOf(s).meIdentity().behaviorVersion());
+        final JournalHeadRequestTest.Client later = new JournalHeadRequestTest.Client(32);
+        cluster.sessions.add(later);
+        s.onSessionOpen(later, cluster.time);
+        assertEquals(java.util.Set.of(15), ownFrames(s, cluster, later));
+        s.onTerminate(cluster);
+    }
+
+    private static void send(final AppClusteredService s, final MeStubCluster cluster,
+                             final io.aeron.cluster.service.ClientSession session, final byte[] frame) {
+        s.onSessionMessage(session, cluster.time, new UnsafeBuffer(frame), 0, frame.length,
+                JournalHeadRequestTest.header(cluster.nextPosition()));
+    }
+
+    /** The versions of a heartbeat, an OpenOrdersSnapshot and a JournalHead, all of which {@code session} must get. */
+    private static java.util.Set<Integer> ownFrames(final AppClusteredService s, final MeStubCluster cluster,
+                                                    final JournalHeadRequestTest.Client session) {
+        session.offered.clear();
+        s.onTimerEvent(s.currentFlushTimerId(), cluster.time); // the hello of a new session
+        send(s, cluster, session, MeSessionAuthorityTest.openOrdersRequest(1));
+        send(s, cluster, session, JournalHeadRequestTest.headRequest(1, 2));
+        s.onTimerEvent(s.currentFlushTimerId(), cluster.time);
+        final java.util.Set<Integer> templates = new java.util.TreeSet<>();
+        final java.util.Set<Integer> versions = new java.util.TreeSet<>();
+        for (final byte[] f : session.offered) {
+            templates.add((int) new UnsafeBuffer(f).getShort(2, java.nio.ByteOrder.LITTLE_ENDIAN));
+            versions.add(version(f));
+        }
+        assertTrue("templates " + templates, templates.containsAll(List.of(
+                com.match.infrastructure.generated.ClusterHeartbeatDecoder.TEMPLATE_ID,
+                com.match.infrastructure.generated.OpenOrdersSnapshotDecoder.TEMPLATE_ID,
+                com.match.infrastructure.generated.JournalHeadDecoder.TEMPLATE_ID)));
+        return versions;
+    }
+
     /** An image that records the next behaviour or ceiling restores on this build and then stops the member. */
     @Test
     public void thisBuildDoesNotServeAnImageOfTheNextBehaviour() {

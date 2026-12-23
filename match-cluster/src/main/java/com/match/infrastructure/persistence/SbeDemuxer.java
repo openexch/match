@@ -110,6 +110,8 @@ public class SbeDemuxer {
                 return com.match.infrastructure.generated.ReleaseCommandIdsDecoder.BLOCK_LENGTH;
             case com.match.infrastructure.generated.RequestOpenOrdersSnapshotDecoder.TEMPLATE_ID:
                 return com.match.infrastructure.generated.RequestOpenOrdersSnapshotDecoder.BLOCK_LENGTH;
+            case com.match.infrastructure.generated.RequestJournalHeadDecoder.TEMPLATE_ID:
+                return com.match.infrastructure.generated.RequestJournalHeadDecoder.BLOCK_LENGTH;
             default:
                 return -1;
         }
@@ -146,6 +148,19 @@ public class SbeDemuxer {
 
     public void setOpenOrdersSnapshotRequestHandler(OpenOrdersSnapshotRequestHandler handler) {
         this.openOrdersSnapshotRequestHandler = handler;
+    }
+
+    /** Receives logged RequestJournalHead questions with the session that asked. */
+    public interface JournalHeadRequestHandler {
+        void onJournalHeadRequest(long clusterSessionId, long checkTerm, long checkTimeUs);
+    }
+
+    private final com.match.infrastructure.generated.RequestJournalHeadDecoder requestJournalHeadDecoder =
+            new com.match.infrastructure.generated.RequestJournalHeadDecoder();
+    private JournalHeadRequestHandler journalHeadRequestHandler;
+
+    public void setJournalHeadRequestHandler(JournalHeadRequestHandler handler) {
+        this.journalHeadRequestHandler = handler;
     }
 
     // ---- Slice C: EngineConfig ingress + the refusal before the genesis ----
@@ -198,7 +213,10 @@ public class SbeDemuxer {
         dispatch(classCode, -1L, buffer, offset, length, timestamp);
     }
 
-    /** As {@link #dispatch(int, DirectBuffer, int, int, long)}; {@code clusterSessionId} only names the session in logs. */
+    /**
+     * As {@link #dispatch(int, DirectBuffer, int, int, long)}; {@code clusterSessionId} names the session in logs and
+     * is the one that asked for a journal head.
+     */
     public void dispatch(final int classCode, final long clusterSessionId, final DirectBuffer buffer,
                          final int offset, final int length, final long timestamp) {
         if (classCode == TRUSTED) {
@@ -384,6 +402,18 @@ public class SbeDemuxer {
                     }
                     break;
 
+                case com.match.infrastructure.generated.RequestJournalHeadDecoder.TEMPLATE_ID:
+                    // A question that goes through the log: every member applies it, nothing changes, and only the
+                    // leader answers. Served before the genesis too (head 0).
+                    requestJournalHeadDecoder.wrapAndApplyHeader(frame, 0, headerDecoder);
+                    if (journalHeadRequestHandler != null) {
+                        final long checkTerm = requestJournalHeadDecoder.checkTerm();
+                        final long checkTimeUs = requestJournalHeadDecoder.checkTimeUs();
+                        applying = true;
+                        journalHeadRequestHandler.onJournalHeadRequest(clusterSessionId, checkTerm, checkTimeUs);
+                    }
+                    break;
+
                 case com.match.infrastructure.generated.EngineConfigDecoder.TEMPLATE_ID:
                     // Slice C: the engine-creation config as a logged command. Cold path —
                     // allocation is fine. Decode failures (poison enum byte, truncation) fall
@@ -529,6 +559,7 @@ public class SbeDemuxer {
                 return classCode == CLASS_ADMIN; // R1, R2: every state
             case com.match.infrastructure.generated.DurableOrderCommandDecoder.TEMPLATE_ID:
             case com.match.infrastructure.generated.ReleaseCommandIdsDecoder.TEMPLATE_ID:
+            case com.match.infrastructure.generated.RequestJournalHeadDecoder.TEMPLATE_ID:
                 if (classCode <= 0 || classCode == CLASS_REPLICA) {
                     return false; // R1
                 }
