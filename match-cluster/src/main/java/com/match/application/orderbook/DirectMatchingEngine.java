@@ -218,12 +218,13 @@ public class DirectMatchingEngine implements MatchingEngine {
      *
      * @param orderId    Order ID
      * @param userId     User ID
-     * @param isBuy      true for buy (uses budget), false for sell (uses quantity)
-     * @param quantity   Quantity for sell, ignored for buy
+     * @param isBuy      true for buy (uses budget and quantity), false for sell (uses quantity)
+     * @param worstPrice The worst level the order may take (a buy none above it, a sell none below it)
+     * @param quantity   Quantity (bounds a buy too)
      * @param budget     Budget for buy (fixed-point), ignored for sell
      * @return Number of matches
      */
-    public int processMarketOrder(long orderId, long userId, boolean isBuy, long quantity, long budget) {
+    public int processMarketOrder(long orderId, long userId, boolean isBuy, long worstPrice, long quantity, long budget) {
         matchCount = 0;
         matchLimitReached = false;
         lastRestRejectReason = OrderRejectReason.NONE;
@@ -248,6 +249,7 @@ public class DirectMatchingEngine implements MatchingEngine {
             while (priceIdx >= 0 && takerRemainingBudget > 0 && takerRemainingQty > 0) {
                 long levelPrice = makerBook.getBasePrice() +
                     (long) priceIdx * makerBook.getTickSize();
+                if (beyond(true, levelPrice, worstPrice)) break;
 
                 matchMarketBuyAtLevel(makerBook, priceIdx, levelPrice);
                 if (matchLimitReached || lastRestRejectReason != OrderRejectReason.NONE) break;
@@ -260,6 +262,7 @@ public class DirectMatchingEngine implements MatchingEngine {
             while (priceIdx >= 0 && takerRemainingQty > 0) {
                 long levelPrice = makerBook.getBasePrice() +
                     (long) priceIdx * makerBook.getTickSize();
+                if (beyond(false, levelPrice, worstPrice)) break;
 
                 matchAtLevel(makerBook, priceIdx, levelPrice);
                 if (matchLimitReached || lastRestRejectReason != OrderRejectReason.NONE) break;
@@ -267,7 +270,17 @@ public class DirectMatchingEngine implements MatchingEngine {
             }
         }
 
+        // Nothing left on this side is inside the worst price: the bound ended the sweep, not the budget.
+        if (takerRemainingQty > 0 && !matchLimitReached && lastRestRejectReason == OrderRejectReason.NONE
+                && !makerBook.isEmpty() && beyond(isBuy, makerBook.getBestPrice(), worstPrice)) {
+            lastRestRejectReason = OrderRejectReason.PROTECTION_PRICE;
+        }
         return matchCount;
+    }
+
+    /** Is {@code levelPrice} worse for the taker than {@code worstPrice}? */
+    private static boolean beyond(boolean isBuy, long levelPrice, long worstPrice) {
+        return isBuy ? levelPrice > worstPrice : levelPrice < worstPrice;
     }
 
     /**

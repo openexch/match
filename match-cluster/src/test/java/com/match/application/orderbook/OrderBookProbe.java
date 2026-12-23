@@ -73,6 +73,7 @@ public final class OrderBookProbe {
 
     public static long invalidTif(Engine e) { return e.invalidTifCount(); }
     public static long invalidAmendReference(Engine e) { return e.invalidAmendReferenceCount(); }
+    public static long invalidMarketPrice(Engine e) { return e.invalidMarketPriceCount(); }
     public static long invalidAmendType(Engine e) { return e.invalidAmendTypeCount(); }
     public static long ioc(Engine e) { return e.iocCount(); }
     public static long iocRemainder(Engine e) { return e.iocRemainderCount(); }

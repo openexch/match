@@ -228,7 +228,7 @@ public class DeterminismVerificationTest {
             final int[] kindResults = new int[9];
             // Codes 12-16 (IOC_REMAINDER .. AMEND_REMAINING_MISMATCH) are journaled reasons too
             // (the hostile mix carries tif 0..2 on creates and market buys).
-            final int[] reasons = new int[17];
+            final int[] reasons = new int[19];
             try {
                 for (int i = 0; i < n; i++) {
                     final long position = 192L + 128L * i;
@@ -288,7 +288,7 @@ public class DeterminismVerificationTest {
                         if (t == 2) {
                             terminal.wrapAndApplyHeader(new UnsafeBuffer(fr), 0, header);
                             final int reason = terminal.rejectReason();
-                            assertTrue("journaled rejectReason " + reason, reason >= 0 && reason <= 16);
+                            assertTrue("journaled rejectReason " + reason, reason >= 0 && reason <= 18);
                             reasons[reason]++;
                         } else if (t == 3) {
                             outcome.wrapAndApplyHeader(new UnsafeBuffer(fr), 0, header);

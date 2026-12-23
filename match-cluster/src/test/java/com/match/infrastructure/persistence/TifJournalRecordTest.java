@@ -188,6 +188,9 @@ public class TifJournalRecordTest {
             rest(r, h++, 100, ASK, 60_000, 1);
             assertRow("MARKET no match budget", r, market(h++, 0, 200, BID, 1, 0.0001, GTC), List.of("4:14"), R,
                     REJECTED, BUDGET_EXHAUSTED, 0, null, true);
+            // MARKET, no match: the one ask is beyond the worst price (18), also when the budget is short too.
+            assertRow("MARKET no match bound", r, marketAt(h++, 0, 200, BID, fp(59_999), 1, 1_000_000, GTC), List.of("4:18"),
+                    R, REJECTED, PROTECTION_PRICE, 0, null, true);
             // MARKET, quantity or budget <= 0.
             assertRow("MARKET qty 0", r, market(h++, 0, 200, BID, 0, 1_000, GTC), List.of("4:6"), R, REJECTED,
                     INVALID_QUANTITY, 0, null, true);
@@ -210,7 +213,8 @@ public class TifJournalRecordTest {
             final long leg3 = rest(r, mh, 300, BID, 58_000, 10);
             assertRow("UPDATE mismatch", r, amendRaw(mh, 1, 300, leg3, BID, 58_001, 8, LIMIT, GTC, fp(4)), List.of(),
                     R, REJECTED, AMEND_REMAINING_MISMATCH, 0, leg3, true);
-            // INVALID: tif, amend reference, amend type.
+            // INVALID: a market create without a worst price, tif, amend reference, amend type.
+            assertRow("INVALID market price", r, marketAt(h++, 0, 300, BID, 0, 1, 1_000, GTC), List.of(), I, -1, 0, 0, 0L, false);
             assertRow("INVALID tif", r, limitMaker(h++, 0, 300, BID, 57_000, 1, IOC), List.of(), I, -1, 0, 0, 0L, false);
             assertRow("INVALID reference", r, amendRaw(mh, 2, 300, leg3, BID, 58_001, 8, LIMIT, GTC, 0), List.of(), I, -1,
                     0, 0, 0L, false);

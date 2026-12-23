@@ -114,7 +114,10 @@ public final class ScenarioRunner {
             case "FOK": tif = 2; break;
             default: throw new IllegalArgumentException("bad tif '" + kv.get("tif") + "'");
         }
-        final long price = kind == Engine.CMD_CANCEL || t == OrderType.MARKET ? 0
+        // px of a MARKET create is its worst price; without one it takes any level.
+        final long price = kind == Engine.CMD_CANCEL ? 0
+                : kind == Engine.CMD_CREATE && t == OrderType.MARKET && !kv.containsKey("px")
+                ? com.match.application.engine.TestEngines.anyLevel(sideWire == 0)
                 : FixedPoint.fromDouble(reqDouble(kv, "px"));
         final long qty = kind == Engine.CMD_CANCEL ? 0 : FixedPoint.fromDouble(reqDouble(kv, "qty"));
         final long budget = kv.containsKey("budget") ? FixedPoint.fromDouble(reqDouble(kv, "budget")) : 0;

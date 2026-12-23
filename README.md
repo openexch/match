@@ -56,6 +56,20 @@ snapshots are incompatible because the same commands can produce different trade
 Order and journal layouts are unchanged. The package manifest lists this policy as `nonzero-fill-quote: 1`
 under `provides`.
 
+## Worst price of a market order
+
+Every `MARKET` create carries in `price` the worst level it may take: a buy takes no ask above it, a sell no bid
+below it. A create with `price` 0 or less is refused as `INVALID`; there is no unbounded market order. The budget
+and quantity bounds apply as well.
+
+When the sweep stops at that price with quantity left, the reason is `PROTECTION_PRICE` (18): the order is rejected
+when nothing traded and cancelled with its fills otherwise. It is reported in place of `BUDGET_EXHAUSTED` when both
+hold; `ZERO_QUOTE` and `MATCH_LIMIT` come first. The order-status price of a market order stays 0.
+
+This policy starts with member generation **g6.0** and requires a clean genesis. Order and journal layouts are
+unchanged. The package manifest provides it as `market-worst-price-bound: 1` and requires `market-worst-price-sent`
+1..1, a core that sends the price.
+
 ## Package manifest
 
 Each published package carries a `manifest.json` (contract 2) that states what the build speaks at run time:
@@ -64,7 +78,7 @@ Each published package carries a `manifest.json` (contract 2) that states what t
   `java -cp match-cluster.jar com.match.infrastructure.persistence.PackageInterfaces` from the code's own constants
   (order schema 13, ME journal schema 2, behaviour 2, config status format 1, and the rest).
 - `requires`: the inclusive version range of each interface the jars read or replay, from `interfaces.json`
-  (order schema 13..13, behaviour 2..2, Aeron protocol 1..1). A test holds each range to the decoder's floor and
+  (order schema 13..13, behaviour 2..2, Aeron protocol 1..1, worst price of a market order 1..1). A test holds each range to the decoder's floor and
   ceiling, or the supported behaviour versions, in the code.
 - `settings`: the environment variables the member accepts under its `MATCH_` and `ME_` prefixes, from the same
   list its unknown-setting refusal uses.

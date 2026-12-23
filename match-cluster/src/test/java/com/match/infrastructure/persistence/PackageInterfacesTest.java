@@ -76,6 +76,7 @@ public class PackageInterfacesTest {
         want.put("aeron-protocol", PackageInterfaces.AERON_PROTOCOL);
         want.put("engine-http", PackageInterfaces.ENGINE_HTTP);
         want.put("nonzero-fill-quote", PackageInterfaces.NONZERO_FILL_QUOTE);
+        want.put("market-worst-price-bound", 1);
         assertEquals(want, PackageInterfaces.provides());
         // the schema files the codecs are generated from say the same
         assertEquals(schemaVersion("order-schema.xml"), (int) want.get("order-wire"));
@@ -120,7 +121,7 @@ public class PackageInterfacesTest {
     @Test
     public void interfacesJsonRangesAreTheDecodersFloorAndCeiling() throws Exception {
         final Map<String, int[]> r = requires();
-        assertEquals(List.of("aeron-protocol", "match-behaviour", "order-wire"), new ArrayList<>(r.keySet()));
+        assertEquals(List.of("aeron-protocol", "market-worst-price-sent", "match-behaviour", "order-wire"), new ArrayList<>(r.keySet()));
         // match-behaviour: the behaviour versions this jar can replay, a contiguous range from the recorded floor
         final int[] behaviours = MatchMemberCompat.behaviors();
         final int lo = behaviours[0];
@@ -135,6 +136,8 @@ public class PackageInterfacesTest {
         // aeron-protocol: a member speaks exactly the wire of the Aeron it carries
         assertArrayEquals(new int[] {PackageInterfaces.AERON_PROTOCOL, PackageInterfaces.AERON_PROTOCOL},
                 r.get("aeron-protocol"));
+        // the core must send the worst price this engine refuses a market order without
+        assertArrayEquals(new int[] {1, 1}, r.get("market-worst-price-sent"));
     }
 
     @Test
@@ -166,7 +169,7 @@ public class PackageInterfacesTest {
             System.setOut(out);
         }
         assertEquals("{\"provides\":{\"aeron-protocol\":1,\"cluster-auth\":2,\"config-status\":1,\"engine-http\":1,"
-                + "\"match-behaviour\":2,\"me-journal\":2,\"nonzero-fill-quote\":1,\"order-wire\":13},"
+                + "\"market-worst-price-bound\":1,\"match-behaviour\":2,\"me-journal\":2,\"nonzero-fill-quote\":1,\"order-wire\":13},"
                 + "\"settings\":[\"MATCH_EGRESS_DRAIN_MAX\",\"ME_AUTH_CREDENTIAL\",\"ME_AUTH_KEYS\"]}\n",
                 buf.toString(StandardCharsets.UTF_8).replace(System.lineSeparator(), "\n"));
     }

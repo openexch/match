@@ -64,7 +64,7 @@ public class QuoteFloorTest {
                     assertEquals(ZERO_QUOTE, me.getLastRestRejectReason());
                     assertEquals(0, me.processLimitOrder(5, 2, buy, limit, qty));
                     assertEquals(ZERO_QUOTE, me.getLastRestRejectReason());
-                    assertEquals(0, me.processMarketOrder(6, 2, buy, qty, 100));
+                    assertEquals(0, me.processMarketOrder(6, 2, buy, buy ? Long.MAX_VALUE : 1L, qty, 100));
                     assertEquals(ZERO_QUOTE, me.getLastRestRejectReason());
                     assertEquals(qty, me.getTakerRemainingQuantity());
                     assertEquals(-1, me.restingRemaining(5, buy));
@@ -106,11 +106,11 @@ public class QuoteFloorTest {
         for (MatchingEngine me : engines()) {
             assertEquals(NONE, me.addOrderNoMatch(1, 1, false, 3 * P, 200));
             // floor(1 / 0.03) = 33 base atoms. 33 * 0.03 = 0.99 quote atoms.
-            assertEquals(0, me.processMarketOrder(2, 2, true, 200, 1));
+            assertEquals(0, me.processMarketOrder(2, 2, true, Long.MAX_VALUE, 200, 1));
             assertEquals(ZERO_QUOTE, me.getLastRestRejectReason());
             assertEquals(1, me.getTakerRemainingBudget());
             assertEquals(200, me.restingRemaining(1, false));
-            assertEquals(1, me.processMarketOrder(3, 2, true, 200, 3));
+            assertEquals(1, me.processMarketOrder(3, 2, true, Long.MAX_VALUE, 200, 3));
             assertEquals(NONE, me.getLastRestRejectReason());
             assertEquals(100, me.getMatchQuantity(0));
             assertEquals(100, me.restingRemaining(1, false));

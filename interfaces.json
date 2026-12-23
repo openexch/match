@@ -1,6 +1,7 @@
 {
   "requires": {
     "aeron-protocol": [1, 1],
+    "market-worst-price-sent": [1, 1],
     "match-behaviour": [2, 2],
     "order-wire": [13, 13]
   }

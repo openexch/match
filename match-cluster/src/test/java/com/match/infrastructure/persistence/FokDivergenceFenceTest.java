@@ -55,9 +55,9 @@ public class FokDivergenceFenceTest {
             return d.processLimitOrder(orderId, userId, isBuy, price, quantity);
         }
 
-        public int processMarketOrder(long orderId, long userId, boolean isBuy, long quantity, long budget) {
+        public int processMarketOrder(long orderId, long userId, boolean isBuy, long worstPrice, long quantity, long budget) {
             own = false;
-            return d.processMarketOrder(orderId, userId, isBuy, quantity, budget);
+            return d.processMarketOrder(orderId, userId, isBuy, worstPrice, quantity, budget);
         }
 
         public int addOrderNoMatch(long orderId, long userId, boolean isBuy, long price, long quantity) {

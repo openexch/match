@@ -70,15 +70,17 @@ public record DurableOrderIntent(long idHigh, long idLow, long userId, long omsO
     public static final int B2_INVALID_AMEND_REFERENCE = 5;
     /** An UPDATE with {@code orderType MARKET}. */
     public static final int B2_INVALID_AMEND_TYPE = 6;
+    /** A MARKET CREATE without a worst price: {@code price} is its bound and must be above 0. */
+    public static final int B2_INVALID_MARKET_PRICE = 7;
 
     /**
      * The identity causes of {@link #behaviourTwoCause(long, long, long, int)}, then
-     * the three TIF / amend causes in this order: TIF, amend reference, amend type. These are engine rules
+     * the four TIF / amend / price causes in this order: TIF, amend reference, amend type, market price. These are engine rules
      * (B1, an INVALID outcome), not reader rules: {@link #isValid} (the reader rule) stays wider, so a frame
      * carrying any of these combinations still decodes and is journaled INVALID rather than dropped as poison.
      */
     public static int behaviourTwoCause(long idHigh, long idLow, long omsOrderId, int kind, int type,
-                                        int timeInForce, long expectedOldRemaining) {
+                                        int timeInForce, long expectedOldRemaining, long price) {
         final int s4 = behaviourTwoCause(idHigh, idLow, omsOrderId, kind);
         if (s4 != B2_OK) {
             return s4;
@@ -91,6 +93,9 @@ public record DurableOrderIntent(long idHigh, long idLow, long userId, long omsO
         }
         if (kind == 2 && type == 1) {
             return B2_INVALID_AMEND_TYPE;
+        }
+        if (kind == 0 && type == 1 && price <= 0) {
+            return B2_INVALID_MARKET_PRICE;
         }
         return B2_OK;
     }
