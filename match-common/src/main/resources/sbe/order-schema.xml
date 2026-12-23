@@ -2,8 +2,8 @@
 <sbe:messageSchema xmlns:sbe="http://fixprotocol.io/2016/sbe"
                    package="com.match.infrastructure.generated"
                    id="1"
-                   version="13"
-                   semanticVersion="5.4"
+                   version="14"
+                   semanticVersion="5.5"
                    description="Match Order Schema - Optimized for Ultra-Low Latency"
 >
     <!-- v13: units in the time field names, and every time is in microseconds. A clusterTimeUs field
@@ -17,6 +17,8 @@
          speaks to it, so the sinceVersion attributes below 13 name no live wire. Retired template ids,
          never reused: 1-3 (the legacy CreateOrder/CancelOrder/UpdateOrder lane), 4-6 (single-event
          egress) and 28 (JournalCommandOutcome, replaced by ME journal schema 4 record 3). -->
+    <!-- v14: a core asks for the journal head after a leader change (RequestJournalHead 11, JournalHead 29).
+         Every other frame is as in v13. -->
     <types>
         <composite name="messageHeader" description="Message identifiers and length of message root">
             <type name="blockLength" primitiveType="uint16"/>
@@ -127,6 +129,14 @@
         </group>
     </sbe:message>
 
+    <!-- The start check of a core that may have lost the end of its log: how far is the ME journal? A LOGGED
+         question, so the answer needs the engine's majority and is never older than the question. It changes no
+         state. FORWARDER sessions only; the check is named as the core names it (term and time). -->
+    <sbe:message name="RequestJournalHead" id="11" sinceVersion="14">
+        <field name="checkTerm" id="1" type="int64"/>
+        <field name="checkTimeUs" id="2" type="int64" description="epoch microseconds of the core's cluster time, echoed, never judged here"/>
+    </sbe:message>
+
     <!-- ========== CONTROL MESSAGES ========== -->
 
     <!-- Cluster Heartbeat - Egress keep-warm sent by the leader to all sessions
@@ -140,6 +150,14 @@
         <field name="sentAtUs" id="2" type="int64" description="epoch microseconds of the publisher's wall clock"/>
         <!-- The recorded genesisId; 0 while the ME is unbound (before the genesis). -->
         <field name="meEpoch" id="3" type="int64" sinceVersion="12"/>
+    </sbe:message>
+
+    <!-- The answer to RequestJournalHead, to the asking session only. -->
+    <sbe:message name="JournalHead" id="29" sinceVersion="14">
+        <field name="checkTerm" id="1" type="int64"/>
+        <field name="checkTimeUs" id="2" type="int64"/>
+        <!-- The highest journalSeq assigned when the question was applied, 0 before the first entry. -->
+        <field name="journalHead" id="3" type="int64"/>
     </sbe:message>
 
     <!-- ========== EGRESS BATCH MESSAGES (Cluster to Gateway) ========== -->

@@ -9,6 +9,8 @@ import com.match.infrastructure.generated.BookUpdateType;
 import com.match.infrastructure.generated.ClusterHeartbeatEncoder;
 import com.match.infrastructure.generated.DurableOrderCommandEncoder;
 import com.match.infrastructure.generated.EngineConfigEncoder;
+import com.match.infrastructure.generated.JournalHeadDecoder;
+import com.match.infrastructure.generated.JournalHeadEncoder;
 import com.match.infrastructure.generated.MessageHeaderDecoder;
 import com.match.infrastructure.generated.MessageHeaderEncoder;
 import com.match.infrastructure.generated.OrderSide;
@@ -16,6 +18,7 @@ import com.match.infrastructure.generated.OrderStatusBatchEncoder;
 import com.match.infrastructure.generated.ReleaseCommandIdsDecoder;
 import com.match.infrastructure.generated.ReleaseCommandIdsEncoder;
 import com.match.infrastructure.generated.ReleaseScope;
+import com.match.infrastructure.generated.RequestJournalHeadEncoder;
 import com.match.infrastructure.generated.TradeExecutionBatchEncoder;
 import com.match.infrastructure.generated.TradesBatchEncoder;
 import org.agrona.concurrent.UnsafeBuffer;
@@ -24,10 +27,10 @@ import org.junit.Test;
 import static org.junit.Assert.assertEquals;
 
 /**
- * order-schema v13, the clean genesis wire: the root blocks and field offsets of every template, units in the time
+ * order-schema v14, the clean genesis wire: the root blocks and field offsets of every template, units in the time
  * field names, and a cluster time at the end of the book frames' root block. Every time is epoch microseconds.
  */
-public class OrderSchemaV13LayoutTest {
+public class OrderSchemaV14LayoutTest {
 
     /** 2023-11-14T22:13:20Z in epoch microseconds: the wall clock of the fixtures. */
     private static final long SENT_AT_US = 1_700_000_000_000_000L;
@@ -40,7 +43,7 @@ public class OrderSchemaV13LayoutTest {
     @Test
     public void schemaVersion() {
         assertEquals(1, MessageHeaderEncoder.SCHEMA_ID);
-        assertEquals(13, MessageHeaderEncoder.SCHEMA_VERSION);
+        assertEquals(14, MessageHeaderEncoder.SCHEMA_VERSION);
     }
 
     @Test
@@ -85,6 +88,22 @@ public class OrderSchemaV13LayoutTest {
         }
         assertEquals(48, i);
         assertEquals("the largest frame", 836, 8 + d.encodedLength());
+    }
+
+    /** Template 28 is retired (JournalCommandOutcome), so the answer is 29. */
+    @Test
+    public void journalHeadQuestionAndAnswer() {
+        assertEquals(11, RequestJournalHeadEncoder.TEMPLATE_ID);
+        assertEquals(16, RequestJournalHeadEncoder.BLOCK_LENGTH);
+        assertEquals(8, RequestJournalHeadEncoder.checkTimeUsEncodingOffset());
+        assertEquals(29, JournalHeadEncoder.TEMPLATE_ID);
+        assertEquals(24, JournalHeadEncoder.BLOCK_LENGTH);
+        new JournalHeadEncoder().wrapAndApplyHeader(buffer, 0, header)
+                .checkTerm(7).checkTimeUs(CLUSTER_TIME_US).journalHead(4_096);
+        final JournalHeadDecoder d = new JournalHeadDecoder().wrapAndApplyHeader(buffer, 0, new MessageHeaderDecoder());
+        assertEquals(7, d.checkTerm());
+        assertEquals(CLUSTER_TIME_US, d.checkTimeUs());
+        assertEquals(4_096, d.journalHead());
     }
 
     @Test
