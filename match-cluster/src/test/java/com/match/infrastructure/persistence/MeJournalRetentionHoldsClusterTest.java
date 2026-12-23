@@ -78,9 +78,10 @@ public class MeJournalRetentionHoldsClusterTest {
                 assertTrue("member " + m.id + " is ready", readyBefore[m.id]);
             }
 
-            // 1. no reader at all: held, CRITICAL, on /health, still ready
+            // 1. no reader at all: held, a warning, on /health, still ready
             awaitHealth(s, "journal-retention: journal retention settlement NO_READERS");
-            assertTrue(s.lines.toString(), s.said("CRITICAL: no reader is registered for the settlement journal"));
+            assertTrue(s.lines.toString(), s.said("WARNING: the required reader ct-bridge of the settlement"
+                    + " journal has no file: it has not registered since this member started"));
             assertNothingPurged(s, "no reader registered");
 
             // 2. one of the two required readers has no file

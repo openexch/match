@@ -24,6 +24,9 @@ import static org.junit.Assert.assertTrue;
  */
 public class MembershipRefusalProcessTest {
 
+    /** What a line starts with outside the systemd journal. */
+    private static final String TIME = "\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z ";
+
     private record Run(int exit, String out, String err) { }
 
     private static Run run(final Map<String, String> env, final List<String> jvmArgs) throws Exception {
@@ -32,11 +35,16 @@ public class MembershipRefusalProcessTest {
 
     private static Run run(final Map<String, String> env, final List<String> jvmArgs, final List<String> args)
             throws Exception {
+        return run("com.match.Main", env, jvmArgs, args);
+    }
+
+    private static Run run(final String main, final Map<String, String> env, final List<String> jvmArgs,
+                           final List<String> args) throws Exception {
         final Path dir = Files.createTempDirectory("match-membership-refusal-");
         final List<String> cmd = new ArrayList<>();
         cmd.add(Paths.get(System.getProperty("java.home"), "bin", "java").toString());
         cmd.addAll(jvmArgs);
-        cmd.addAll(List.of("-cp", System.getProperty("java.class.path"), "com.match.Main"));
+        cmd.addAll(List.of("-cp", System.getProperty("java.class.path"), main));
         cmd.addAll(args);
         final ProcessBuilder pb = new ProcessBuilder(cmd).directory(dir.toFile());
         // A clean child: no engine setting from the developer's shell, then the row's.
@@ -232,8 +240,18 @@ public class MembershipRefusalProcessTest {
         final Run r = run(Map.of("CLUSTER_NODE", "0", "CLUSTER_ADDRESSES", "localhost", "CLUSTER_PORT_BASE", "9300",
                 "BASE_DIR", state.toString()), List.of(), List.of("member", "s3cr3t"));
         assertRefused(r, "FATAL: match-cluster.jar refused to start: it takes no argument, got 2");
+        assertTrue("the line has its time: " + r.err, r.err.matches("(?s)" + TIME + "FATAL: .*"));
         assertFalse("the argument is not printed", (r.out + r.err).contains("s3cr3t"));
         assertFalse("nothing written under BASE_DIR", Files.exists(state));
+    }
+
+    /** The backup process gives its lines their start before it refuses anything. */
+    @Test
+    public void theBackupProcessStartsItsFirstLineWithTheTime() throws Exception {
+        final Run r = run("com.match.infrastructure.persistence.ClusterBackupApp", Map.of("ME_AUTH_CREDENTIAL", ""),
+                List.of(), List.of());
+        assertTrue("refused: " + r.out + r.err, r.exit != 0);
+        assertTrue("the first line has its time: " + r.out + r.err, (r.out + r.err).matches("(?s)" + TIME + ".*"));
     }
 
     /** A MATCH_/ME_ variable or match. property the jar does not read refuses the boot, named, its value not printed. */

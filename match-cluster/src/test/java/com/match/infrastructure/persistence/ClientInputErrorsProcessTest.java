@@ -611,12 +611,24 @@ public class ClientInputErrorsProcessTest {
     }
 
     private String repeated(final String kind, final int times, final int expectedExit) throws Exception {
+        return repeated(kind, times, expectedExit, false);
+    }
+
+    /** @param journal the child's streams are what its JOURNAL_STREAM names, as systemd connects them to its journal */
+    private String repeated(final String kind, final int times, final int expectedExit, final boolean journal)
+            throws Exception {
         final Path dir = rig.newDir("match-error-handler-");
         final Path log = dir.resolve("out.log");
         final ProcessBuilder pb = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
                 "-Xmx48m", "-cp", System.getProperty("java.class.path"), ErrorHandlerMain.class.getName(), kind,
                 Integer.toString(times));
         pb.environment().putAll(com.match.KitTestSettings.childEnv());
+        pb.environment().remove("JOURNAL_STREAM");
+        if (journal) {
+            Files.writeString(log, "");
+            pb.environment().put("JOURNAL_STREAM", Files.getAttribute(log, "unix:dev") + ":"
+                    + Files.getAttribute(log, "unix:ino"));
+        }
         final Process p = pb.redirectErrorStream(true).redirectOutput(log.toFile()).start();
         try {
             assertTrue("no exit: " + Files.readString(log), p.waitFor(60, TimeUnit.SECONDS));
@@ -652,6 +664,17 @@ public class ClientInputErrorsProcessTest {
         assertTrue(repeated("agent-report-fails", 1, AGENT_ERROR).contains(line + "test-agent ended by "));
         assertTrue(repeated("agent-ends", 1, 1).contains("agent test-agent ended while the member runs"));
         repeated("agent-closed", 1, 0);
+    }
+
+    /** The line is written past System.err: with its priority in the systemd journal, with its time elsewhere. */
+    @Test(timeout = 60_000)
+    public void theFatalLineStartsWithItsPriorityInTheJournalAndWithItsTimeElsewhere() throws Exception {
+        final String text = " node FATAL \\(exit 4\\): agent main ended by java\\.lang\\.OutOfMemoryError.*";
+        final String journal = repeated("memory", 1, AGENT_ERROR, true);
+        assertEquals(journal, 1, journal.lines().filter(l -> l.matches("<2>[A-Z][A-Za-z ]*" + text)).count());
+        final String file = repeated("memory", 1, AGENT_ERROR, false);
+        assertEquals(file, 1, file.lines().filter(l -> l.matches(
+                "\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z [A-Z][A-Za-z ]*" + text)).count());
     }
 
     /** Whatever the timing: an agent the member closes is no fault, one that ends during another's close is. */

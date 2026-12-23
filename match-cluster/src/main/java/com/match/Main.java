@@ -11,6 +11,9 @@ import com.match.infrastructure.persistence.AeronCluster;
  */
 public class Main {
     public static void main(String[] args) throws Exception {
+        // First: every line of this process starts with its priority in the systemd journal and with its time (ISO-8601,
+        // UTC, milliseconds) elsewhere, whoever writes it: a refusal below, the logger, a [TAG] line, a library.
+        com.openexchange.cluster.LogTimestamps.install();
         if (args.length != 0) {
             // the arguments themselves are not printed: one could be a misplaced secret
             System.err.println("FATAL: match-cluster.jar refused to start: it takes no argument, got " + args.length

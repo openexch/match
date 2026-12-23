@@ -65,6 +65,8 @@ public class ClusterBackupApp {
     static final String PROGRESS_FILE_NAME = "backup-progress.json";
 
     public static void main(final String[] args) {
+        // First: every line of this process starts with its priority in the systemd journal, with its time elsewhere.
+        com.openexchange.cluster.LogTimestamps.install();
         // The ME authenticates every BackupQuery, and only REPLICA may send one.
         // Refuse to start without ME_AUTH_CREDENTIAL or with another class: a backup that cannot query
         // would otherwise stall silently (match#36) on the first authenticated deploy.

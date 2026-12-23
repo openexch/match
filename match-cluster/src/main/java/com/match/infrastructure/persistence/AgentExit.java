@@ -2,6 +2,7 @@
 package com.match.infrastructure.persistence;
 
 import com.openexchange.cluster.EngineLifecycle;
+import com.openexchange.cluster.LogTimestamps;
 import org.agrona.concurrent.AgentRunner;
 
 import java.io.FileDescriptor;
@@ -30,12 +31,16 @@ final class AgentExit implements ThreadFactory {
     static final int EXIT_ERROR = 4;
     /** How long the line and the stack trace may take before the process halts without them. */
     private static final long BOUND_NS = TimeUnit.SECONDS.toNanos(1);
+    /** The start of the line in the systemd journal: the priority of a FATAL line. The journal has the time. */
+    private static final String JOURNAL_START = "<2>";
     private static final char[] CIVIL_TIME = "0000-00-00T00:00:00.000Z ".toCharArray();
 
     private final String node;
     private final EngineLifecycle lifecycle;
     private final AtomicBoolean ending = new AtomicBoolean();
     private final FileOutputStream err = new FileOutputStream(FileDescriptor.err);
+    /** Looked up at the start: at the exit there may be no heap for it. */
+    private final boolean journal = LogTimestamps.errIsJournal();
     private final byte[] line = new byte[1_024];
     private int length;
     private final Thread backstop = new Thread(this::haltWhenHeldUp, "agent-exit");
@@ -143,7 +148,11 @@ final class AgentExit implements ThreadFactory {
     /** The line, from what exists already. Allocates nothing. */
     private void compose(final Error error) {
         length = 0;
-        time(System.currentTimeMillis());
+        if (journal) {
+            append(JOURNAL_START);
+        } else {
+            time(System.currentTimeMillis());
+        }
         append(node);
         append(" FATAL (exit 4): agent ");
         append(Thread.currentThread().getName());
@@ -166,7 +175,7 @@ final class AgentExit implements ThreadFactory {
         }
     }
 
-    /** The time every line of the log starts with: ISO-8601, UTC, milliseconds. */
+    /** The time a line starts with outside the systemd journal: ISO-8601, UTC, milliseconds. */
     private void time(final long epochMs) {
         for (final char c : CIVIL_TIME) {
             line[length++] = (byte) c;
