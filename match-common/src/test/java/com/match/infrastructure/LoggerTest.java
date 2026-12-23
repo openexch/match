@@ -233,4 +233,17 @@ public class LoggerTest {
         Logger.setLevel(Logger.Level.OFF);
         assertEquals("", capture(() -> logger.status("nothing at OFF")));
     }
+
+    @Test
+    public void aWarningLineIsPrintedAtTheDefaultLevel() {
+        Logger.setLevel(Logger.Level.ERROR);
+        String out = capture(() -> {
+            logger.warn("filtered");
+            logger.alwaysWarn("the archive ended a session");
+        });
+        assertFalse(out, out.contains("filtered"));
+        assertTrue(out, out.contains(" [WARN ] LoggerTest - the archive ended a session"));
+        Logger.setLevel(Logger.Level.OFF);
+        assertEquals("", capture(() -> logger.alwaysWarn("nothing at OFF")));
+    }
 }
