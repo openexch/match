@@ -23,7 +23,7 @@ import static org.junit.Assert.*;
 /**
  * The node-local checks (a) supported behaviour, (b) wire ceiling within the jar ((c) and (d) went
  * with the launch mode). A failure halts the node and never rejects; record 5 is not written by a
- * node that failed the check. A genesis at a behaviour this jar does not run is INVALID instead.
+ * node that failed the check. A genesis no level up to the term leader's carries is INVALID instead.
  */
 public class EngineConfigCrossCheckTest {
 

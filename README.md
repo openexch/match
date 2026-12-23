@@ -78,7 +78,8 @@ it. `maxWireVersion` goes up the same way, by one per command. Neither ever goes
 
 A step is accepted only when the leader of the current term runs a member level that has it. Under an older leader
 every member refuses it. Under a newer leader, a member whose build does not have it stops with exit 78 before it
-records anything; install the leader's build on it. This build has behaviour 2 only, so it accepts no switch.
+records anything; install the leader's build on it. The first `EngineConfig` (the genesis) is judged by the same
+rule. This build has behaviour 2 only, so it accepts no switch.
 
 This starts with member generation **g7.0** (order schema 14 only, snapshot layout 6) and requires a clean genesis.
 

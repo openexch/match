@@ -14,7 +14,7 @@ import static org.junit.Assert.*;
 
 /**
  * The live switch: an EngineConfig with the recorded behaviour + 1. The accept path runs on {@link NextBuild}, since
- * this build has one behaviour.
+ * this build has one behaviour. A genesis is judged by the same rule.
  */
 public class BehaviorSwitchTest {
 
@@ -206,6 +206,112 @@ public class BehaviorSwitchTest {
             assertThrows(IllegalStateException.class, () -> h.engine.meIdentity().switchBehavior(4));
             assertThrows(IllegalStateException.class, () -> h.engine.meIdentity().switchBehavior(2));
             assertEquals(2L, h.engine.meIdentity().behaviorVersion());
+        }
+    }
+
+    // ---- the genesis ----
+
+    /** A harness before the genesis, in a term whose leader runs {@code level} (-1: before the first term event). */
+    private static BehaviourTwoHarness virgin(final Engine engine, final int level) {
+        return new BehaviourTwoHarness(level < 0 ? engine : NextBuild.inTermOf(engine, 32L, level));
+    }
+
+    private static final List<EngineConfigState> LATER_GENESES = List.of(config(1, 3, G, 14, 50_000),
+            config(1, 2, G, 15, 50_000), config(1, 3, G, 15, 50_000));
+
+    /** Nothing created, bound, counted as accepted or journaled. */
+    private static void assertNoGenesis(final BehaviourTwoHarness h) {
+        assertTrue("no engines", h.engine.getEngines().isEmpty());
+        assertNull("nothing recorded", h.engine.getEngineConfig());
+        assertFalse("no identity", h.engine.meIdentity().isBound());
+        assertTrue("still virgin", h.engine.isVirgin());
+        assertTrue("nothing journaled", h.drain().isEmpty());
+        assertEquals(0, h.sm.acceptedCount());
+    }
+
+    @Test
+    public void aGenesisIsAcceptedUnderALeaderThatCarriesIt() {
+        for (final EngineConfigState genesis : LATER_GENESES) {
+            try (BehaviourTwoHarness h = virgin(NextBuild.engine(), NextBuild.LEVEL)) {
+                assertEquals(genesis.describe(), Decision.FRESH, h.apply(genesis, 64L));
+                assertEquals(genesis.behaviorVersion, h.engine.meIdentity().behaviorVersion());
+                assertEquals(genesis.maxWireVersion, h.engine.getEngineConfig().maxWireVersion);
+                assertEquals(1, h.drain().size());
+                assertEquals(0, h.failFast.get());
+            }
+        }
+    }
+
+    /** What level 0 carries is accepted in every term by both builds, and before the first term event. */
+    @Test
+    public void theFirstGenesisIsAcceptedByBothBuildsAtEveryLevel() {
+        for (int level = -1; level <= 1; level++) {
+            try (BehaviourTwoHarness older = virgin(Engine.deferredUntilConfig(), level);
+                 BehaviourTwoHarness newer = virgin(NextBuild.engine(), level)) {
+                assertEquals("level " + level, Decision.FRESH, older.apply(fresh2(), 64L));
+                assertEquals("level " + level, Decision.FRESH, newer.apply(fresh2(), 64L));
+                assertEquals(state(older.engine), state(newer.engine));
+            }
+        }
+    }
+
+    /** Under a leader that does not carry it, and before any term event, both builds refuse. */
+    @Test
+    public void aGenesisTheLeaderDoesNotCarryIsRefusedByBothBuilds() {
+        for (final EngineConfigState genesis : LATER_GENESES) {
+            for (int level = -1; level <= 0; level++) {
+                try (BehaviourTwoHarness older = virgin(Engine.deferredUntilConfig(), level);
+                     BehaviourTwoHarness newer = virgin(NextBuild.engine(), level)) {
+                    for (final BehaviourTwoHarness h : List.of(older, newer)) {
+                        assertEquals("level " + level + " " + genesis.describe(), Decision.REJECTED_INVALID,
+                                h.apply(genesis, 64L));
+                        assertNoGenesis(h);
+                        assertEquals(0, h.failFast.get());
+                        assertEquals("a good genesis still goes", Decision.FRESH, h.apply(fresh2(), 128L));
+                    }
+                }
+            }
+        }
+        // Unknown to the next build too, at its own level and below it.
+        for (int level = 0; level <= NextBuild.LEVEL; level++) {
+            try (BehaviourTwoHarness h = virgin(NextBuild.engine(), level)) {
+                assertEquals(Decision.REJECTED_INVALID, h.apply(config(1, 4, G, 14, 50_000), 64L));
+                assertEquals(Decision.REJECTED_INVALID, h.apply(config(1, 2, G, 16, 50_000), 128L));
+                assertNoGenesis(h);
+                assertEquals(0, h.failFast.get());
+            }
+        }
+    }
+
+    @Test
+    public void underALaterLeaderAnUnknownGenesisStopsTheMemberWithNothingCreated() {
+        for (final EngineConfigState genesis : LATER_GENESES) {
+            try (BehaviourTwoHarness h = virgin(Engine.deferredUntilConfig(), 1)) {
+                assertEquals(genesis.describe(), Decision.STOPPED, h.apply(genesis, 64L));
+                assertEquals("the exit hook ran once", 1, h.failFast.get());
+                assertNoGenesis(h);
+                assertEquals("a stop is not a refusal", 0, h.sm.rejectCount());
+            }
+        }
+    }
+
+    /** What every build refuses at a genesis is refused under a later leader too: no member stops for it. */
+    @Test
+    public void underALaterLeaderAGenesisOnANonVirginEngineIsRefusedNotStopped() {
+        for (final EngineConfigState genesis : LATER_GENESES) {
+            try (BehaviourTwoHarness h = virgin(Engine.deferredUntilConfig(), 1)) {
+                h.engine.setOrderIdGenerator(7L);
+                assertFalse(h.engine.isVirgin());
+                assertEquals(genesis.describe(), Decision.REJECTED_INVALID, h.apply(genesis, 64L));
+                assertEquals(1, h.sm.nonVirginGenesisCount());
+                assertNull(h.engine.getEngineConfig());
+                assertTrue(h.drain().isEmpty());
+                assertEquals("no stop", 0, h.failFast.get());
+            }
+            try (BehaviourTwoHarness h = virgin(Engine.deferredUntilConfig(), 1)) {
+                assertEquals("structure first", Decision.REJECTED_INVALID, h.apply(config(1, 3, 0, 15, 50_000), 64L));
+                assertEquals(0, h.failFast.get());
+            }
         }
     }
 }

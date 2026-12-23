@@ -154,4 +154,35 @@ public class BehaviorSwitchClusterTest {
             }
         }
     }
+
+    /** The same at the genesis: the older member creates nothing and stops, the others start at behaviour 3. */
+    @Test
+    public void aGenesisAnOlderMemberDoesNotKnowStopsItAndTheOthersStart() throws Exception {
+        try (MeClusterHarness h = new MeClusterHarness(PORT_BASE + 2_000, "behavior-genesis-old-member")) {
+            install(h, 2);
+            h.startAll();
+            assertEquals("a member of the next build leads", 0, h.awaitLeader(null, 30_000).id);
+            final MeClusterHarness.Member older = h.members[2];
+            try (AeronCluster admin = h.connect(ClusterSessionClass.ADMIN);
+                 AeronCluster forwarder = h.connect(ClusterSessionClass.FORWARDER)) {
+                send(admin, engineConfig(1, 3, G, 15, 1_000));
+                assertTrue("the older member stops", MeClusterHarness.await(admin, () -> older.failFast.get() > 0,
+                        20_000));
+                assertEquals(1, older.failFast.get());
+                assertNull("it recorded nothing", older.engine().getEngineConfig());
+                assertFalse("it bound nothing", older.engine().meIdentity().isBound());
+                older.close();
+
+                assertTrue("record 5 on the other two", MeClusterHarness.await(admin,
+                        () -> h.engineConfigRecords.get() >= 2, 20_000));
+                orders(h, forwarder, 1, 4);
+                assertEquals("and none from the older one", 2, h.engineConfigRecords.get());
+                for (final MeClusterHarness.Member m : List.of(h.members[0], h.members[1])) {
+                    assertEquals(3L, m.engine().meIdentity().behaviorVersion());
+                    assertEquals(0, m.failFast.get());
+                }
+                assertEquals(0, h.unionMismatches.get());
+            }
+        }
+    }
 }

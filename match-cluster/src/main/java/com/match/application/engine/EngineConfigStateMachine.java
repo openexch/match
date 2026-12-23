@@ -12,20 +12,14 @@ import com.match.infrastructure.Logger;
  * (exit 78: a restart cannot fix a jar) instead of deciding. Engines are created only here, from the replicated
  * config: there is no launch mode.
  *
- * <p><b>The genesis reads the jar.</b> Row 2 records only a behaviour this jar runs
- * ({@link BehaviorVersions#supports}) under a wire ceiling this jar decodes; any
- * other genesis is REJECTED_INVALID with nothing bound. That decision is deterministic only while every member
- * runs the same jar: two builds that disagree on either value would split at the genesis position (one member
- * FRESH, another INVALID). Rule: <b>a genesis is run by members of a single build</b>. The operator tool that
- * sends the genesis config checks that every member reports the same build before it sends it; after the
- * genesis, a mixed roll is safe.</p>
- *
- * <p><b>A switch or a higher ceiling</b> may be new to a part of the members. The log says which member level the
- * leader of the current term runs ({@link Engine#termLevel()}, replicated state), and {@link BehaviorVersions} says
- * which level brought which behaviour and wire. A build that knows the change accepts it only in a term whose leader
- * has at least that level; a build that does not know it refuses while the leader's level is not above its own, and
- * stops when it is. So one early command changes nothing on any member, and a member left on the old build under a
- * new leader stops before it writes a record.</p>
+ * <p><b>A genesis, a switch or a higher ceiling</b> may be new to a part of the members. The log says which member
+ * level the leader of the current term runs ({@link Engine#termLevel()}, replicated state), and {@link
+ * BehaviorVersions} says which level brought which behaviour and wire. Before the first term event the level counts
+ * as 0. A build that knows the change accepts it only in a term whose leader has at least that level; a build that
+ * does not know it refuses while the leader's level is not above its own, and stops when it is. So one early command
+ * changes nothing on any member, and a member left on the old build under a new leader stops before it writes a
+ * record. What every build refuses alike (row 0, an engine that is not virgin, a jump, a step down) is refused first,
+ * so no member stops for it.</p>
  *
  * <p><b>Decision table</b> (first match wins after row 0). This build runs behaviour 2 only, so it
  * refuses every switch; behaviour 1 is retired (a clean genesis starts at 2), and the numbering of the rows is kept:</p>
@@ -33,10 +27,10 @@ import com.match.infrastructure.Logger;
  *   <li>structurally invalid ({@link EngineConfigState#invalidReason()}, behaviour 1 included), every
  *       state: REJECTED_INVALID.</li>
  *   <li>(row 1, FRESH at behaviour 1, is retired.)</li>
- *   <li>none recorded: FRESH (engines from config, four recorded, identity bound, journalSeq 1
- *       consumed, record 5 FRESH), only at a behaviour this build runs, under a wire ceiling this build
- *       decodes, and only on a virgin engine; any other behaviour (3 included), a ceiling above the jar or a
- *       non-virgin engine is REJECTED_INVALID, nothing bound.</li>
+ *   <li>none recorded, the engine not virgin: REJECTED_INVALID. None recorded, the behaviour or the ceiling not
+ *       carried by the build or the term's leader: REJECTED_INVALID, or STOPPED (exit 78) where the leader's level is
+ *       above this build's. Nothing is bound in either case. Otherwise FRESH (engines from config, four recorded,
+ *       identity bound, journalSeq 1 consumed, record 5 FRESH).</li>
  *   <li>(rows 3 to 7, the removed launch mode and a recorded behaviour 1, are retired.)</li>
  *   <li>R, {@code sameBehaviourTwoConfig}: DUPLICATE.</li>
  *   <li>R, cv &lt;= R.cv: STALE.</li>
@@ -138,19 +132,8 @@ public final class EngineConfigStateMachine {
         final long t = incoming.behaviorVersion;
 
         if (!engine.configured()) {
-            // Row 2: the genesis creates the engines, on every member at this position. It reads the jar, so it
-            // is run by members of one build (class doc).
-            if (!engine.behaviors().supports(t)) {
-                return reject(Decision.REJECTED_INVALID, "genesis at behaviour " + t + ": this build records"
-                        + " only behaviour 2 at a genesis", null, incoming);
-            }
-            final String ceilingAboveJar = com.openexchange.cluster.WireCeiling.jarBelow(
-                    incoming.maxWireVersion, engine.behaviors().maxOrderWire(), "order-schema");
-            if (ceilingAboveJar != null) {
-                return reject(Decision.REJECTED_INVALID, "genesis at maxWireVersion " + incoming.maxWireVersion
-                        + ": this build records a genesis only under a ceiling it decodes (" + ceilingAboveJar + ")",
-                        null, incoming);
-            }
+            // Row 2: the genesis creates the engines, on every member at this position. What every build refuses
+            // goes first, then what a build may not know.
             if (!engine.isVirgin()) {
                 nonVirginGenesisCount++;
                 return reject(Decision.REJECTED_INVALID, "genesis on a non-virgin engine (" + engine.meIdentity()
@@ -158,6 +141,19 @@ public final class EngineConfigStateMachine {
                         + engine.getTradeIdGenerator() + " omsMap=" + engine.legIndex().size()
                         + "): a genesis needs an engine that holds nothing; nonVirginGenesis=" + nonVirginGenesisCount,
                         null, incoming);
+            }
+            final BehaviorVersions.Verdict behavior = engine.behaviors().judgeBehavior(t, termLevel());
+            final BehaviorVersions.Verdict ceiling =
+                    engine.behaviors().judgeOrderWire(incoming.maxWireVersion, termLevel());
+            if (behavior == BehaviorVersions.Verdict.REFUSE) {
+                return reject(Decision.REJECTED_INVALID, "genesis at behaviour " + t + notCarried(), null, incoming);
+            }
+            if (ceiling == BehaviorVersions.Verdict.REFUSE) {
+                return reject(Decision.REJECTED_INVALID, "genesis at maxWireVersion " + incoming.maxWireVersion
+                        + notCarried(), null, incoming);
+            }
+            if (behavior == BehaviorVersions.Verdict.STOP || ceiling == BehaviorVersions.Verdict.STOP) {
+                return stop(null, incoming);
             }
             return fresh(incoming);
         }
@@ -206,9 +202,9 @@ public final class EngineConfigStateMachine {
         }
         final boolean switches = t > recorded.behaviorVersion;
         final BehaviorVersions.Verdict behavior = switches
-                ? engine.behaviors().judgeBehavior(t, engine.termLevel()) : BehaviorVersions.Verdict.ACCEPT;
+                ? engine.behaviors().judgeBehavior(t, termLevel()) : BehaviorVersions.Verdict.ACCEPT;
         final BehaviorVersions.Verdict ceiling = incoming.maxWireVersion > recorded.maxWireVersion
-                ? engine.behaviors().judgeOrderWire(incoming.maxWireVersion, engine.termLevel())
+                ? engine.behaviors().judgeOrderWire(incoming.maxWireVersion, termLevel())
                 : BehaviorVersions.Verdict.ACCEPT;
         // A refusal is what every build that knows the change answers too, so it goes before a stop.
         if (behavior == BehaviorVersions.Verdict.REFUSE) {
@@ -225,8 +221,13 @@ public final class EngineConfigStateMachine {
         return raise(recorded, incoming, switches);
     }
 
+    // Before the first term event the level counts as 0.
+    private int termLevel() {
+        return Math.max(0, engine.termLevel());
+    }
+
     private String notCarried() {
-        return " refused: no member level up to the one of this term's leader (" + engine.termLevel()
+        return " refused: no member level up to the one of this term's leader (" + termLevel()
                 + ") carries it (this build: " + engine.behaviors() + ")";
     }
 
@@ -235,8 +236,9 @@ public final class EngineConfigStateMachine {
     private Decision stop(EngineConfigState recorded, EngineConfigState incoming) {
         final String msg = "[ENGINE-CONFIG] CRITICAL: behaviour " + incoming.behaviorVersion + " under maxWireVersion "
                 + incoming.maxWireVersion + " is not in this build (" + engine.behaviors() + "), and the leader of this"
-                + " term runs member level " + engine.termLevel() + ", which may carry it. This node stops before it"
-                + " records anything; install the leader's build\n  recorded: " + recorded.describe()
+                + " term runs member level " + termLevel() + ", which may carry it. This node stops before it"
+                + " records anything; install the leader's build"
+                + (recorded == null ? "" : "\n  recorded: " + recorded.describe())
                 + "\n  incoming: " + incoming.describe();
         logger.error(msg);
         System.err.println(msg);
