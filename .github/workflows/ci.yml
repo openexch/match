@@ -395,15 +395,11 @@ jobs:
   publish:
     # compile for the key of the Maven repository it restores (build already waits for it).
     needs: [compile, build, security]
-    # Opt-in per repo. Publishing needs an S3 bucket and an OIDC role that do not
-    # exist in a fresh clone or a fork, and a workflow that hard-fails on absent
-    # infrastructure turns main red for a reason unrelated to the code. Turn it on
-    # with: gh variable set ARTIFACT_PUBLISH --body true
     # The explicit results: without a status function GitHub skips a job when any job further up the chain was skipped,
     # and every run skips either `critical` or the full suite's jobs.
     if: >-
       !cancelled() && needs.compile.result == 'success' && needs.build.result == 'success' &&
-      needs.security.result == 'success' && vars.ARTIFACT_PUBLISH == 'true' && (github.event_name == 'push' && github.ref_type == 'tag' || github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'))
+      needs.security.result == 'success' && github.repository == 'openexch/match' && (github.event_name == 'push' && github.ref_type == 'tag' || github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'))
     concurrency:
       group: publish-${{ github.repository }}-${{ github.ref }}
       cancel-in-progress: false
@@ -412,16 +408,9 @@ jobs:
       contents: read
       actions: read # verify main CI for release tags
       packages: write # deploys match-common (the cross-repo wire artifact) to GitHub Packages
-      id-token: write # OIDC: no long-lived AWS keys in this repo
     env:
-      BUCKET: openexch-build-artifacts-675715936685
-      # The prefix builds are addressed by. The box asks for a named file inside it,
-      # so more files under the same prefix is additive: nothing that reads it today
-      # has to change.
-      ARTIFACT: match-cluster
-      # Published under that prefix, as <name>/target/<name>.jar. The engine jar is
-      # what the box deploys.
-      JARS: match-common match-cluster
+      # The engine jar, as <name>/target/<name>.jar: on a tag the image job wraps it.
+      JARS: match-cluster
     steps:
       - uses: actions/checkout@v7
 
@@ -477,21 +466,8 @@ jobs:
         run: |
           set -euo pipefail
           bash .github/scripts/release-gate.sh "$GITHUB_REF" "$GITHUB_SHA"
-          echo "prefix=${ARTIFACT}/releases/${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
           echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
-          echo "builtAt=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
 
-      - name: Configure AWS credentials
-        if: steps.dest.outcome == 'success'
-        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
-        with:
-          role-to-assume: arn:aws:iam::675715936685:role/openexch-ci-artifact-publisher
-          aws-region: eu-central-1
-
-      # Payload first, manifest last. The same commit-marker discipline the
-      # ledger archive uses: S3 has no atomic multi-object write, so until the
-      # manifest lands the prefix is an upload in progress and the box must
-      # refuse to deploy from it.
       # On a tag, the release version goes INTO the jar manifest before it is
       # published. The pom is deliberately not bumped (the tag is the version,
       # see CONTRIBUTING.md), which would otherwise leave the jar unable to say
@@ -524,74 +500,7 @@ jobs:
             }
           done
 
-      - name: Publish
-        if: steps.dest.outcome == 'success'
-        env:
-          DEST: ${{ steps.dest.outputs.prefix }}
-          TAG: ${{ steps.dest.outputs.tag }}
-          BUILT_AT: ${{ steps.dest.outputs.builtAt }}
-        run: |
-          set -euo pipefail
-          PREFIX="s3://${BUCKET}/${DEST}"
-
-          # Every payload first, manifest last: the manifest is the commit marker,
-          # so it may not name a file that is not up yet.
-          ENTRIES=""
-          for m in ${JARS}; do
-            JAR="$m/target/$m.jar"; [ -f "$JAR" ] || JAR=$(ls "$m"/target/"$m"-[0-9]*.jar 2>/dev/null | grep -v -e -sources -e -tests | head -n1 || true)
-            SUM=$(sha256sum "$JAR" | cut -d' ' -f1)
-            BYTES=$(stat -c%s "$JAR")
-            aws s3 cp "$JAR" "${PREFIX}/${m}.jar" \
-              --checksum-algorithm SHA256 --no-progress
-            ENTRIES="${ENTRIES}${ENTRIES:+,}{\"name\": \"${m}.jar\", \"sha256\": \"${SUM}\", \"bytes\": ${BYTES}}"
-          done
-
-          # The tag field is what makes a release prefix self-describing. The box
-          # refuses a release prefix whose manifest carries no tag, which is how
-          # a per-commit build copied into releases/ gets caught rather than
-          # deployed.
-          cat > manifest.json <<JSON
-          {
-            "repo": "${ARTIFACT}",
-            "sha": "${GITHUB_SHA}",
-            "shortSha": "$(git rev-parse --short=7 HEAD)",
-            "ref": "${GITHUB_REF}",
-            "tag": "${TAG}",
-            "builtAt": "${BUILT_AT}",
-            "runId": "${GITHUB_RUN_ID}",
-            "artifacts": [${ENTRIES}]
-          }
-          JSON
-          python3 -c 'import json,sys; json.load(open("manifest.json"))' || {
-            echo "::error::the manifest this job just wrote is not valid JSON"
-            exit 1
-          }
-          aws s3 cp manifest.json "${PREFIX}/manifest.json" --no-progress
-
-      # A publish step that cannot tell "uploaded" from "did nothing" is a step
-      # that says yes. cluster-kit's first publish reported success having
-      # uploaded nothing, and only the consumers' builds noticed.
-      - name: Verify the uploads landed
-        if: steps.dest.outcome == 'success'
-        env:
-          DEST: ${{ steps.dest.outputs.prefix }}
-        run: |
-          set -euo pipefail
-          for m in ${JARS}; do
-            aws s3 cp "s3://${BUCKET}/${DEST}/${m}.jar" ./roundtrip --no-progress
-            JAR="$m/target/$m.jar"; [ -f "$JAR" ] || JAR=$(ls "$m"/target/"$m"-[0-9]*.jar 2>/dev/null | grep -v -e -sources -e -tests | head -n1 || true)
-            diff <(sha256sum < "$JAR") <(sha256sum < ./roundtrip) \
-              || { echo "::error::$m did not round-trip"; exit 1; }
-            echo "$m round-tripped"
-          done
-
-      - name: Say what was published
-        if: steps.dest.outcome == 'success'
-        env:
-          DEST: ${{ steps.dest.outputs.prefix }}
-        run: echo "published s3://${BUCKET}/${DEST}"
-
-      - name: Keep the published engine jar for the image job
+      - name: Keep the engine jar for the image job
         if: steps.dest.outcome == 'success'
         uses: actions/upload-artifact@v7
         with:
@@ -607,8 +516,7 @@ jobs:
       # consumer silently (and whose stale local copies decode the wire wrongly with
       # zero errors). From here every main push deploys an IMMUTABLE pinned version,
       # 1.0.<utcstamp>.g<sha>, to GitHub Packages; consumers pin it in their poms.
-      # Runs after the S3 steps so a Packages failure cannot block the box artifact;
-      # it still fails the job loudly (a wire artifact that silently did not publish
+      # A failure fails the job loudly (a wire artifact that silently did not publish
       # is how consumers drift).
       - name: Deploy match-common to GitHub Packages
         if: github.ref == 'refs/heads/main'
