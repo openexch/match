@@ -121,7 +121,7 @@ jobs:
 
       - name: Hand the build to the test jobs
         if: env.QUICK != 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: build-output
           path: ${{ runner.temp }}/build.tgz
@@ -132,7 +132,7 @@ jobs:
       # A pull request's image-check job builds the container image from this jar.
       - name: Keep the engine jar for the image check
         if: github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'full-ci')
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: image-jar
           path: match-cluster/target/match-cluster.jar
@@ -195,7 +195,7 @@ jobs:
           restore-keys: maven-repo-${{ runner.os }}-
 
       - name: Fetch the build
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: build-output
           path: ${{ runner.temp }}
@@ -226,7 +226,7 @@ jobs:
 
       - name: Keep the test reports
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: test-reports-unit-attempt-${{ github.run_attempt }}
           path: |
@@ -268,7 +268,7 @@ jobs:
           restore-keys: maven-repo-${{ runner.os }}-
 
       - name: Fetch the build
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: build-output
           path: ${{ runner.temp }}
@@ -297,7 +297,7 @@ jobs:
 
       - name: Keep the test reports
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: test-reports-cluster-${{ matrix.shard }}-of-${{ strategy.job-total }}-attempt-${{ github.run_attempt }}
           path: |
@@ -340,7 +340,7 @@ jobs:
 
       - name: Keep the test reports
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: test-reports-critical-attempt-${{ github.run_attempt }}
           path: |
@@ -593,7 +593,7 @@ jobs:
 
       - name: Keep the published engine jar for the image job
         if: steps.dest.outcome == 'success'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: image-jar
           path: match-cluster/target/match-cluster.jar
@@ -738,7 +738,7 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Fetch the jar the build job made
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: image-jar
           path: image-context
@@ -784,7 +784,7 @@ jobs:
           fetch-depth: 0
 
       - name: Fetch the published jar
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: image-jar
           path: image-context
