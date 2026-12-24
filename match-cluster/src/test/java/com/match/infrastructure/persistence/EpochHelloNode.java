@@ -102,9 +102,11 @@ final class EpochHelloNode {
         s.onNewLeadershipTermEvent(term, cluster.nextPosition(), cluster.time, 0, 0, 7, TimeUnit.MICROSECONDS, 0);
     }
 
-    void demote() {
+    /** Another member leads: this one follows, and applies the same event of the new term. */
+    void follow(final long term) {
         cluster.role = Cluster.Role.FOLLOWER;
         s.onRoleChange(Cluster.Role.FOLLOWER);
+        s.onNewLeadershipTermEvent(term, cluster.nextPosition(), cluster.time, 0, 0, 7, TimeUnit.MICROSECONDS, 0);
     }
 
     /** One leader flush with egress having flowed just now (keep-warm suppressed), as MeEpochHelloTest. */

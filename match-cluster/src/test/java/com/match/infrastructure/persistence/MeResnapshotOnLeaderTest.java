@@ -63,13 +63,15 @@ public class MeResnapshotOnLeaderTest {
         final EpochHelloNode leader = followerWithBooks(image, 81);
         final EpochHelloNode a = followerWithBooks(image, 82);
         final EpochHelloNode b = followerWithBooks(image, 83);
+        leader.promote(6);
+        a.follow(6);
+        b.follow(6);
+        // the term is replicated state, applied by every member from the same entry; the resnapshot is still to come
         final byte[] before = leader.snapshot();
         assertArrayEquals(before, a.snapshot());
         assertArrayEquals(before, b.snapshot());
+        assertTrue("nothing was sent yet", leader.received(1).isEmpty());
 
-        leader.promote(6);
-        a.demote();
-        b.demote();
         for (int i = 0; i < 3; i++) {
             for (EpochHelloNode n : List.of(leader, a, b)) {
                 n.rig.flushAll();
