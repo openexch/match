@@ -193,7 +193,8 @@ public class DeterminismVerificationTest {
                 .commandIdHigh(omsOrderId).commandIdLow((attempt << 2) | kind).userId(userId).omsOrderId(omsOrderId)
                 .oldOrderId(oldOrderId).price(price).quantity(qty).budget(budget)
                 .marketId(BehaviourTwoHarness.MARKET).commandKind((short) kind).orderType((short) type)
-                .orderSide((short) side).timeInForce((short) tif).expectedOldRemaining(expectedOldRemaining);
+                .orderSide((short) side).timeInForce((short) tif).expectedOldRemaining(expectedOldRemaining)
+                .executeBeforeUs(0);
         return Arrays.copyOf(buffer.byteArray(), MessageHeaderEncoder.ENCODED_LENGTH + DurableOrderCommandEncoder.BLOCK_LENGTH);
     }
 

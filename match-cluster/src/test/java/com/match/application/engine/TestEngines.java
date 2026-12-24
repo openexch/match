@@ -135,7 +135,7 @@ public final class TestEngines {
      */
     public static int accept(final Engine engine, final int marketId, final int commandType, final Object command,
                              final long timestamp) {
-        return engine.acceptDurableV2(intent(engine, marketId, commandType, command), timestamp);
+        return engine.acceptDurableV2(intent(engine, marketId, commandType, command), 0L, timestamp);
     }
 
     /** A worst price no level is beyond: a market order with it is bounded by its quantity and budget only. */

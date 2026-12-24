@@ -49,9 +49,13 @@ public class OrderSchemaV14LayoutTest {
     @Test
     public void durableOrderCommandLayout() {
         assertEquals(9, DurableOrderCommandEncoder.TEMPLATE_ID);
-        assertEquals(80, DurableOrderCommandEncoder.BLOCK_LENGTH);
+        assertEquals(88, DurableOrderCommandEncoder.BLOCK_LENGTH);
         assertEquals(71, DurableOrderCommandEncoder.timeInForceEncodingOffset());
         assertEquals(72, DurableOrderCommandEncoder.expectedOldRemainingEncodingOffset());
+        assertEquals(80, DurableOrderCommandEncoder.executeBeforeUsEncodingOffset());
+        assertEquals(15, DurableOrderCommandEncoder.executeBeforeUsId());
+        assertEquals(14, DurableOrderCommandEncoder.executeBeforeUsSinceVersion());
+        assertEquals(8, DurableOrderCommandEncoder.executeBeforeUsEncodingLength());
     }
 
     @Test

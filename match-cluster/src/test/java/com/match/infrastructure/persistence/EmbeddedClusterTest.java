@@ -568,7 +568,7 @@ public class EmbeddedClusterTest {
                 .commandKind((short) 0)
                 .orderType((short) (market ? 1 : "LIMIT_MAKER".equals(orderType) ? 2 : 0))
                 .orderSide((short) (isBuy ? 0 : 1))
-                .timeInForce((short) 0).expectedOldRemaining(0);
+                .timeInForce((short) 0).expectedOldRemaining(0).executeBeforeUs(0);
         return buffer;
     }
 
@@ -580,7 +580,7 @@ public class EmbeddedClusterTest {
                 .commandIdHigh(oms).commandIdLow((1 << 2) | 1).userId(userId).omsOrderId(oms).oldOrderId(orderId)
                 .price(0).quantity(0).budget(0).marketId(marketId)
                 .commandKind((short) 1).orderType((short) 0).orderSide((short) 0)
-                .timeInForce((short) 0).expectedOldRemaining(0);
+                .timeInForce((short) 0).expectedOldRemaining(0).executeBeforeUs(0);
         return buffer;
     }
 

@@ -514,7 +514,10 @@ public class SbeDemuxer {
         if (kind == Engine.CMD_CREATE) {
             createOrderCount++;
         }
-        engine.acceptDurableV2(durableView, timestamp);
+        // The time limit goes beside the view: it is no part of the command's identity. Its rule is the engine's
+        // (INVALID), not a decode drop. Always inside the frame: the header gate refuses versions below 14 (the
+        // field's first) and the length gate a block shorter than this build's.
+        engine.acceptDurableV2(durableView, d.executeBeforeUs(), timestamp);
     }
 
     /**

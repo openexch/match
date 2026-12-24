@@ -29,8 +29,8 @@ Other directories: `deploy/` (systemd units, launcher and image for cluster memb
 
 Wire schemas live in `match-common/src/main/resources/sbe/`:
 
-- `order-schema.xml`: schema id 1, version 12 (ingress commands and egress)
-- `me-journal-schema.xml`: schema id 4, version 1 (the ME journal stream)
+- `order-schema.xml`: schema id 1, version 14 (ingress commands and egress)
+- `me-journal-schema.xml`: schema id 4, version 2 (the ME journal stream)
 
 Schema ids are unique across the repos: `sbe-schema-ids.txt` lists every id in use (the same file in core, match, cluster-tools, gateway and tools), and `SbeSchemaIdRegistryTest` (match-common) fails when an id is listed twice or a schema file here is missing from the list or disagrees with its line. Id 3 is the core money journal; the earlier match settlement journal that also used it is gone (nothing wrote it since the ME journal, schema 4). A new schema takes a free id in that file, in every repo, first.
 
@@ -69,6 +69,21 @@ hold; `ZERO_QUOTE` and `MATCH_LIMIT` come first. The order-status price of a mar
 This policy starts with member generation **g6.0** and requires a clean genesis. Order and journal layouts are
 unchanged. The package manifest provides it as `market-worst-price-bound: 1` and requires `market-worst-price-sent`
 1..1, a core that sends the price.
+
+## Time limit of immediate orders
+
+A `MARKET`, IOC or FOK create carries in `executeBeforeUs` the last moment it may trade, in microseconds of the epoch;
+0 is no limit. The engine compares it with the log time it writes into the command's journal records: an order applied
+exactly at the limit trades, one microsecond later it does not. It is then rejected with reason `TOO_LATE` (19),
+nothing filled, and the book is not touched. `match_too_late_total` counts these orders.
+`match_immediate_without_limit_total` counts the immediate orders admitted without a limit, which only a fired stop
+order should be: more of them than the core sent means that the limit was lost on the way.
+
+The limit is judged once, after every other check. A repeat of a command gets the first answer, however late it comes
+and whatever limit it carries. A create that was refused because the command ledger was full is judged by the time of
+the attempt that is admitted. A negative limit, or a limit on any other command, is refused as `INVALID`.
+
+The field is part of order schema 14. It is not written to the journal or the snapshot; the reason says what happened.
 
 ## Behaviour switch
 

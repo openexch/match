@@ -56,7 +56,7 @@ public class SbeDemuxerEngineConfigTest {
                 .commandIdHigh(omsOrderId).commandIdLow(0).userId(userId).omsOrderId(omsOrderId).oldOrderId(0)
                 .price(price).quantity(qty).budget(0).marketId(marketId)
                 .commandKind((short) 0).orderType((short) 0).orderSide((short) 0)
-                .timeInForce((short) 0).expectedOldRemaining(0);
+                .timeInForce((short) 0).expectedOldRemaining(0).executeBeforeUs(0);
         return MessageHeaderEncoder.ENCODED_LENGTH + DurableOrderCommandEncoder.BLOCK_LENGTH;
     }
 

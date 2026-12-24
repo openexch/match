@@ -1390,6 +1390,15 @@ public class AppClusteredService implements ClusteredService {
                     .counter("match_durable_invalid_market_price_total",
                             "Behaviour-2 MARKET creates without a worst price journaled INVALID",
                             engine::invalidMarketPriceCount)
+                    .counter("match_durable_invalid_execute_before_total",
+                            "Durable commands with a negative time limit, or one on a command that is not a MARKET, IOC or FOK create, journaled INVALID",
+                            engine::invalidExecuteBeforeCount)
+                    .counter("match_too_late_total",
+                            "MARKET, IOC and FOK creates refused TOO_LATE: applied after their time limit, nothing traded",
+                            engine::tooLateCount)
+                    .counter("match_immediate_without_limit_total",
+                            "MARKET, IOC and FOK creates admitted without a time limit, each once (only a fired stop order is sent without one)",
+                            engine::immediateWithoutLimitCount)
                     .counter("match_tif_ioc_total",
                             "Behaviour-2 IOC limit creates applied",
                             engine::iocCount)

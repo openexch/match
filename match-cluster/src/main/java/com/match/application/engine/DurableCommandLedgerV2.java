@@ -207,7 +207,11 @@ public final class DurableCommandLedgerV2 {
         return f >= 0 && l <= f;
     }
 
-    /** B3: all 14 intent fields of slot {@code s} equal {@code c}'s. */
+    /**
+     * B3: all 14 intent fields of slot {@code s} equal {@code c}'s. The time limit of an immediate order
+     * ({@code executeBeforeUs}) is not one of them and is not stored: it decided the first application only, so a
+     * repeat with another limit is the same command and gets the stored answer, not CONFLICT.
+     */
     public boolean sameIntent(final int s, final DurableIntentView c) {
         final int lb = s * LONGS, ib = s * INTS;
         return longs[lb + L_ID_HIGH] == c.idHigh() && longs[lb + L_ID_LOW] == c.idLow()

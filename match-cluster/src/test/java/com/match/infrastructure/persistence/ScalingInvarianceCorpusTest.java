@@ -28,7 +28,8 @@ import static org.junit.Assert.fail;
  * cluster time, and match has exactly one: the market-data flush interval, added to {@code cluster.time()} for the
  * flush timer's deadline (AppClusteredService). The matching engine takes no {@code ClusterTime} (a deviation from
  * the contract's R2.3: there is nothing in it to bind) and does no time arithmetic; it passes the entry's time
- * through to its events and journal records. So:
+ * through to its events and journal records, and compares it with one instant of the same scale, the time limit an
+ * immediate order carries. So:
  * <ul>
  *   <li>{@link #theFlushIntervalSiteScalesWithTheBoundUnit}: the service configured {@code CLUSTER_TIME_UNIT=us}
  *       and bound to MICROSECONDS (the unit the term event reports, the only one this build runs) arms the flush
@@ -39,7 +40,7 @@ import static org.junit.Assert.fail;
  *       names no {@code TimeUnit} and no {@code ClusterTime}; a new duration site fails here until it is covered
  *       above;</li>
  *   <li>{@link #everyScenarioIsInvariantToTheScaleOfClusterTime}: every corpus scenario as written and with every
- *       {@code CLOCK} value times 1000 yields the same events, decisions, journal outcomes and snapshot round trips
+ *       {@code CLOCK} value and every time limit ({@code before=}) times 1000 yields the same events, decisions, journal outcomes and snapshot round trips
  *       with every {@code ts=} times 1000. It runs the engine alone (no unit is bound in it), so it proves the
  *       pass-through, not a conversion.</li>
  * </ul>
@@ -50,6 +51,7 @@ public class ScalingInvarianceCorpusTest {
     private static final Path MAIN = Path.of("src", "main", "java");
     private static final long SCALE = 1_000L;
     private static final Pattern CLOCK = Pattern.compile("^(\\s*CLOCK\\s+)(\\d+)(.*)$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern LIMIT = Pattern.compile("\\bbefore=(\\d+)");
     private static final Pattern TS = Pattern.compile("\\bts=(\\d+)");
     /** MARKET_DATA_FLUSH_INTERVAL_MS. */
     private static final long FLUSH_INTERVAL_MS = 250;
@@ -177,12 +179,14 @@ public class ScalingInvarianceCorpusTest {
         return n.substring(0, n.length() - ".scenario".length());
     }
 
-    /** The scenario with every CLOCK value times 1000; every other line unchanged. */
+    /** The scenario with every CLOCK value and every before= time limit times 1000; every other line unchanged. */
     static List<String> scaled(final List<String> source) {
         final List<String> out = new ArrayList<>(source.size());
         for (final String line : source) {
             final Matcher m = CLOCK.matcher(line);
-            out.add(m.matches() ? m.group(1) + Math.multiplyExact(Long.parseLong(m.group(2)), SCALE) + m.group(3) : line);
+            out.add(m.matches() ? m.group(1) + Math.multiplyExact(Long.parseLong(m.group(2)), SCALE) + m.group(3)
+                    : LIMIT.matcher(line).replaceAll(l -> "before="
+                            + Math.multiplyExact(Long.parseLong(l.group(1)), SCALE)));
         }
         return out;
     }

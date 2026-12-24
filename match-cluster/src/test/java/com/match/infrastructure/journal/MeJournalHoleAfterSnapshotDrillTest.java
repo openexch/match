@@ -698,7 +698,7 @@ public class MeJournalHoleAfterSnapshotDrillTest {
                     .oldOrderId(oldOrderId).price(FixedPoint.fromDouble(price)).quantity(FixedPoint.fromDouble(qty))
                     .budget(0).marketId(1)
                     .commandKind((short) kind).orderType((short) 0).orderSide((short) side)
-                    .timeInForce((short) 0).expectedOldRemaining(0);
+                    .timeInForce((short) 0).expectedOldRemaining(0).executeBeforeUs(0);
             return Arrays.copyOf(buffer.byteArray(),
                     MessageHeaderEncoder.ENCODED_LENGTH + DurableOrderCommandEncoder.BLOCK_LENGTH);
         }

@@ -33,7 +33,8 @@ import java.util.Map;
  *   MARKET BTC_USD                         set current market (default BTC_USD)
  *   CLOCK 1000                             set absolute logical timestamp
  *   SNAPSHOT                               serialize → restore into a fresh engine
- *   DCREATE u= side= type= px= qty= [budget=] oms= attempt= [tif=GTC|IOC|FOK]
+ *   DCREATE u= side= type= px= qty= [budget=] oms= attempt= [tif=GTC|IOC|FOK] [before=]
+ *                                          before: executeBeforeUs, on the CLOCK's scale (default 0, no limit)
  *   DCANCEL u= order= oms= attempt=
  *   DUPDATE u= order= side= px= qty= [type=] oms= attempt= exp=   (exp: expectedOldRemaining, quantity units)
  *                                          core-shaped ids: idHigh = oms, idLow = attempt << 2 | kind;
@@ -126,7 +127,8 @@ public final class ScenarioRunner {
         final com.match.domain.commands.DurableOrderIntent intent = new com.match.domain.commands.DurableOrderIntent(
                 oms, (attempt << 2) | kind, reqLong(kv, "u"), oms, old, price, qty, budget, market, kind, typeWire,
                 sideWire, tif, exp);
-        engine.acceptDurableV2(intent, logTime());
+        final long before = Long.parseLong(kv.getOrDefault("before", "0"));
+        engine.acceptDurableV2(intent, before, logTime());
     }
 
     /** Run a scenario file and return its canonical rendered output (flag-resolved impl). */

@@ -86,7 +86,7 @@ public class BehaviourTwoOnlyTest {
                 FixedPoint.fromDouble(59_000), FixedPoint.fromDouble(1), 0, 1, 0, 0, 0);
         final MutableDurableIntent view = new MutableDurableIntent().set(9001, 0, 100, 9001, 0,
                 FixedPoint.fromDouble(59_000), FixedPoint.fromDouble(1), 0, 1, 0, 0, 0, 0, 0);
-        assertEquals(Engine.REFUSED_UNCONFIGURED, engine.acceptDurableV2(view, 1_000L));
+        assertEquals(Engine.REFUSED_UNCONFIGURED, engine.acceptDurableV2(view, 0L, 1_000L));
         assertNull("the record-returning entry refuses too", engine.acceptDurable(create, 1_001L));
         engine.journalInvalid(view, 1_003L);
         engine.applyRelease(1, 1, new long[] {9001}, new long[] {0}, new int[] {1});

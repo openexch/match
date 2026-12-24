@@ -8,6 +8,11 @@ package com.match.domain.commands;
  * {@code expectedOldRemaining} (UPDATE only; a non-zero value on CREATE or CANCEL is refused here,
  * the UPDATE-only rule, so the demuxer counts it as decode poison). A v9..v11 frame carries neither and maps
  * to 0/0.</p>
+ *
+ * <p>The frame's {@code executeBeforeUs} (the time limit of an immediate order) is deliberately not here. It is not
+ * part of the identity: the command id and these 14 fields say what the command is, the limit only says until when
+ * its first application may trade. So a repeat with another value is still the same command and gets the first
+ * answer, and the ledger, the journal and the snapshot, which carry this intent, cannot carry the limit.</p>
  */
 public record DurableOrderIntent(long idHigh, long idLow, long userId, long omsOrderId,
         long oldOrderId, long price, long quantity, long budget, int marketId,
@@ -72,15 +77,31 @@ public record DurableOrderIntent(long idHigh, long idLow, long userId, long omsO
     public static final int B2_INVALID_AMEND_TYPE = 6;
     /** A MARKET CREATE without a worst price: {@code price} is its bound and must be above 0. */
     public static final int B2_INVALID_MARKET_PRICE = 7;
+    /** An {@code executeBeforeUs} that {@link #validExecuteBefore} refuses. */
+    public static final int B2_INVALID_EXECUTE_BEFORE = 8;
+
+    /**
+     * An immediate order never rests: a CREATE of a MARKET order (its only timeInForce values are GTC and IOC, and
+     * neither rests) or of a LIMIT order with IOC or FOK.
+     */
+    public static boolean isImmediate(int kind, int type, int timeInForce) {
+        return kind == 0 && (type == 1 || (type == 0 && timeInForce != 0));
+    }
+
+    /** 0 (no limit) on every command; above 0 only on an immediate order; never negative. */
+    public static boolean validExecuteBefore(int kind, int type, int timeInForce, long executeBeforeUs) {
+        return executeBeforeUs == 0 || (executeBeforeUs > 0 && isImmediate(kind, type, timeInForce));
+    }
 
     /**
      * The identity causes of {@link #behaviourTwoCause(long, long, long, int)}, then
-     * the four TIF / amend / price causes in this order: TIF, amend reference, amend type, market price. These are engine rules
+     * the five other causes in this order: TIF, amend reference, amend type, market price, time limit. These are engine rules
      * (B1, an INVALID outcome), not reader rules: {@link #isValid} (the reader rule) stays wider, so a frame
      * carrying any of these combinations still decodes and is journaled INVALID rather than dropped as poison.
      */
     public static int behaviourTwoCause(long idHigh, long idLow, long omsOrderId, int kind, int type,
-                                        int timeInForce, long expectedOldRemaining, long price) {
+                                        int timeInForce, long expectedOldRemaining, long price,
+                                        long executeBeforeUs) {
         final int s4 = behaviourTwoCause(idHigh, idLow, omsOrderId, kind);
         if (s4 != B2_OK) {
             return s4;
@@ -96,6 +117,9 @@ public record DurableOrderIntent(long idHigh, long idLow, long userId, long omsO
         }
         if (kind == 0 && type == 1 && price <= 0) {
             return B2_INVALID_MARKET_PRICE;
+        }
+        if (!validExecuteBefore(kind, type, timeInForce, executeBeforeUs)) {
+            return B2_INVALID_EXECUTE_BEFORE;
         }
         return B2_OK;
     }

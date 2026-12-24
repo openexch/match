@@ -36,7 +36,7 @@ public class ApplyFailureFenceTest {
             .commandIdHigh(omsOrderId).commandIdLow(0).userId(userId).omsOrderId(omsOrderId).oldOrderId(0)
             .price(FixedPoint.fromDouble(60000)).quantity(FixedPoint.fromDouble(1)).budget(0).marketId(1)
             .commandKind((short) 0).orderType((short) 0).orderSide((short) side)
-            .timeInForce((short) 0).expectedOldRemaining(0);
+            .timeInForce((short) 0).expectedOldRemaining(0).executeBeforeUs(0);
     }
 
     private static MatchEventSink failingSink(Throwable failure) {

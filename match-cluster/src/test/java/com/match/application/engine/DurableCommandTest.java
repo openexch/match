@@ -31,7 +31,7 @@ public class DurableCommandTest {
     @After public void close() { publisher.shutdown(); engine.close(); }
     // Core-shaped ids: idHigh = omsOrderId = OMS, idLow = id << 2 | kind.
     private static final long OMS = 9001;
-    // Independent wire fixture: schema 1/v12, durable command template 9, fixed block 80.
+    // Independent wire fixture: schema 1/v14, durable command template 9, fixed block 88.
     private void send(long id, int kind, long old, long price) {
         sendWire(id, kind, old, price, 0, kind == 2 ? QTY : 0);
     }
@@ -69,10 +69,11 @@ public class DurableCommandTest {
         journal.ringBuffer().read((t,b,i,n)->{ byte[] v=new byte[n]; b.getBytes(i,v); result.add(v); },1024);
         return result;
     }
-    // Independent wire fixture: schema 1/v14, template 9, block 80 (timeInForce @71, expectedOldRemaining @72).
+    // Independent wire fixture: schema 1/v14, template 9, block 88 (timeInForce @71, expectedOldRemaining @72,
+    // executeBeforeUs @80, 0 = no limit).
     private void sendWire(long id, int kind, long old, long price, int tif, long expectedOldRemaining) {
         var b = new ExpandableArrayBuffer();
-        b.putShort(0, (short)80, ByteOrder.LITTLE_ENDIAN);
+        b.putShort(0, (short)88, ByteOrder.LITTLE_ENDIAN);
         b.putShort(2, (short)9, ByteOrder.LITTLE_ENDIAN);
         b.putShort(4, (short)1, ByteOrder.LITTLE_ENDIAN);
         b.putShort(6, (short)14, ByteOrder.LITTLE_ENDIAN);
@@ -82,7 +83,8 @@ public class DurableCommandTest {
         b.putInt(72, 1, ByteOrder.LITTLE_ENDIAN);
         b.putByte(76, (byte)kind); b.putByte(77, (byte)0); b.putByte(78, (byte)0);
         b.putByte(79, (byte)tif); b.putLong(80, expectedOldRemaining, ByteOrder.LITTLE_ENDIAN);
-        demux.dispatchTrusted(b, 0, 88, 1000 + id);
+        b.putLong(88, 0, ByteOrder.LITTLE_ENDIAN);
+        demux.dispatchTrusted(b, 0, 96, 1000 + id);
     }
     @Test public void rejectedAmendHasDurableOutcomeButNoFinancialTerminal() {
         var created=engine.acceptDurable(intent(1,0,0,PRICE,0),1000); entries();
