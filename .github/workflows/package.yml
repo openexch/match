@@ -7,10 +7,8 @@
 #   Release (v* tag, automatic): when the CI run of the tag push completes green, a GitHub Release with every file and
 #      SHA256SUMS and manifest.json uploaded last, and the same files on GHCR under the tag's sha.
 #
-# The jars are match-common (the wire module) and match-cluster (the engine the box runs), the same jars the S3 publish ships. A jar is architecture-neutral: each is published once with goos linux and goarch all,
+# The jars are match-common (the wire module) and match-cluster (the engine the box runs). A jar is architecture-neutral: each is published once with goos linux and goarch all,
 # named <file>-linux-all, and serves amd64 and arm64 boxes alike.
-#
-# The S3 publish stays in ci.yml, unchanged, until the console reads this package.
 name: package
 
 on:
@@ -87,7 +85,7 @@ jobs:
           WR_BRANCH: ${{ github.event.workflow_run.head_branch }}
           WR_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
           GH_TOKEN: ${{ github.token }}
-          # The CI jobs that gate a publish, the same ones ci.yml's S3 publish job needs
+          # The CI jobs that gate a publish, the same ones ci.yml's publish job needs
           GATES: compile build security
         run: |
           set -euo pipefail
@@ -161,7 +159,7 @@ jobs:
             echo "ci_run=${RUN}"
           } | tee -a "$GITHUB_OUTPUT"
 
-  # The jars of the gated commit, built the way ci.yml's S3 publish job builds them: the published modules and their
+  # The jars of the gated commit, built the way ci.yml's publish job builds them: the published modules and their
   # in-reactor dependencies, tests skipped (the CI run above is the test gate), the commit stamped into every jar.
   publish:
     needs: [resolve]
@@ -222,8 +220,8 @@ jobs:
             }
           done
 
-      # A release jar says which release it belongs to (the pom is not bumped; the tag is the version), as the S3
-      # publish stamps it. Both entries are re-checked after the merge.
+      # A release jar says which release it belongs to (the pom is not bumped; the tag is the version).
+      # Both entries are re-checked after the merge.
       - name: Stamp the release version into the jars
         if: needs.resolve.outputs.release == 'true'
         env:

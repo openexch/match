@@ -7,7 +7,7 @@ run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
 number=$(gh issue list --state open --limit 500 --json number,title |
     jq -r --arg title "$title" '[.[] | select(.title == $title)][0].number // empty')
 summary=$(jq -r 'to_entries[] | "- \(.key): \(.value.result)"' <<< "$RESULTS")
-# A job that did not run is not a pass. Only publish may be skipped: it is switched on per repository.
+# A job that did not run is not a pass. Only publish may be skipped: it runs only in openexch/match.
 if jq -e 'del(.publish | select(.result == "skipped")) | length > 0 and all(.[]; . == null or .result == "success")' \
     <<< "$RESULTS" > /dev/null; then
     [ -z "$number" ] || gh issue close "$number" --comment "Green again at $GITHUB_SHA: $run"
