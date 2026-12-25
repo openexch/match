@@ -29,17 +29,18 @@ final class TifFrames {
     }
 
     static final int GTC = 0, IOC = 1, FOK = 2;
-    // Record 2 / record 3 codes (OrderRejectReason; 12-16 are the TIF / amend codes, 18 the market order's worst price).
+    // Record 2 / record 3 codes (OrderRejectReason; 12-16 are the TIF / amend codes, 18 the market order's worst price,
+    // 19 the time limit).
     static final int NONE = 0, INVALID_QUANTITY = 6, MATCH_LIMIT = 7, NO_LIQUIDITY = 9;
     static final int IOC_REMAINDER = 12, FOK_UNFILLABLE = 13, BUDGET_EXHAUSTED = 14,
-            AMEND_NO_REMAINDER = 15, AMEND_REMAINING_MISMATCH = 16, PROTECTION_PRICE = 18;
+            AMEND_NO_REMAINDER = 15, AMEND_REMAINING_MISMATCH = 16, PROTECTION_PRICE = 18, TOO_LATE = 19;
     // Terminal statuses.
     static final int NEW = 0, PARTIALLY_FILLED = 1, FILLED = 2, CANCELLED = 3, REJECTED = 4;
     static final int BID = 0, ASK = 1;
 
     /** A behaviour-2 FRESH on market 1 with an explicit impl, match cap and direct level size. */
     static byte[] config(boolean direct, int cap, int maxOrdersPerLevel) {
-        return engineConfigWith(1, 2, G, 13, 1_000_000, direct, direct ? 0 : 4_096, cap,
+        return engineConfigWith(1, 2, G, 14, 1_000_000, direct, direct ? 0 : 4_096, cap,
                 direct ? maxOrdersPerLevel : 0, 1);
     }
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package com.match.infrastructure.persistence;
 
-import com.match.application.engine.EngineConfigStateMachine;
+import com.match.application.engine.BehaviorVersions;
 import com.openexchange.cluster.MemberCompat;
 
 /**
@@ -18,6 +18,9 @@ import com.openexchange.cluster.MemberCompat;
 public final class MatchMemberCompat {
 
     /**
+     * g7.0 starts from a clean genesis. Order schema 14 only: a g6 member applies an order-schema 13 frame that this
+     * build drops, so the same order log can give other trades. The leader's member level (from the log's term events)
+     * is replicated state and decides a behaviour switch; it is in snapshot layout 6, the only layout.
      * g6.0 starts from a clean genesis. The price of a MARKET create is the worst level the order may take, and 0 is
      * refused as invalid; a g5 member ignores that price and sweeps past it, so the same order log can give other trades
      * and terminals. Wire and snapshot layouts are unchanged.
@@ -33,12 +36,12 @@ public final class MatchMemberCompat {
      * log term or snapshot). Order schema 13 only, ME journal 2, cluster time in microseconds, behaviour 2 only and
      * snapshot layout 5, as g2.0. g2.0 was those at a clean genesis; g1.1 the first build after the S4 genesis.
      */
-    public static final MemberCompat MEMBER_COMPAT = MemberCompat.of(6, 0);
+    public static final MemberCompat MEMBER_COMPAT = MemberCompat.of(7, BehaviorVersions.LEVEL);
 
     /** The lowest order-schema version this build decodes (the wire floor). */
     public static final int WIRE_FLOOR = SbeDemuxer.MIN_SUPPORTED_SCHEMA_VERSION;
     /** The highest order-schema version this build decodes (the wire top). */
-    public static final int WIRE_TOP = EngineConfigStateMachine.SUPPORTED_MAX_WIRE_VERSION;
+    public static final int WIRE_TOP = BehaviorVersions.PRODUCTION.maxOrderWire();
 
     private MatchMemberCompat() {
     }
@@ -48,10 +51,9 @@ public final class MatchMemberCompat {
         return MemberCompat.effective(MEMBER_COMPAT);
     }
 
-    /** The behaviour versions this jar runs, ascending, from {@link EngineConfigStateMachine#SUPPORTED_BEHAVIOR_VERSIONS_MASK}. */
+    /** The behaviour versions this jar runs, ascending, from {@link BehaviorVersions#PRODUCTION}. */
     public static int[] behaviors() {
-        return java.util.stream.IntStream.rangeClosed(1, 63)
-                .filter(v -> EngineConfigStateMachine.supportsBehaviour(v)).toArray();
+        return BehaviorVersions.PRODUCTION.behaviors();
     }
 
     /** The snapshot layout versions this build reads, ascending. */
@@ -68,7 +70,7 @@ public final class MatchMemberCompat {
                 .behaviors(behaviors())
                 .layouts(SnapshotCodec.LAYOUTS)
                 .journal("me-journal", com.match.infrastructure.mejournal.generated.MessageHeaderEncoder.SCHEMA_ID,
-                        com.match.infrastructure.mejournal.generated.MessageHeaderEncoder.SCHEMA_VERSION)
+                        BehaviorVersions.PRODUCTION.newest().meJournal())
                 .build();
     }
 

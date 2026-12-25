@@ -46,7 +46,7 @@ public class SbeDemuxerTest {
                 .commandKind((short) kind)
                 .orderType((short) (type == OrderType.LIMIT ? 0 : type == OrderType.MARKET ? 1 : 2))
                 .orderSide((short) (side == OrderSide.BID ? 0 : 1))
-                .timeInForce((short) 0).expectedOldRemaining(expectedOldRemaining);
+                .timeInForce((short) 0).expectedOldRemaining(expectedOldRemaining).executeBeforeUs(0);
         return MessageHeaderEncoder.ENCODED_LENGTH + DurableOrderCommandEncoder.BLOCK_LENGTH;
     }
 
@@ -299,7 +299,7 @@ public class SbeDemuxerTest {
     // ==================== Schema-Version Gate (supported range) ====================
     //
     // The gate accepts versions in [MIN_SUPPORTED_SCHEMA_VERSION, SCHEMA_VERSION] and drops
-    // everything else BEFORE any body decode. Today the floor equals the ceiling (both 13, the
+    // everything else BEFORE any body decode. Today the floor equals the ceiling (both 14, the
     // clean genesis of microsecond cluster time), so the range degenerates to an exact match: the
     // below-floor and above-ceiling tests prove exactly that. All assertions reference the
     // constants, never literal versions, so a future additive ceiling keeps them meaningful: the
@@ -378,7 +378,7 @@ public class SbeDemuxerTest {
 
         demuxer.dispatchTrusted(buffer, 0, len, System.nanoTime());
 
-        // The recorded ceiling (13, the jar's top) decides first: a template 9 above it is journaled INVALID.
+        // The recorded ceiling (14, the jar's top) decides first: a template 9 above it is journaled INVALID.
         assertEquals("Above-ceiling durable frame is the above-ceiling INVALID",
                 1L, demuxer.aboveCeilingInvalidCount());
         assertEquals(0L, demuxer.schemaRejectCount());
@@ -456,7 +456,7 @@ public class SbeDemuxerTest {
     private static final long V12_PRICE = FixedPoint.fromDouble(59000);
     private static final long V12_QTY = FixedPoint.fromDouble(1);
 
-    /** A DurableOrderCommand CREATE (block 80) of this build's version through the generated encoder. */
+    /** A DurableOrderCommand CREATE (block 88) of this build's version through the generated encoder. */
     private int encodeDurable(final long idLow, final int tif, final long expectedOldRemaining) {
         return encodeDurable(idLow, 0 /* CREATE */, 0L, tif, expectedOldRemaining);
     }
@@ -471,7 +471,7 @@ public class SbeDemuxerTest {
                 .commandIdHigh(9001).commandIdLow((n << 2) | kind).userId(100).omsOrderId(9001).oldOrderId(oldOrderId)
                 .price(V12_PRICE).quantity(V12_QTY).budget(0).marketId(1)
                 .commandKind((short) kind).orderType((short) 0).orderSide((short) 0)
-                .timeInForce((short) tif).expectedOldRemaining(expectedOldRemaining);
+                .timeInForce((short) tif).expectedOldRemaining(expectedOldRemaining).executeBeforeUs(0);
         return MessageHeaderEncoder.ENCODED_LENGTH + DurableOrderCommandEncoder.BLOCK_LENGTH;
     }
 
@@ -494,7 +494,7 @@ public class SbeDemuxerTest {
     @Test
     public void theLayoutOfEveryServedTemplate() {
         final int v = MessageHeaderEncoder.SCHEMA_VERSION;
-        assertEquals(80, SbeDemuxer.blockLength(DurableOrderCommandDecoder.TEMPLATE_ID, v));
+        assertEquals(88, SbeDemuxer.blockLength(DurableOrderCommandDecoder.TEMPLATE_ID, v));
         assertEquals(35, SbeDemuxer.blockLength(EngineConfigDecoder.TEMPLATE_ID, v));
         assertEquals(8, SbeDemuxer.blockLength(ReleaseCommandIdsDecoder.TEMPLATE_ID, v));
         assertEquals(8, SbeDemuxer.blockLength(RequestOpenOrdersSnapshotDecoder.TEMPLATE_ID, v));
@@ -598,7 +598,7 @@ public class SbeDemuxerTest {
     public void v11DurableCommandIsDroppedBelowTheFloor() {
         try (Durable d = new Durable()) {
             d.demuxer.dispatchTrusted(buffer, 0, encodeDurableV11(1), 1000L);
-            assertEquals("a pre-13 frame is a schema reject, before any body decode", 1, d.demuxer.schemaRejectCount());
+            assertEquals("a pre-14 frame is a schema reject, before any body decode", 1, d.demuxer.schemaRejectCount());
             assertEquals(0, d.demuxer.decodeRejectCount());
             assertEquals("never recorded", 0, d.engine.ledgerV2().size());
             assertTrue("nothing journaled", d.drain().isEmpty());

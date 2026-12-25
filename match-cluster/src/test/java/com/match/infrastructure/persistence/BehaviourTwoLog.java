@@ -97,7 +97,7 @@ final class BehaviourTwoLog {
     }
 
     /**
-     * A DurableOrderCommand (template 9, block 80) with a core-shaped id:
+     * A DurableOrderCommand (template 9, block 88) with a core-shaped id:
      * {@code commandIdHigh = omsOrderId} and {@code commandIdLow = attempt << 2 | kind}, the way the
      * core mints it. {@code attempt} is the caller's per-command number; distinct (omsOrderId,
      * attempt) pairs are distinct ids, equal ones are the same id.
@@ -125,13 +125,22 @@ final class BehaviourTwoLog {
     static byte[] durableRaw(long idHigh, long idLow, int kind, long userId, long omsOrderId, long oldOrderId,
                              int side, long price, long qty, long budget, int orderType, int tif,
                              long expectedOldRemaining, int marketId) {
+        return durableRaw(idHigh, idLow, kind, userId, omsOrderId, oldOrderId, side, price, qty, budget, orderType,
+                tif, expectedOldRemaining, marketId, 0L);
+    }
+
+    /** {@link #durableRaw} on an explicit market with a time limit (0 = none). */
+    static byte[] durableRaw(long idHigh, long idLow, int kind, long userId, long omsOrderId, long oldOrderId,
+                             int side, long price, long qty, long budget, int orderType, int tif,
+                             long expectedOldRemaining, int marketId, long executeBeforeUs) {
         final UnsafeBuffer buffer = new UnsafeBuffer(new byte[256]);
         new DurableOrderCommandEncoder().wrapAndApplyHeader(buffer, 0, new MessageHeaderEncoder())
                 .commandIdHigh(idHigh).commandIdLow(idLow).userId(userId).omsOrderId(omsOrderId)
                 .oldOrderId(oldOrderId).price(price).quantity(qty)
                 .budget(budget).marketId(marketId)
                 .commandKind((short) kind).orderType((short) orderType).orderSide((short) side)
-                .timeInForce((short) tif).expectedOldRemaining(expectedOldRemaining);
+                .timeInForce((short) tif).expectedOldRemaining(expectedOldRemaining)
+                .executeBeforeUs(executeBeforeUs);
         return Arrays.copyOf(buffer.byteArray(), MessageHeaderEncoder.ENCODED_LENGTH + DurableOrderCommandEncoder.BLOCK_LENGTH);
     }
 

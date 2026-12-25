@@ -101,6 +101,11 @@ public final class OrderRejectReason {
      * quantity. Wins over {@link #BUDGET_EXHAUSTED} when both hold.
      */
     public static final int PROTECTION_PRICE = 18;
+    /**
+     * A MARKET, IOC or FOK create applied after its time limit ({@code executeBeforeUs}). Always REJECTED with
+     * nothing filled; the book was not touched.
+     */
+    public static final int TOO_LATE = 19;
 
     private OrderRejectReason() {} // Constants only
 
@@ -124,6 +129,7 @@ public final class OrderRejectReason {
             case AMEND_REMAINING_MISMATCH: return "AMEND_REMAINING_MISMATCH";
             case ZERO_QUOTE: return "ZERO_QUOTE";
             case PROTECTION_PRICE: return "PROTECTION_PRICE";
+            case TOO_LATE: return "TOO_LATE";
             default: return "UNKNOWN(" + reason + ")";
         }
     }

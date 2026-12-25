@@ -44,7 +44,8 @@ public class MarketPublisherBookChainTest {
 
     @Before
     public void setUp() {
-        pub = new MarketPublisher(1, "BTC-USD", null);
+        pub = new MarketPublisher(1, "BTC-USD", null,
+                com.match.application.engine.Engine.deferredUntilConfig().versions());
         engine = new ArrayMatchingEngine(BASE, MAX, TICK, 1024);
         bc = new BookFrameCapturingBroadcaster();
         pub.setMatchingEngine(engine);

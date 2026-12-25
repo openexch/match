@@ -307,7 +307,7 @@ public class AppClusteredService implements ClusteredService {
     public void setSettlementJournal(final com.match.infrastructure.journal.SettlementJournal journal) {
         // The journal stamps meEpoch from THE engine's identity (a reference, not a copy).
         if (journal != null) {
-            journal.bindIdentity(engine.meIdentity());
+            journal.bindIdentity(engine.versions());
         }
         eventPublisher.setSettlementJournal(journal);
         settlementJournal = journal;
@@ -906,6 +906,8 @@ public class AppClusteredService implements ClusteredService {
         // P1.2 (match#31): OMS-requested open-order membership snapshot
         sbeDemuxer.setOpenOrdersSnapshotRequestHandler(this::emitOpenOrdersSnapshot);
 
+        sbeDemuxer.setJournalHeadRequestHandler(this::onJournalHeadRequest);
+
         // Slice C: EngineConfig commands route to the decision table. Order commands before the
         // genesis are refused by the demuxer (counted, nothing changes).
         sbeDemuxer.setEngineConfigHandler(this::applyEngineConfig);
@@ -1169,7 +1171,7 @@ public class AppClusteredService implements ClusteredService {
     }
 
     /**
-     * The EngineConfig handler: the decision table, then, when the recorded config changed (FRESH, BUMP), the
+     * The EngineConfig handler: the decision table, then, when the recorded config changed (FRESH, BUMP, SWITCH), the
      * config status of the entry that applied it. Every other decision records nothing and writes nothing.
      */
     private void applyEngineConfig(final com.match.application.engine.EngineConfigState incoming) {
@@ -1251,7 +1253,7 @@ public class AppClusteredService implements ClusteredService {
                     // decision table + the refusal before the genesis.
                     .gauge("match_supported_behavior_versions",
                             "Behavior versions this build supports, as a bitmask (bit v-1): 2 = {2}",
-                            () -> com.match.application.engine.EngineConfigStateMachine.SUPPORTED_BEHAVIOR_VERSIONS_MASK)
+                            () -> engine.behaviors().mask())
                     .gauge("match_engine_behavior_version",
                             "Recorded behaviour version of the replicated EngineConfig; 0 when none is recorded",
                             engineConfigStateMachine::recordedBehaviorVersion)
@@ -1266,7 +1268,7 @@ public class AppClusteredService implements ClusteredService {
                             () -> (long) MatchMemberCompat.WIRE_FLOOR)
                     .gauge("match_supported_max_wire_version",
                             "Highest order-schema version this build decodes",
-                            () -> (long) com.match.application.engine.EngineConfigStateMachine.SUPPORTED_MAX_WIRE_VERSION)
+                            () -> (long) engine.behaviors().maxOrderWire())
                     .gauge("match_engine_max_wire_version",
                             "Recorded wire ceiling (maxWireVersion) of the replicated EngineConfig; 0 when none is recorded",
                             engineConfigStateMachine::recordedMaxWireVersion)
@@ -1288,11 +1290,14 @@ public class AppClusteredService implements ClusteredService {
                     .counter("match_engine_config_bumps_total",
                             "EngineConfig BUMP decisions: recorded configVersion and wire ceiling raised",
                             engineConfigStateMachine::bumpCount)
+                    .counter("match_engine_config_switches_total",
+                            "EngineConfig SWITCH decisions: the recorded behaviour went up by one",
+                            engineConfigStateMachine::switchCount)
                     .counter("match_ingress_above_ceiling_invalid_total",
                             "DurableOrderCommand frames above the recorded wire ceiling, journaled as INVALID (record 3 result 8)",
                             sbeDemuxer::aboveCeilingInvalidCount)
                     .counter("match_ingress_above_ceiling_drops_total",
-                            "Frames of any other template above the recorded wire ceiling, dropped without mutation or journal",
+                            "Frames of any other template above the recorded wire ceiling (14 before a genesis), dropped without mutation or journal",
                             sbeDemuxer::aboveCeilingDropCount)
                     .counter("match_dark_engine_config_records_total",
                             "EngineConfig FRESH/BUMP decisions applied but not journaled because the settlement journal is off on this node",
@@ -1385,6 +1390,15 @@ public class AppClusteredService implements ClusteredService {
                     .counter("match_durable_invalid_market_price_total",
                             "Behaviour-2 MARKET creates without a worst price journaled INVALID",
                             engine::invalidMarketPriceCount)
+                    .counter("match_durable_invalid_execute_before_total",
+                            "Durable commands with a negative time limit, or one on a command that is not a MARKET, IOC or FOK create, journaled INVALID",
+                            engine::invalidExecuteBeforeCount)
+                    .counter("match_too_late_total",
+                            "MARKET, IOC and FOK creates refused TOO_LATE: applied after their time limit, nothing traded",
+                            engine::tooLateCount)
+                    .counter("match_immediate_without_limit_total",
+                            "MARKET, IOC and FOK creates admitted without a time limit, each once (only a fired stop order is sent without one)",
+                            engine::immediateWithoutLimitCount)
                     .counter("match_tif_ioc_total",
                             "Behaviour-2 IOC limit creates applied",
                             engine::iocCount)
@@ -1627,7 +1641,9 @@ public class AppClusteredService implements ClusteredService {
     private void encodeAndSendOpenOrdersChunk(long requestId, long snapshotMaxOrderId,
                                               int chunkIndex, boolean isLast,
                                               long[] orderIds, int count) {
-        openOrdersEncoder.wrapAndApplyHeader(openOrdersBuffer, 0, openOrdersHeaderEncoder)
+        openOrdersEncoder.wrapAndApplyHeader(openOrdersBuffer, 0, openOrdersHeaderEncoder);
+        openOrdersHeaderEncoder.version(engine.versions().orderWire());
+        openOrdersEncoder
                 .requestId(requestId)
                 .snapshotMaxOrderId(snapshotMaxOrderId)
                 .chunkIndex(chunkIndex)
@@ -1641,6 +1657,60 @@ public class AppClusteredService implements ClusteredService {
         }
         final int length = MessageHeaderEncoder.ENCODED_LENGTH + openOrdersEncoder.encodedLength();
         aeronBroadcaster.broadcastReliable(openOrdersBuffer, 0, length);
+    }
+
+    // ---- the journal head, asked through the log ----
+
+    // Leader only: the answers no offer took yet, by asking session, {checkTerm, checkTimeUs, journalHead}. The head is
+    // the one at the question's own log position, however late the answer leaves. A session's newer question replaces
+    // its older one. Node-local egress: no replicated state, no journal record, nothing in the snapshot.
+    private final org.agrona.collections.Long2ObjectHashMap<long[]> journalHeadPending =
+            new org.agrona.collections.Long2ObjectHashMap<>();
+    private final MessageHeaderEncoder journalHeadHeaderEncoder = new MessageHeaderEncoder();
+    private final com.match.infrastructure.generated.JournalHeadEncoder journalHeadEncoder =
+            new com.match.infrastructure.generated.JournalHeadEncoder();
+    private final UnsafeBuffer journalHeadBuffer = new UnsafeBuffer(new byte[MessageHeaderEncoder.ENCODED_LENGTH
+            + com.match.infrastructure.generated.JournalHeadEncoder.BLOCK_LENGTH]);
+
+    /**
+     * A RequestJournalHead at its log position. Every member applies it and changes nothing; the leader answers the
+     * session that asked. The question came back through the log, so a majority of the members holds it: a leader cut
+     * off from them never gets here, and every record this ME assigned before the question was asked is in the answer.
+     */
+    private void onJournalHeadRequest(final long clusterSessionId, final long checkTerm, final long checkTimeUs) {
+        if (cluster == null || cluster.role() != Cluster.Role.LEADER) {
+            return;
+        }
+        journalHeadPending.put(clusterSessionId,
+                new long[] {checkTerm, checkTimeUs, engine.meIdentity().journalHead()});
+        sendJournalHeads();
+    }
+
+    /** Offer every waiting answer once, to its own session only; one that is not taken waits for the next entry. */
+    private void sendJournalHeads() {
+        if (journalHeadPending.isEmpty()) {
+            return;
+        }
+        final var it = journalHeadPending.entrySet().iterator();
+        while (it.hasNext()) {
+            it.next();
+            final ClientSession session = cluster.getClientSession(it.getLongKey());
+            if (session == null || session.isClosing()) {
+                it.remove();
+                continue;
+            }
+            final long[] answer = it.getValue();
+            journalHeadEncoder.wrapAndApplyHeader(journalHeadBuffer, 0, journalHeadHeaderEncoder)
+                    .checkTerm(answer[0])
+                    .checkTimeUs(answer[1])
+                    .journalHead(answer[2]);
+            journalHeadHeaderEncoder.version(engine.versions().orderWire());
+            if (session.offer(journalHeadBuffer, 0, journalHeadBuffer.capacity()) > 0) {
+                it.remove();
+                egressStalls.accepted(session.id());
+                egressSessionMetrics.recordDelivered(session.id(), System.currentTimeMillis());
+            }
+        }
     }
 
     private boolean flushTimerScheduled = false;
@@ -1733,7 +1803,9 @@ public class AppClusteredService implements ClusteredService {
         applicationCallbackDepth++;
         try {
             bindClusterTime(timeUnit, "term " + leadershipTermId + " event");
-            applyOnNewLeadershipTermEvent(leadershipTermId, logTime(timestamp));
+            if (engine.onLeadershipTerm(logPosition, com.openexchange.cluster.MemberCompat.fromAppVersion(appVersion))) {
+                applyOnNewLeadershipTermEvent(leadershipTermId, logTime(timestamp));
+            } // else: a repeat of an event this member's state already holds
         } catch (RuntimeException | Error failure) {
             failApplicationCallback();
             throw failure;
@@ -1766,6 +1838,7 @@ public class AppClusteredService implements ClusteredService {
 
             // The epoch hello, before the keep-warm (which a busy ME never sends).
             sendEpochHellos();
+            sendJournalHeads();
 
             // Egress keep-warm: idle markets produce no market data, but the
             // gateway's stale-egress detection needs periodic egress traffic
@@ -1876,7 +1949,8 @@ public class AppClusteredService implements ClusteredService {
                 MarketPublisher publisher = new MarketPublisher(
                     market.marketId,
                     market.symbol,
-                    subscriptionManager
+                    subscriptionManager,
+                    engine.versions()
                 );
                 publisher.setMatchingEngine(engine.getEngine(market.marketId));
                 publisher.setBroadcaster(aeronBroadcaster);
@@ -2191,6 +2265,7 @@ public class AppClusteredService implements ClusteredService {
         logTime(timestamp); // advances the engine's log time
         clientSessions.removeSession(session);
         epochHelloPending.remove(session.id());
+        journalHeadPending.remove(session.id());
         // match#140: drop this session from per-session egress observability so a normally-closed
         // session can never freeze match_egress_session_last_offer_age_ms high (stale last-offer ms).
         egressSessionMetrics.removeSession(session.id());
@@ -2296,6 +2371,7 @@ public class AppClusteredService implements ClusteredService {
         // leader can push egress at the rate work arrives.
         if (cluster != null && cluster.role() == Cluster.Role.LEADER) {
             aeronBroadcaster.flush();
+            sendJournalHeads();
         }
     }
 
@@ -2406,6 +2482,7 @@ public class AppClusteredService implements ClusteredService {
      */
     int encodeKeepWarm(final org.agrona.MutableDirectBuffer dst, final int memberId, final long nowUs) {
         keepWarmEncoder.wrapAndApplyHeader(dst, 0, keepWarmHeaderEncoder);
+        keepWarmHeaderEncoder.version(engine.versions().orderWire());
         keepWarmEncoder
             // v8: nodeId is uint8 on the wire (member ids are 0-2); SBE's Java codec
             // takes uint8 as short.
@@ -2673,6 +2750,7 @@ public class AppClusteredService implements ClusteredService {
         // onSessionMessage is a reschedule of that same id, never a second chain.
         if (newRole != Cluster.Role.LEADER) {
             epochHelloPending.clear(); // Only the leader sends hellos
+            journalHeadPending.clear(); // ... and answers
         }
         flushTimerScheduled = false;
         egressStalls.clear();

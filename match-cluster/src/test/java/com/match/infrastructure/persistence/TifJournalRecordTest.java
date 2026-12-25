@@ -74,7 +74,7 @@ public class TifJournalRecordTest {
         config.wrapAndApplyHeader(buffer, 0, new MessageHeaderEncoder())
                 .configVersion(1).impl(direct ? EngineImpl.DIRECT : EngineImpl.ARRAY)
                 .bookCapacity(direct ? 0 : 4096).maxOrdersPerLevel(direct ? 16 : 0).maxMatchesPerOrder(100)
-                .behaviorVersion(2).commandLedgerCapacity(1000).genesisId(BehaviourTwoHarness.G).maxWireVersion(13);
+                .behaviorVersion(2).commandLedgerCapacity(1000).genesisId(BehaviourTwoHarness.G).maxWireVersion(14);
         config.marketsCount(1).next().marketId(BehaviourTwoHarness.MARKET).symbol("LOW-USD")
                 .minPrice(fp(0.01)).maxPrice(fp(0.10)).tickSize(fp(0.01));
         return Arrays.copyOf(buffer.byteArray(), MessageHeaderEncoder.ENCODED_LENGTH + config.encodedLength());

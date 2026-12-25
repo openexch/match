@@ -14,15 +14,18 @@ final class LaunchModeServices {
 
     /**
      * A hand-built v9 body (through the omsMap count) framed as an image before the genesis: no config block, the
-     * time trailer (no book clocks, microseconds, log time 0), then envelope 5 with its length and CRC32C.
+     * time trailer (no book clocks, no term, microseconds, log time 0), then envelope 6 with its length and CRC32C.
      */
-    static byte[] envelopeV5(final byte[] body) {
+    static byte[] envelopeV6(final byte[] body) {
         final org.agrona.ExpandableArrayBuffer b = new org.agrona.ExpandableArrayBuffer();
         int p = 20;
         b.putBytes(p, body);
         p += body.length;
         b.putInt(p, 0); // the time trailer: no book clocks
         p += 4;
+        b.putLong(p, -1L); // no leadership term seen
+        b.putInt(p + 8, -1);
+        p += SnapshotCodec.TERM_LENGTH;
         b.putByte(p, SnapshotCodec.UNIT_MICROSECONDS); // the cluster time unit
         p += SnapshotCodec.CLUSTER_TIME_UNIT_LENGTH;
         b.putLong(p, 0L); // and log time 0
@@ -31,7 +34,7 @@ final class LaunchModeServices {
         final java.util.zip.CRC32C crc = new java.util.zip.CRC32C();
         crc.update(payload, 0, payload.length);
         b.putLong(0, SnapshotCodec.DURABLE_MAGIC);
-        b.putInt(8, SnapshotCodec.ENVELOPE_V5);
+        b.putInt(8, SnapshotCodec.ENVELOPE_V6);
         b.putInt(12, payload.length);
         b.putInt(16, (int) crc.getValue());
         return java.util.Arrays.copyOf(b.byteArray(), p);
@@ -56,6 +59,16 @@ final class LaunchModeServices {
         crc.update(out, SnapshotCodec.ENVELOPE_HEADER_LENGTH, out.length - SnapshotCodec.ENVELOPE_HEADER_LENGTH);
         b.putInt(SnapshotCodec.ENVELOPE_CRC_OFFSET, (int) crc.getValue());
         return out;
+    }
+
+    /** {@code image} with the leadership term it recorded set to a term event at {@code position}, resealed. */
+    static byte[] withTerm(final byte[] image, final long position, final int level) {
+        final byte[] out = image.clone();
+        final org.agrona.concurrent.UnsafeBuffer b = new org.agrona.concurrent.UnsafeBuffer(out);
+        final int at = out.length - SnapshotCodec.TIME_TRAILER_FIXED_LENGTH + 4;
+        b.putLong(at, position);
+        b.putInt(at + 8, level);
+        return withLogTime(out, logTimeOf(out));
     }
 
     /** The log time a sealed image recorded (its last payload field). */

@@ -21,9 +21,9 @@ import static com.match.application.engine.BehaviourTwoHarness.config;
 import static org.junit.Assert.*;
 
 /**
- * The node-local checks (a) supported behaviour, (b) wire ceiling within the jar ((c) and (d) went
- * with the launch mode). A failure halts the node and never rejects; record 5 is not written by a
- * node that failed the check. A genesis at a behaviour this jar does not run is INVALID instead.
+ * The node-local checks (a) supported behaviour, (b) wire ceiling within the jar, (c) wire ceiling at or above the
+ * order wire of the recorded behaviour. A failure halts the node and never rejects; record 5 is not written by a
+ * node that failed the check. A genesis no level up to the term leader's carries is INVALID instead.
  */
 public class EngineConfigCrossCheckTest {
 
@@ -62,7 +62,7 @@ public class EngineConfigCrossCheckTest {
         final org.agrona.concurrent.UnsafeBuffer b = new org.agrona.concurrent.UnsafeBuffer(out);
         final int identity = out.length - SnapshotCodec.timeTrailerLength(out) - 21 - 41;
         assertEquals("the identity block", 3, out[identity]);
-        assertEquals("the recorded ceiling", 13, b.getInt(identity + 13));
+        assertEquals("the recorded ceiling", 14, b.getInt(identity + 13));
         b.putInt(identity + 13, (int) maxWireVersion);
         final java.util.zip.CRC32C crc = new java.util.zip.CRC32C();
         crc.update(out, SnapshotCodec.ENVELOPE_HEADER_LENGTH, out.length - SnapshotCodec.ENVELOPE_HEADER_LENGTH);
@@ -86,7 +86,7 @@ public class EngineConfigCrossCheckTest {
     @Test
     public void freshAtUnsupportedBehaviourIsInvalidAndHaltsNothing() {
         try (BehaviourTwoHarness h = BehaviourTwoHarness.configMode()) {
-            assertEquals(Decision.REJECTED_INVALID, h.apply(config(1, 3, G, 13, 50_000), 64L));
+            assertEquals(Decision.REJECTED_INVALID, h.apply(config(1, 3, G, 14, 50_000), 64L));
             assertNull("nothing recorded", h.engine.getEngineConfig());
             assertFalse("no identity", h.engine.meIdentity().isBound());
             assertEquals("a deterministic refusal, not a node-local halt", 0, h.failFast.get());
@@ -96,33 +96,25 @@ public class EngineConfigCrossCheckTest {
 
     /**
      * A genesis above the jar's ceiling is INVALID, nothing bound, nothing halts (like a genesis at an unsupported
-     * behaviour); a BUMP above it after the genesis is replicated and halts this node (check (b)).
+     * behaviour).
      */
     @Test
-    public void ceilingAboveJarHalts() {
+    public void aGenesisAboveTheJarsCeilingIsInvalidAndHaltsNothing() {
         try (BehaviourTwoHarness h = BehaviourTwoHarness.configMode()) {
-            assertEquals(Decision.REJECTED_INVALID, h.apply(config(1, 2, G, 14, 50_000), 64L));
+            assertEquals(Decision.REJECTED_INVALID, h.apply(config(1, 2, G, 15, 50_000), 64L));
             assertNull("nothing recorded", h.engine.getEngineConfig());
             assertFalse("no identity", h.engine.meIdentity().isBound());
             assertEquals("a deterministic refusal, not a node-local halt", 0, h.failFast.get());
             assertTrue("record 5 NOT written", h.drain().isEmpty());
         }
-        try (BehaviourTwoHarness h = BehaviourTwoHarness.configMode()) {
-            h.apply(config(1, 2, G, 13, 50_000), 64L);
-            assertEquals(1, h.drain().size());
-            assertEquals(Decision.BUMP, h.apply(config(2, 2, G, 14, 50_000), 128L));
-            assertEquals(1, h.failFast.get());
-            assertTrue("record 5 NOT written for the BUMP", h.drain().isEmpty());
-            assertEquals("the replicated BUMP consumed journalSeq 2", 3L, h.engine.meIdentity().nextJournalSeq());
-        }
     }
 
     @Test
     public void restoreOfUnsupportedBehaviourOrCeilingHaltsWithExit78() {
-        final byte[] behaviourThree = withRecordedBehaviour(imageAt(config(1, 2, G, 13, 50_000)), 3);
-        final byte[] ceilingThirteen = withRecordedCeiling(imageAt(config(1, 2, G, 13, 50_000)), 14);
+        final byte[] behaviourThree = withRecordedBehaviour(imageAt(config(1, 2, G, 14, 50_000)), 3);
+        final byte[] ceilingFifteen = withRecordedCeiling(imageAt(config(1, 2, G, 14, 50_000)), 15);
         // (a restore runs into a fresh engine only: the production engine)
-        for (byte[] img : new byte[][]{behaviourThree, ceilingThirteen}) {
+        for (byte[] img : new byte[][]{behaviourThree, ceilingFifteen}) {
             final LaunchModeServices.Service svc = new LaunchModeServices.Service(true);
             svc.restore(img);
             assertEquals(1, svc.failFast.get());
@@ -130,13 +122,13 @@ public class EngineConfigCrossCheckTest {
         }
         // A behaviour-2 image with supported values is served.
         final LaunchModeServices.Service node = new LaunchModeServices.Service(true);
-        node.restore(imageAt(config(1, 2, G, 13, 50_000)));
+        node.restore(imageAt(config(1, 2, G, 14, 50_000)));
         assertEquals("a supported behaviour-2 image is served", 0, node.failFast.get());
     }
 
     @Test
     public void severalFailingChecksHaltOnce() {
-        final byte[] img = withRecordedBehaviour(withRecordedCeiling(imageAt(config(1, 2, G, 13, 50_000)), 14), 3); // (a), (b)
+        final byte[] img = withRecordedBehaviour(withRecordedCeiling(imageAt(config(1, 2, G, 14, 50_000)), 15), 3); // (a), (b)
         final LaunchModeServices.Service node = new LaunchModeServices.Service(true);
         final String err = stderrOf(() -> node.restore(img));
         assertEquals("fail-fast at most once per entry point", 1, node.failFast.get());
@@ -144,7 +136,7 @@ public class EngineConfigCrossCheckTest {
         for (String check : new String[]{"(a)", "(b)"}) {
             assertTrue(check + " logged: " + err, err.contains("CRITICAL (snapshot-restore): " + check));
         }
-        assertFalse("checks (c) and (d) are gone with the launch mode: " + err,
+        assertFalse("(c) is not asked of a behaviour this jar does not know, and there is no (d): " + err,
                 err.contains("(c)") || err.contains("(d)"));
     }
 
@@ -191,5 +183,23 @@ public class EngineConfigCrossCheckTest {
         assertEquals("failFast once", 1, node.failFast.get());
         assertTrue(err, err.contains("CRITICAL: snapshot refused:"));
         assertTrue(err, err.contains("R11"));
+    }
+
+    /** On a build that knows behaviour 3 (order wire 15): an image with it under ceiling 14 is not served. */
+    @Test
+    public void restoreOfACeilingBelowTheBehavioursWireHalts() {
+        final byte[] uncovered = withRecordedBehaviour(imageAt(config(1, 2, G, 14, 50_000)), 3);
+        final byte[] covered = withRecordedBehaviour(
+                withRecordedCeiling(imageAt(config(1, 2, G, 14, 50_000)), 15), 3);
+        for (final byte[] image : new byte[][]{uncovered, covered}) {
+            try (BehaviourTwoHarness h = new BehaviourTwoHarness(com.match.application.engine.NextBuild.engine())) {
+                SnapshotCodec.deserialize(new org.agrona.concurrent.UnsafeBuffer(image), 0, image.length, h.engine);
+                final boolean[] served = new boolean[1];
+                final String err = stderrOf(() -> served[0] = h.sm.checkAfterRestore());
+                assertEquals(err, image == covered, served[0]);
+                assertEquals(image == covered ? 0 : 1, h.failFast.get());
+                assertEquals(err, image != covered, err.contains("CRITICAL (snapshot-restore): (c)"));
+            }
+        }
     }
 }

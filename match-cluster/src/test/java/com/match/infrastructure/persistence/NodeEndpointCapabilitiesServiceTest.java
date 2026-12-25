@@ -58,7 +58,7 @@ public class NodeEndpointCapabilitiesServiceTest {
         s.buildInfo = new BuildInfo("1.2.3-test", "abc1234");
         try {
             s.onStart(c, null);
-            final String constant = " compat=g6.0 wire=13-13 behaviors=2 layouts=5";
+            final String constant = " compat=g7.0 wire=14-14 behaviors=2 layouts=6";
             for (final String path : new String[] {"/health", "/ready"}) {
                 final String b = body(port, path).strip();
                 final int build = b.indexOf(" version=1.2.3-test build=abc1234");
@@ -72,11 +72,11 @@ public class NodeEndpointCapabilitiesServiceTest {
             assertTrue(s.processSnapshotPayload(new org.agrona.concurrent.UnsafeBuffer(behaviourTwoImage()), 0,
                     behaviourTwoImage().length));
             final String after = body(port, "/ready").strip();
-            assertTrue(after, after.endsWith(constant + " recorded_behavior=2 recorded_wire_max=13 recorded_genesis=1"
+            assertTrue(after, after.endsWith(constant + " recorded_behavior=2 recorded_wire_max=14 recorded_genesis=1"
                     + " driver=embedded"));
             final String metrics = body(port, "/metrics");
-            for (final String g : new String[] {"match_member_compat_generation 6", "match_member_compat_level 0",
-                    "match_supported_min_wire_version 13", "match_supported_max_wire_version 13",
+            for (final String g : new String[] {"match_member_compat_generation 7", "match_member_compat_level 0",
+                    "match_supported_min_wire_version 14", "match_supported_max_wire_version 14",
                     "match_supported_behavior_versions 2"}) {
                 assertTrue(g + " in " + metrics, metrics.contains("\n" + g + "\n"));
             }

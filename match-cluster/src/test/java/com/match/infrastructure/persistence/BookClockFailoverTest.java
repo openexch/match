@@ -40,10 +40,10 @@ public class BookClockFailoverTest {
         a.cluster.role = Cluster.Role.FOLLOWER;
         MeStubCluster.attach(a.s, a.cluster);
         routeEngineConfig(a.s); // what onStart wires: EngineConfig entries reach the decision table
-        a.s.onNewLeadershipTermEvent(1, a.cluster.logPosition, T, 0, 0, 7, TimeUnit.MICROSECONDS, 0);
+        a.s.onNewLeadershipTermEvent(1, a.cluster.nextPosition(), T, 0, 0, 7, TimeUnit.MICROSECONDS, 0);
         int termOffset = 0;
         termOffset = apply(a, ClusterSessionClass.ADMIN, T_CONFIG, termOffset,
-                engineConfigWith(1, 2, G, 13, 50_000, false, 4096, 100, 0, EpochHelloNode.MARKETS));
+                engineConfigWith(1, 2, G, 14, 50_000, false, 4096, 100, 0, EpochHelloNode.MARKETS));
         termOffset = apply(a, ClusterSessionClass.FORWARDER, T_MARKET_1, termOffset,
                 durableCreate(1, 100, 9001, BID, 59_000, 1));
         apply(a, ClusterSessionClass.FORWARDER, T_MARKET_2, termOffset,

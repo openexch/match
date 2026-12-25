@@ -58,7 +58,7 @@ public class SnapshotUnitByteTest {
         svc.service.setSettlementJournal(new SettlementJournal(1 << 20));
         svc.service.onStart(cluster, null);
         svc.service.onRoleChange(cluster.role);
-        svc.service.onNewLeadershipTermEvent(1, cluster.logPosition, T0, 0, 0, 7, unit, 0);
+        svc.service.onNewLeadershipTermEvent(1, cluster.nextPosition(), T0, 0, 0, 7, unit, 0);
         apply(svc, ClusterSessionClass.ADMIN, T0 + 100, engineConfig(1, 2, G, CEILING, 64), 0);
         apply(svc, ClusterSessionClass.FORWARDER, T0 + 200, durableCreate(7, 107, 7, 0, 60_000, 1), 128);
         assertEquals("non-vacuous: the writer holds state", 0, svc.failFast.get());

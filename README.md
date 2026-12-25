@@ -29,8 +29,8 @@ Other directories: `deploy/` (systemd units, launcher and image for cluster memb
 
 Wire schemas live in `match-common/src/main/resources/sbe/`:
 
-- `order-schema.xml`: schema id 1, version 12 (ingress commands and egress)
-- `me-journal-schema.xml`: schema id 4, version 1 (the ME journal stream)
+- `order-schema.xml`: schema id 1, version 14 (ingress commands and egress)
+- `me-journal-schema.xml`: schema id 4, version 2 (the ME journal stream)
 
 Schema ids are unique across the repos: `sbe-schema-ids.txt` lists every id in use (the same file in core, match, cluster-tools, gateway and tools), and `SbeSchemaIdRegistryTest` (match-common) fails when an id is listed twice or a schema file here is missing from the list or disagrees with its line. Id 3 is the core money journal; the earlier match settlement journal that also used it is gone (nothing wrote it since the ME journal, schema 4). A new schema takes a free id in that file, in every repo, first.
 
@@ -70,15 +70,55 @@ This policy starts with member generation **g6.0** and requires a clean genesis.
 unchanged. The package manifest provides it as `market-worst-price-bound: 1` and requires `market-worst-price-sent`
 1..1, a core that sends the price.
 
+## Time limit of immediate orders
+
+A `MARKET`, IOC or FOK create carries in `executeBeforeUs` the last moment it may trade, in microseconds of the epoch;
+0 is no limit. The engine compares it with the log time it writes into the command's journal records: an order applied
+exactly at the limit trades, one microsecond later it does not. It is then rejected with reason `TOO_LATE` (19),
+nothing filled, and the book is not touched. `match_too_late_total` counts these orders.
+`match_immediate_without_limit_total` counts the immediate orders admitted without a limit, which only a fired stop
+order should be: more of them than the core sent means that the limit was lost on the way.
+
+The limit is judged once, after every other check. A repeat of a command gets the first answer, however late it comes
+and whatever limit it carries. A create that was refused because the command ledger was full is judged by the time of
+the attempt that is admitted. A negative limit, or a limit on any other command, is refused as `INVALID`.
+
+The field is part of order schema 14. It is not written to the journal or the snapshot; the reason says what happened.
+
+## Behaviour switch
+
+The recorded behaviour version decides the rules and the versions of every egress frame and journal record, never the
+build. An `EngineConfig` with the recorded behaviour + 1 (and a higher `configVersion`) switches a running exchange to
+it. `maxWireVersion` goes up the same way, by one per command. Neither ever goes down.
+
+A step is accepted only when the leader of the current term runs a member level that has it. Under an older leader
+every member refuses it and nobody stops. Under a newer leader, every member whose build does not have it stops with
+exit 78 before it records anything. The log carries the leader's level only, so the engine cannot prevent this: before
+you send a switch, a higher `maxWireVersion` or a genesis, ask every member for its build and send only when all of
+them have the change. A member that stopped meets the entry again at every start; install the leader's build on it.
+The first `EngineConfig` (the genesis) is judged by the same rule, and the leader's level counts as 0 before the first
+term. This build has behaviour 2 only, so it accepts no switch.
+
+A behaviour is accepted only under a `maxWireVersion` that covers the order schema it writes. Raise `maxWireVersion`
+first, or in the command that switches.
+
+The schema version in a frame's header is judged by the recorded `maxWireVersion`. Before a genesis every build takes
+14, the lowest order schema of this member generation, for every template. A sender stamps the version of the frames
+it receives from the engine, and 14 until the first one; 14 is accepted in every state. It never stamps its own newest
+version: frames above `maxWireVersion` are not applied, the command that raises it included. A behaviour or a schema
+version is never dropped within a member generation.
+
+This starts with member generation **g7.0** (order schema 14 only, snapshot layout 6) and requires a clean genesis.
+
 ## Package manifest
 
 Each published package carries a `manifest.json` (contract 2) that states what the build speaks at run time:
 
 - `provides`: the interface versions the jars serve, printed by
   `java -cp match-cluster.jar com.match.infrastructure.persistence.PackageInterfaces` from the code's own constants
-  (order schema 13, ME journal schema 2, behaviour 2, config status format 1, and the rest).
+  (order schema 14, ME journal schema 2, behaviour 2, config status format 1, and the rest).
 - `requires`: the inclusive version range of each interface the jars read or replay, from `interfaces.json`
-  (order schema 13..13, behaviour 2..2, Aeron protocol 1..1, worst price of a market order 1..1). A test holds each range to the decoder's floor and
+  (order schema 14..14, behaviour 2..2, Aeron protocol 1..1, worst price of a market order 1..1). A test holds each range to the decoder's floor and
   ceiling, or the supported behaviour versions, in the code.
 - `settings`: the environment variables the member accepts under its `MATCH_` and `ME_` prefixes, from the same
   list its unknown-setting refusal uses.

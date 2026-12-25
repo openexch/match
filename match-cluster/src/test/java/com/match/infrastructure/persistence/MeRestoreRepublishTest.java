@@ -70,17 +70,18 @@ public class MeRestoreRepublishTest {
         assertFalse("the republished node delivered its book", republished.received(1).isEmpty());
         assertArrayEquals(image, plain.snapshot());
         // the whole image, log time included: the republished node applied a term event, a session open and timer
-        // entries, all at the stub cluster's time, so its log time is max(the image's, that time) and nothing else
-        // moved
+        // entries, all at the stub cluster's time, so its log time is max(the image's, that time), its term is that event
+        // and nothing else moved
         final long logTime = Math.max(LaunchModeServices.logTimeOf(image), republished.cluster.time);
         assertTrue("the entries moved the log time", logTime > LaunchModeServices.logTimeOf(image));
-        assertArrayEquals(LaunchModeServices.withLogTime(image, logTime), republished.snapshot());
+        assertArrayEquals(LaunchModeServices.withTerm(LaunchModeServices.withLogTime(image, logTime),
+                republished.cluster.logPosition, 0), republished.snapshot());
     }
 
     @Test
     public void restoredNodeConvergesAtTheNextCommand() {
         final List<byte[]> frames = new ArrayList<>();
-        frames.add(engineConfigWith(1, 2, G, 13, 50_000, false, 4096, 100, 0, EpochHelloNode.MARKETS));
+        frames.add(engineConfigWith(1, 2, G, 14, 50_000, false, 4096, 100, 0, EpochHelloNode.MARKETS));
         frames.add(durableCreate(1, 100, 9001, 0, 59_000, 1));
         final List<Entry> log = positioned(frames);
         final long q = 8_192;
@@ -94,6 +95,9 @@ public class MeRestoreRepublishTest {
             assertEquals("and the same book time", replayed.h.engine.getEngine(1).getBookTime(),
                     restored.svc.engine().getEngine(1).getBookTime());
 
+            // the restored node opened a term: the replica applies the same event
+            assertTrue(replayed.h.engine.onLeadershipTerm(restored.cluster.logPosition,
+                    com.openexchange.cluster.MemberCompat.fromAppVersion(0)));
             // the same next command at log position q and cluster time on both nodes, through the clamp
             restored.create(1, q, 9201, OrderSide.BID, 59_100);
             replayed.h.engine.setCurrentLogPosition(q);

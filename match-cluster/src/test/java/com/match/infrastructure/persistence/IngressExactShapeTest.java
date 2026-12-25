@@ -48,7 +48,7 @@ public class IngressExactShapeTest {
                 .commandIdHigh(oms).commandIdLow(0).userId(100).omsOrderId(oms).oldOrderId(0)
                 .price(com.match.domain.FixedPoint.fromDouble(100.0)).quantity(com.match.domain.FixedPoint.fromDouble(1.0))
                 .budget(0).marketId(1).commandKind((short) 0).orderType((short) 0).orderSide((short) 0)
-                .timeInForce((short) 0).expectedOldRemaining(0);
+                .timeInForce((short) 0).expectedOldRemaining(0).executeBeforeUs(0);
         return HEADER + BLOCK;
     }
 

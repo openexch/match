@@ -29,7 +29,7 @@ public final class PublisherRig {
             if (engine.getEngine(m) == null) {
                 throw new IllegalStateException("market " + m + " has no engine");
             }
-            final MarketPublisher p = new MarketPublisher(m, "M" + m, null);
+            final MarketPublisher p = new MarketPublisher(m, "M" + m, null, engine.versions());
             p.setMatchingEngine(engine.getEngine(m));
             p.setBroadcaster(broadcaster);
             NegativeControlSeams.apply(p);

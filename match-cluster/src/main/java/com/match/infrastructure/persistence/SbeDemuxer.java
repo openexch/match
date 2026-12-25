@@ -29,8 +29,15 @@ import java.nio.ByteOrder;
  *
  * <p>The ingress gate runs on log apply, on every member and on every replay (Aeron appends ingress without reading
  * it), so every member must judge a frame alike: a change to what it accepts is a member compatibility generation
- * change ({@link MatchMemberCompat}, g3.0 for the exact layout), never a level within one, and a new generation starts
- * from a clean genesis.</p>
+ * change ({@link MatchMemberCompat}, g3.0 for the exact layout, g7.0 for order schema 14 only), never a level within
+ * one, and a new generation starts from a clean genesis.</p>
+ *
+ * <p><b>A header version is judged by the recorded wire ceiling first, not by the jar.</b> Before a genesis nothing is
+ * recorded, and every build takes the lowest order wire of the member generation
+ * ({@link com.match.application.engine.EngineConfigState#MIN_MAX_WIRE_VERSION}, 14) as the ceiling, for every template.
+ * Judged by the jar's range, an older member would drop the genesis that a newer one applies. A sender therefore never
+ * stamps its own newest version: it stamps the version of the frames it receives from the engine, and 14 until the
+ * first one. 14 is accepted in every state.</p>
  */
 public class SbeDemuxer {
     private final Engine engine;
@@ -50,9 +57,9 @@ public class SbeDemuxer {
     private long schemaRejectCount;  // header schemaId/version outside this build's supported range
     private long decodeRejectCount;  // a body decode threw (e.g. out-of-range enum byte) — poison input, expected
     private long applyErrorCount;
-    // Frames above the RECORDED wire ceiling (only once a config is recorded). A
-    // template 9 whose v12 prefix is a valid intent is journaled INVALID (record 3 result 8);
-    // every other template is a counted drop. Same discipline as the reject counters.
+    // Frames above the wire ceiling (recordedCeiling()). After the genesis a template 9 whose
+    // known prefix is a valid intent is journaled INVALID (record 3 result 8); before it, it is the
+    // pre-config drop. Every other template is a counted drop. Same discipline as the reject counters.
     private long aboveCeilingInvalidCount;
     private long aboveCeilingDropCount;
     // Frames whose template id this build does not serve on ingress (retired ids such as 1-3 and
@@ -84,20 +91,19 @@ public class SbeDemuxer {
 
     // The wire identity every ingress frame must carry. All order-schema messages share the
     // schema id, so a single header gate covers every template. The version gate is a RANGE
-    // [MIN_SUPPORTED_SCHEMA_VERSION, EXPECTED_SCHEMA_VERSION], not an exact match: additive
+    // [MIN_SUPPORTED_SCHEMA_VERSION, maxSupportedVersion], not an exact match: additive
     // schema evolution must let an older-but-supported producer keep flowing during a rolling
     // upgrade instead of forcing a lockstep multi-repo deploy.
     private static final int EXPECTED_SCHEMA_ID = MessageHeaderDecoder.SCHEMA_ID;
-    private static final int EXPECTED_SCHEMA_VERSION = MessageHeaderDecoder.SCHEMA_VERSION;
 
-    // Floor of the supported ingress version range: 13, the clean genesis of microsecond cluster time. A log of
-    // this genesis holds no earlier frame and no earlier producer speaks to it, so a pre-13 frame is dropped by the
+    // Floor of the supported ingress version range: 14, the order schema of this clean genesis. A log of
+    // this genesis holds no earlier frame and no earlier producer speaks to it, so a pre-14 frame is dropped by the
     // header gate before any body decode. Package-private so the gate tests track the real constant.
-    static final int MIN_SUPPORTED_SCHEMA_VERSION = 13;
+    static final int MIN_SUPPORTED_SCHEMA_VERSION = 14;
 
     /**
      * The root block of {@code templateId} at header {@code version}, -1 for a template this build does not serve
-     * on ingress. Every version of the supported range (13 up) has the generated BLOCK_LENGTH, so the version does
+     * on ingress. Every version of the supported range (14 up) has the generated BLOCK_LENGTH, so the version does
      * not change it today; a frame of an in-range version is held to exactly it. An above-ceiling template 9 is held
      * to it as a minimum: SBE is append-only, so its first root bytes keep their meaning in every later version.
      */
@@ -111,6 +117,8 @@ public class SbeDemuxer {
                 return com.match.infrastructure.generated.ReleaseCommandIdsDecoder.BLOCK_LENGTH;
             case com.match.infrastructure.generated.RequestOpenOrdersSnapshotDecoder.TEMPLATE_ID:
                 return com.match.infrastructure.generated.RequestOpenOrdersSnapshotDecoder.BLOCK_LENGTH;
+            case com.match.infrastructure.generated.RequestJournalHeadDecoder.TEMPLATE_ID:
+                return com.match.infrastructure.generated.RequestJournalHeadDecoder.BLOCK_LENGTH;
             default:
                 return -1;
         }
@@ -149,6 +157,19 @@ public class SbeDemuxer {
         this.openOrdersSnapshotRequestHandler = handler;
     }
 
+    /** Receives logged RequestJournalHead questions with the session that asked. */
+    public interface JournalHeadRequestHandler {
+        void onJournalHeadRequest(long clusterSessionId, long checkTerm, long checkTimeUs);
+    }
+
+    private final com.match.infrastructure.generated.RequestJournalHeadDecoder requestJournalHeadDecoder =
+            new com.match.infrastructure.generated.RequestJournalHeadDecoder();
+    private JournalHeadRequestHandler journalHeadRequestHandler;
+
+    public void setJournalHeadRequestHandler(JournalHeadRequestHandler handler) {
+        this.journalHeadRequestHandler = handler;
+    }
+
     // ---- Slice C: EngineConfig ingress + the refusal before the genesis ----
 
     /** Slice C: receives logged EngineConfig commands, decoded and normalized (markets sorted). */
@@ -168,13 +189,13 @@ public class SbeDemuxer {
         this.engineConfigHandler = handler;
     }
 
-    // The highest header version this jar accepts: EXPECTED_SCHEMA_VERSION in production. A
+    // The highest header version this jar accepts, from its version table. A
     // field, not the constant, only so a test can stand in for a later jar (the
     // ceiling rule must not depend on it).
     private final int maxSupportedVersion;
 
     public SbeDemuxer(Engine engine) {
-        this(engine, EXPECTED_SCHEMA_VERSION);
+        this(engine, engine.behaviors().maxOrderWire());
     }
 
     /** Test seam: a demuxer that accepts header versions up to {@code maxSupportedVersion}. */
@@ -199,7 +220,10 @@ public class SbeDemuxer {
         dispatch(classCode, -1L, buffer, offset, length, timestamp);
     }
 
-    /** As {@link #dispatch(int, DirectBuffer, int, int, long)}; {@code clusterSessionId} only names the session in logs. */
+    /**
+     * As {@link #dispatch(int, DirectBuffer, int, int, long)}; {@code clusterSessionId} names the session in logs and
+     * is the one that asked for a journal head.
+     */
     public void dispatch(final int classCode, final long clusterSessionId, final DirectBuffer buffer,
                          final int offset, final int length, final long timestamp) {
         if (classCode == TRUSTED) {
@@ -239,16 +263,16 @@ public class SbeDemuxer {
         // frame can never reach an out-of-range enum. The version check is a RANGE, not an
         // exact match: additive schema evolution must let an older-but-supported producer keep
         // flowing during a rolling upgrade; anything below the floor (pre-range history) or
-        // above this build's ceiling (fields this build cannot decode) is still dropped here.
+        // above this build's newest version (fields it cannot decode) is still dropped here.
         final int schemaId = headerDecoder.schemaId();
         final int version = headerDecoder.version();
-        // With a recorded config, a frame above the RECORDED
-        // ceiling is decided from the header and the replicated ceiling only, never by this
+        // A frame above the recorded ceiling (before a genesis: the generation's lowest wire)
+        // is decided from the header and that ceiling only, never by this
         // jar's supported version, so every member journals the same record at the same
         // position whatever its jar. It runs ahead of the version drop below: a later jar whose
         // supported version exceeds the recorded ceiling must still journal INVALID, exactly
         // like the members still at the ceiling. Cost on the hot path: one field
-        // read and a null check (no config recorded) or a behaviour compare.
+        // read and a null check.
         // The schema id first (another schema never reaches the ceiling rule), then the shared wire gate: above the
         // recorded ceiling, then this jar's range.
         final com.openexchange.cluster.WireCeiling.Verdict verdict = schemaId != EXPECTED_SCHEMA_ID
@@ -262,8 +286,9 @@ public class SbeDemuxer {
                 final long n = ++aboveCeilingDropCount;
                 if (shouldLogReject(n)) {
                     System.err.println("INGRESS REFUSED (above ceiling): templateId=" + headerDecoder.templateId()
-                            + " version=" + version + " is above the recorded maxWireVersion="
-                            + engine.getEngineConfig().maxWireVersion + " clusterSessionId=" + clusterSessionId
+                            + " version=" + version + " is above the "
+                            + (engine.configured() ? "recorded maxWireVersion=" : "wire ceiling before a genesis=")
+                            + recordedCeiling() + " clusterSessionId=" + clusterSessionId
                             + "; aboveCeilingDrops=" + n);
                 }
                 return;
@@ -385,6 +410,18 @@ public class SbeDemuxer {
                     }
                     break;
 
+                case com.match.infrastructure.generated.RequestJournalHeadDecoder.TEMPLATE_ID:
+                    // A question that goes through the log: every member applies it, nothing changes, and only the
+                    // leader answers. Served before the genesis too (head 0).
+                    requestJournalHeadDecoder.wrapAndApplyHeader(frame, 0, headerDecoder);
+                    if (journalHeadRequestHandler != null) {
+                        final long checkTerm = requestJournalHeadDecoder.checkTerm();
+                        final long checkTimeUs = requestJournalHeadDecoder.checkTimeUs();
+                        applying = true;
+                        journalHeadRequestHandler.onJournalHeadRequest(clusterSessionId, checkTerm, checkTimeUs);
+                    }
+                    break;
+
                 case com.match.infrastructure.generated.EngineConfigDecoder.TEMPLATE_ID:
                     // Slice C: the engine-creation config as a logged command. Cold path —
                     // allocation is fine. Decode failures (poison enum byte, truncation) fall
@@ -477,7 +514,10 @@ public class SbeDemuxer {
         if (kind == Engine.CMD_CREATE) {
             createOrderCount++;
         }
-        engine.acceptDurableV2(durableView, timestamp);
+        // The time limit goes beside the view: it is no part of the command's identity. Its rule is the engine's
+        // (INVALID), not a decode drop. Always inside the frame: the header gate refuses versions below 14 (the
+        // field's first) and the length gate a block shorter than this build's.
+        engine.acceptDurableV2(durableView, d.executeBeforeUs(), timestamp);
     }
 
     /**
@@ -530,6 +570,7 @@ public class SbeDemuxer {
                 return classCode == CLASS_ADMIN; // R1, R2: every state
             case com.match.infrastructure.generated.DurableOrderCommandDecoder.TEMPLATE_ID:
             case com.match.infrastructure.generated.ReleaseCommandIdsDecoder.TEMPLATE_ID:
+            case com.match.infrastructure.generated.RequestJournalHeadDecoder.TEMPLATE_ID:
                 if (classCode <= 0 || classCode == CLASS_REPLICA) {
                     return false; // R1
                 }
@@ -608,11 +649,12 @@ public class SbeDemuxer {
     }
 
     /**
-     * The ceiling the wire gate reads: the recorded {@code maxWireVersion}, 0 (the rule is off) when no config is
-     * recorded.
+     * The ceiling the wire gate reads: the recorded {@code maxWireVersion}. With nothing recorded, the lowest order
+     * wire of the member generation: a constant that every build of the generation has, not this jar's newest version.
      */
     private long recordedCeiling() {
-        return engine.configured() ? engine.getEngineConfig().maxWireVersion : 0L;
+        return engine.configured() ? engine.getEngineConfig().maxWireVersion
+                : com.match.application.engine.EngineConfigState.MIN_MAX_WIRE_VERSION;
     }
 
     /** Scrapeable (match_ingress_above_ceiling_invalid_total): template-9 frames above the
@@ -622,7 +664,7 @@ public class SbeDemuxer {
     }
 
     /** Scrapeable (match_ingress_above_ceiling_drops_total): frames of any other template above
-     *  the recorded ceiling, dropped without mutation or journal. */
+     *  the recorded ceiling (before a genesis: the generation's lowest wire), dropped without mutation or journal. */
     public long aboveCeilingDropCount() {
         return aboveCeilingDropCount;
     }

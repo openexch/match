@@ -6,11 +6,11 @@ import org.agrona.DirectBuffer;
 @SuppressWarnings("all")
 public final class DurableOrderCommandDecoder
 {
-    public static final int BLOCK_LENGTH = 80;
+    public static final int BLOCK_LENGTH = 88;
     public static final int TEMPLATE_ID = 9;
     public static final int SCHEMA_ID = 1;
-    public static final int SCHEMA_VERSION = 13;
-    public static final String SEMANTIC_VERSION = "5.4";
+    public static final int SCHEMA_VERSION = 14;
+    public static final String SEMANTIC_VERSION = "5.5";
     public static final java.nio.ByteOrder BYTE_ORDER = java.nio.ByteOrder.LITTLE_ENDIAN;
 
     private final DurableOrderCommandDecoder parentMessage = this;
@@ -852,6 +852,62 @@ public final class DurableOrderCommandDecoder
     }
 
 
+    public static int executeBeforeUsId()
+    {
+        return 15;
+    }
+
+    public static int executeBeforeUsSinceVersion()
+    {
+        return 14;
+    }
+
+    public static int executeBeforeUsEncodingOffset()
+    {
+        return 80;
+    }
+
+    public static int executeBeforeUsEncodingLength()
+    {
+        return 8;
+    }
+
+    public static String executeBeforeUsMetaAttribute(final MetaAttribute metaAttribute)
+    {
+        if (MetaAttribute.PRESENCE == metaAttribute)
+        {
+            return "required";
+        }
+
+        return "";
+    }
+
+    public static long executeBeforeUsNullValue()
+    {
+        return -9223372036854775808L;
+    }
+
+    public static long executeBeforeUsMinValue()
+    {
+        return -9223372036854775807L;
+    }
+
+    public static long executeBeforeUsMaxValue()
+    {
+        return 9223372036854775807L;
+    }
+
+    public long executeBeforeUs()
+    {
+        if (parentMessage.actingVersion < 14)
+        {
+            return -9223372036854775808L;
+        }
+
+        return buffer.getLong(offset + 80, BYTE_ORDER);
+    }
+
+
     public String toString()
     {
         if (null == buffer)
@@ -934,6 +990,9 @@ public final class DurableOrderCommandDecoder
         builder.append('|');
         builder.append("expectedOldRemaining=");
         builder.append(this.expectedOldRemaining());
+        builder.append('|');
+        builder.append("executeBeforeUs=");
+        builder.append(this.executeBeforeUs());
 
         limit(originalLimit);
 

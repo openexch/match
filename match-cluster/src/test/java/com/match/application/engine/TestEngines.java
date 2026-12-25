@@ -79,7 +79,7 @@ public final class TestEngines {
                 direct ? com.match.application.orderbook.DirectMatchingEngine.MAX_MATCHES_PER_ORDER
                         : com.match.application.orderbook.ArrayMatchingEngine.MAX_MATCHES_PER_ORDER,
                 direct ? com.match.application.orderbook.DirectIndexOrderBook.DEFAULT_MAX_ORDERS_PER_LEVEL : 0,
-                defs, 2, LEDGER_CAPACITY, GENESIS_ID, EngineConfigStateMachine.SUPPORTED_MAX_WIRE_VERSION);
+                defs, 2, LEDGER_CAPACITY, GENESIS_ID, BehaviorVersions.PRODUCTION.maxOrderWire());
     }
 
     /**
@@ -90,7 +90,7 @@ public final class TestEngines {
                                            final long maxMatchesPerOrder, final long maxOrdersPerLevel,
                                            final EngineConfigState.MarketDef[] markets) {
         return EngineConfigState.of(configVersion, impl, bookCapacity, maxMatchesPerOrder, maxOrdersPerLevel,
-                markets, 2, LEDGER_CAPACITY, GENESIS_ID, EngineConfigStateMachine.SUPPORTED_MAX_WIRE_VERSION);
+                markets, 2, LEDGER_CAPACITY, GENESIS_ID, BehaviorVersions.PRODUCTION.maxOrderWire());
     }
 
     /** The implementation flag: {@code -Dmatch.engine.impl}, then {@code MATCH_ENGINE_IMPL}, default "array". */
@@ -135,7 +135,7 @@ public final class TestEngines {
      */
     public static int accept(final Engine engine, final int marketId, final int commandType, final Object command,
                              final long timestamp) {
-        return engine.acceptDurableV2(intent(engine, marketId, commandType, command), timestamp);
+        return engine.acceptDurableV2(intent(engine, marketId, commandType, command), 0L, timestamp);
     }
 
     /** A worst price no level is beyond: a market order with it is bounded by its quantity and budget only. */

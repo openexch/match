@@ -33,7 +33,8 @@ public class MarketPublisherTradeBatchTest {
 
     @Test
     public void largeTradeBurstIsChunkedNotOverflowed() {
-        MarketPublisher pub = new MarketPublisher(1, "BTC-USD", null);
+        MarketPublisher pub = new MarketPublisher(1, "BTC-USD", null,
+                com.match.application.engine.Engine.deferredUntilConfig().versions());
         CountingBroadcaster bc = new CountingBroadcaster();
         pub.setBroadcaster(bc);
 
@@ -67,7 +68,8 @@ public class MarketPublisherTradeBatchTest {
         String prev = System.getProperty("match.egress.buffer.max");
         System.setProperty("match.egress.buffer.max", "1000");
         try {
-            MarketPublisher pub = new MarketPublisher(1, "BTC-USD", null);
+            MarketPublisher pub = new MarketPublisher(1, "BTC-USD", null,
+                com.match.application.engine.Engine.deferredUntilConfig().versions());
             CountingBroadcaster bc = new CountingBroadcaster();
             pub.setBroadcaster(bc);
 
@@ -97,7 +99,8 @@ public class MarketPublisherTradeBatchTest {
 
     @Test
     public void tradesAggregateByPriceAndTakerSide() throws Exception {
-        MarketPublisher pub = new MarketPublisher(1, "BTC-USD", null);
+        MarketPublisher pub = new MarketPublisher(1, "BTC-USD", null,
+                com.match.application.engine.Engine.deferredUntilConfig().versions());
         TradesBatchCapturingBroadcaster bc = new TradesBatchCapturingBroadcaster();
         pub.setBroadcaster(bc);
 
@@ -145,7 +148,8 @@ public class MarketPublisherTradeBatchTest {
 
     @Test
     public void anAggregateAboveTheLargestLongReportsTheLargestLong() throws Exception {
-        MarketPublisher pub = new MarketPublisher(1, "BTC-USD", null);
+        MarketPublisher pub = new MarketPublisher(1, "BTC-USD", null,
+                com.match.application.engine.Engine.deferredUntilConfig().versions());
         TradesBatchCapturingBroadcaster bc = new TradesBatchCapturingBroadcaster();
         pub.setBroadcaster(bc);
 
@@ -166,7 +170,8 @@ public class MarketPublisherTradeBatchTest {
         // Mixed-version safety: a consumer that believes the stream is v4
         // (header rewritten, as an old peer would have encoded) must read
         // takerSide as NULL_VAL while price/quantity/timestamp still parse.
-        MarketPublisher pub = new MarketPublisher(1, "BTC-USD", null);
+        MarketPublisher pub = new MarketPublisher(1, "BTC-USD", null,
+                com.match.application.engine.Engine.deferredUntilConfig().versions());
         TradesBatchCapturingBroadcaster bc = new TradesBatchCapturingBroadcaster();
         pub.setBroadcaster(bc);
 
@@ -264,7 +269,8 @@ public class MarketPublisherTradeBatchTest {
         // OMS lane), clearBuffersWithoutSending() discards the buffered RELIABLE egress (TradeExecution
         // + OrderStatus). That discard must be COUNTED into the drop tallies so it is visible on
         // /metrics, not silently swallowed under only an unexported flushErrorCount.
-        MarketPublisher pub = new MarketPublisher(1, "BTC-USD", null);
+        MarketPublisher pub = new MarketPublisher(1, "BTC-USD", null,
+                com.match.application.engine.Engine.deferredUntilConfig().versions());
         ThrowingReliableBroadcaster bc = new ThrowingReliableBroadcaster();
         pub.setBroadcaster(bc);
 

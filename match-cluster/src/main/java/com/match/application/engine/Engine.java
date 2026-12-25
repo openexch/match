@@ -88,6 +88,44 @@ public class Engine {
         this.logTime = logTime;
     }
 
+    // The member level of the current term's leader, from the app version its term event carries in the log, and the
+    // log position of that event; -1 before the first one. Replicated state like the log time: written into the
+    // snapshot, because a member restored in mid-term never sees that term's event again.
+    private int termLevel = -1;
+    private long termPosition = -1L;
+
+    /**
+     * Apply the leadership term event at {@code position}: {@code leader} is the member version its leader runs. An
+     * event at or below the last applied one is a repeat (a reader that starts at an image can be handed an event the
+     * image already holds) and changes nothing.
+     *
+     * @return false for a repeat
+     */
+    public boolean onLeadershipTerm(final long position, final com.openexchange.cluster.MemberCompat leader) {
+        if (position <= termPosition) {
+            return false;
+        }
+        termPosition = position;
+        termLevel = leader.level();
+        return true;
+    }
+
+    /** The member level of the current term's leader; -1 before the first term event. */
+    public int termLevel() {
+        return termLevel;
+    }
+
+    /** The log position of the last applied term event; -1 before the first one. */
+    public long termPosition() {
+        return termPosition;
+    }
+
+    /** Snapshot restore only: the term the image recorded. */
+    public void restoreTerm(final long termPosition, final int termLevel) {
+        this.termPosition = termPosition;
+        this.termLevel = termLevel;
+    }
+
     // Event sink (optional - set via setEventPublisher). Interface, not the concrete
     // MatchEventPublisher, so matching output can be captured synchronously in tests.
     private MatchEventSink eventPublisher;
@@ -119,6 +157,9 @@ public class Engine {
     private volatile long invalidAmendReferenceCount;
     private volatile long invalidAmendTypeCount;
     private volatile long invalidMarketPriceCount;
+    private volatile long invalidExecuteBeforeCount;
+    private volatile long tooLateCount;
+    private volatile long immediateWithoutLimitCount;
     private volatile long iocCount;
     private volatile long iocRemainderCount;
     private volatile long fokCount;
@@ -162,7 +203,8 @@ public class Engine {
 
     /**
      * The durable command entry that returns the outcome as a record: {@link #acceptDurableV2} with every rule,
-     * then the outcome copied into a record (allocates; tests only, the demuxer calls {@link #acceptDurableV2}).
+     * no time limit, then the outcome copied into a record (allocates; tests only, the demuxer calls
+     * {@link #acceptDurableV2}).
      * Before the genesis it is refused like the demuxer's entry and returns null.
      */
     public com.match.domain.commands.DurableCommandOutcome acceptDurable(
@@ -170,7 +212,7 @@ public class Engine {
         if (refusedUnconfigured()) {
             return null;
         }
-        acceptDurableV2(c, timestamp);
+        acceptDurableV2(c, 0L, timestamp);
         return lastSuppressedSlot >= 0 ? ledgerV2.outcomeAt(lastSuppressedSlot) : outcome.toRecord();
     }
 
@@ -214,22 +256,47 @@ public class Engine {
         }
     }
 
+    /**
+     * An immediate order past its time limit: the answer a MARKET order without liquidity gets (an order id of its
+     * own, REJECTED with nothing filled and nothing remaining, one terminal), reason TOO_LATE, for all three order
+     * kinds. No book is touched: not its orders, version or time, and nothing is matched or validated against it.
+     */
+    private void rejectTooLate(com.match.domain.commands.DurableIntentView c, long timestamp) {
+        applyingOldOrderId = 0;
+        expectedNewOrder = orderIdGenerator.get();
+        outcomeOrder = 0; outcomeStatus = -1; outcomeReason = 0; outcomeOldCancelled = false;
+        tooLateCount = tooLateCount + 1;
+        // The price of a MARKET order is its worst price, not a limit: its statuses carry price 0.
+        publishOrderStatus(c.marketId(), timestamp, orderIdGenerator.getAndIncrement(), c.userId(),
+                OrderStatusType.REJECTED, 0, 0, c.type() == 1 ? 0L : c.price(), c.side() == 0, c.omsOrderId(),
+                OrderRejectReason.TOO_LATE);
+        if (outcomeStatus < 0) throw new IllegalStateException("Command applied without an outcome");
+    }
+
     // ==================== durable path ====================
 
     /**
      * The durable command entry, rows B1-B7. Allocation-free after warm-up. Returns the outcome's result code
      * (a suppressed duplicate returns the prior's). Before the genesis it changes nothing and returns
      * {@link #REFUSED_UNCONFIGURED} (the engine belt; the demuxer refuses first).
+     *
+     * @param executeBeforeUs the time limit of an immediate order (MARKET, IOC or FOK create), epoch microseconds,
+     *                        0 = none. An argument of its own and not a field of the view, because it is not part
+     *                        of the command's identity: the outcome, the ledger, the journal and the snapshot are
+     *                        built from the view and so cannot carry it
+     * @param timestamp       the command's log time ({@link #advanceLogTime}), epoch microseconds: the time its
+     *                        journal records carry and the one the limit is compared with
      */
-    public int acceptDurableV2(com.match.domain.commands.DurableIntentView c, long timestamp) {
+    public int acceptDurableV2(com.match.domain.commands.DurableIntentView c, long executeBeforeUs, long timestamp) {
         if (refusedUnconfigured()) {
             return REFUSED_UNCONFIGURED;
         }
         final DurableCommandLedgerV2 ledger = ledgerV2;
         lastSuppressedSlot = -1;
-        // B1: the identity, TIF and amend rules, and the worst price every MARKET create carries.
+        // B1: the identity, TIF and amend rules, the worst price every MARKET create carries, the time limit.
         final int cause = com.match.domain.commands.DurableOrderIntent.behaviourTwoCause(c.idHigh(), c.idLow(),
-                c.omsOrderId(), c.kind(), c.type(), c.timeInForce(), c.expectedOldRemaining(), c.price());
+                c.omsOrderId(), c.kind(), c.type(), c.timeInForce(), c.expectedOldRemaining(), c.price(),
+                executeBeforeUs);
         if (cause != com.match.domain.commands.DurableOrderIntent.B2_OK) {
             if (cause == com.match.domain.commands.DurableOrderIntent.B2_INVALID_SIGN) {
                 invalidSignCount = invalidSignCount + 1;
@@ -243,6 +310,8 @@ public class Engine {
                 invalidAmendTypeCount = invalidAmendTypeCount + 1;
             } else if (cause == com.match.domain.commands.DurableOrderIntent.B2_INVALID_MARKET_PRICE) {
                 invalidMarketPriceCount = invalidMarketPriceCount + 1;
+            } else if (cause == com.match.domain.commands.DurableOrderIntent.B2_INVALID_EXECUTE_BEFORE) {
+                invalidExecuteBeforeCount = invalidExecuteBeforeCount + 1;
             } else {
                 invalidOwnerIdCount = invalidOwnerIdCount + 1;
             }
@@ -285,7 +354,17 @@ public class Engine {
         if (reject != 0) {
             outcome.set(c, currentLogPosition, timestamp, 0L, -1, 0, false, reject);
         } else {
-            applyDurable(engine, c, timestamp);
+            // The time limit comes last: a repeat was answered above with the first answer however late it is, and a
+            // create refused CAPACITY is judged by the time of the attempt that gets a slot.
+            if (executeBeforeUs == 0 && com.match.domain.commands.DurableOrderIntent.isImmediate(c.kind(), c.type(),
+                    c.timeInForce())) {
+                immediateWithoutLimitCount = immediateWithoutLimitCount + 1;
+            }
+            if (executeBeforeUs != 0 && timestamp > executeBeforeUs) {
+                rejectTooLate(c, timestamp);
+            } else {
+                applyDurable(engine, c, timestamp);
+            }
             outcome.set(c, currentLogPosition, timestamp, outcomeOrder, outcomeStatus, outcomeReason,
                     outcomeOldCancelled, outcomeStatus == OrderStatusType.REJECTED ? 1 : 0);
         }
@@ -501,6 +580,11 @@ public class Engine {
     public long invalidAmendReferenceCount() { return invalidAmendReferenceCount; }
     public long invalidAmendTypeCount() { return invalidAmendTypeCount; }
     public long invalidMarketPriceCount() { return invalidMarketPriceCount; }
+    public long invalidExecuteBeforeCount() { return invalidExecuteBeforeCount; }
+    /** Immediate orders refused TOO_LATE. Node-local: it decides nothing. */
+    public long tooLateCount() { return tooLateCount; }
+    /** Immediate orders admitted without a time limit, each once. Node-local: it decides nothing. */
+    public long immediateWithoutLimitCount() { return immediateWithoutLimitCount; }
     public long iocCount() { return iocCount; }
     public long iocRemainderCount() { return iocRemainderCount; }
     public long fokCount() { return fokCount; }
@@ -599,6 +683,8 @@ public class Engine {
     // the genesis (FRESH) or filled by a snapshot restore. The journal and the heartbeat
     // hold this reference.
     private final MeIdentity meIdentity = new MeIdentity();
+    private final BehaviorVersions behaviors;
+    private final RecordedVersions versions;
 
     // The creation values this engine was built from: copied from the accepted config.
     // null/0 until a config is accepted.
@@ -606,7 +692,9 @@ public class Engine {
     private int effectiveBookCapacity;
 
     // Deferred construction: builds NO engines.
-    private Engine() {
+    private Engine(final BehaviorVersions behaviors) {
+        this.behaviors = behaviors;
+        this.versions = new RecordedVersions(meIdentity, behaviors);
         this.engines = new Int2ObjectHashMap<>();
         logger.info("Engine deferred: no engines until an EngineConfig is logged"
                 + " (order commands before that are refused, nothing changes)");
@@ -619,7 +707,22 @@ public class Engine {
      * and the capacities.
      */
     public static Engine deferredUntilConfig() {
-        return new Engine();
+        return new Engine(BehaviorVersions.PRODUCTION);
+    }
+
+    /** Tests only, and package-private for that: an engine of a build with another version table. */
+    static Engine deferredUntilConfig(final BehaviorVersions behaviors) {
+        return new Engine(behaviors);
+    }
+
+    /** The version table of the build this engine runs in. */
+    public BehaviorVersions behaviors() {
+        return behaviors;
+    }
+
+    /** The versions of the frames this member writes now. */
+    public RecordedVersions versions() {
+        return versions;
     }
 
     /** The engine-owned genesis identity (one instance for the engine's lifetime). */
@@ -643,8 +746,8 @@ public class Engine {
     }
 
     /**
-     * Replace the recorded config WITHOUT touching engines: the BUMP decision (a raised
-     * configVersion and wire ceiling over the same creation values).
+     * Replace the recorded config WITHOUT touching engines: the BUMP and SWITCH decisions (a raised
+     * configVersion, wire ceiling or behaviour over the same creation values).
      */
     void setEngineConfig(EngineConfigState config) {
         this.engineConfig = config;

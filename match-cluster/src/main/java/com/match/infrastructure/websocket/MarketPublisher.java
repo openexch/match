@@ -81,6 +81,7 @@ public class MarketPublisher implements MarketEventHandler {
     private final int marketId;
     private final String marketName;
     private final SubscriptionManager subscriptionManager;
+    private final com.match.application.engine.RecordedVersions versions;
 
     // Broadcaster for cluster mode (Aeron egress)
     private volatile MarketDataBroadcaster broadcaster;
@@ -194,7 +195,10 @@ public class MarketPublisher implements MarketEventHandler {
     // buffer-full drops (enqueue side) can be told apart from flush-error drops on /metrics.
     private long flushErrorDropped = 0;
 
-    public MarketPublisher(int marketId, String marketName, SubscriptionManager subscriptionManager) {
+    /** @param versions the versions of the frames this member writes, by the recorded behaviour */
+    public MarketPublisher(int marketId, String marketName, SubscriptionManager subscriptionManager,
+                           com.match.application.engine.RecordedVersions versions) {
+        this.versions = java.util.Objects.requireNonNull(versions, "versions");
         this.marketId = marketId;
         this.marketName = marketName;
         this.subscriptionManager = subscriptionManager;
@@ -676,7 +680,7 @@ public class MarketPublisher implements MarketEventHandler {
             .blockLength(TradesBatchEncoder.BLOCK_LENGTH)
             .templateId(TradesBatchEncoder.TEMPLATE_ID)
             .schemaId(TradesBatchEncoder.SCHEMA_ID)
-            .version(TradesBatchEncoder.SCHEMA_VERSION);
+            .version(versions.orderWire());
 
         // Encode message body
         tradesBatchEncoder.wrap(encodeBuffer, MessageHeaderEncoder.ENCODED_LENGTH)
@@ -809,7 +813,7 @@ public class MarketPublisher implements MarketEventHandler {
             .blockLength(BookSnapshotEncoder.BLOCK_LENGTH)
             .templateId(BookSnapshotEncoder.TEMPLATE_ID)
             .schemaId(BookSnapshotEncoder.SCHEMA_ID)
-            .version(BookSnapshotEncoder.SCHEMA_VERSION);
+            .version(versions.orderWire());
 
         // Encode message body
         bookSnapshotEncoder.wrap(encodeBuffer, MessageHeaderEncoder.ENCODED_LENGTH)
@@ -899,7 +903,7 @@ public class MarketPublisher implements MarketEventHandler {
             .blockLength(BookDeltaEncoder.BLOCK_LENGTH)
             .templateId(BookDeltaEncoder.TEMPLATE_ID)
             .schemaId(BookDeltaEncoder.SCHEMA_ID)
-            .version(BookDeltaEncoder.SCHEMA_VERSION);
+            .version(versions.orderWire());
 
         // Encode message body
         bookDeltaEncoder.wrap(encodeBuffer, MessageHeaderEncoder.ENCODED_LENGTH)
@@ -1007,7 +1011,7 @@ public class MarketPublisher implements MarketEventHandler {
             .blockLength(OrderStatusBatchEncoder.BLOCK_LENGTH)
             .templateId(OrderStatusBatchEncoder.TEMPLATE_ID)
             .schemaId(OrderStatusBatchEncoder.SCHEMA_ID)
-            .version(OrderStatusBatchEncoder.SCHEMA_VERSION);
+            .version(versions.orderWire());
 
         // Encode message body
         orderStatusBatchEncoder.wrap(encodeBuffer, MessageHeaderEncoder.ENCODED_LENGTH)
@@ -1052,7 +1056,7 @@ public class MarketPublisher implements MarketEventHandler {
             .blockLength(TradeExecutionBatchEncoder.BLOCK_LENGTH)
             .templateId(TradeExecutionBatchEncoder.TEMPLATE_ID)
             .schemaId(TradeExecutionBatchEncoder.SCHEMA_ID)
-            .version(TradeExecutionBatchEncoder.SCHEMA_VERSION);
+            .version(versions.orderWire());
 
         // Encode message body
         tradeExecutionBatchEncoder.wrap(encodeBuffer, MessageHeaderEncoder.ENCODED_LENGTH)

@@ -37,7 +37,7 @@ public class ConfigStatusWriterTest {
                 new EngineConfigState.MarketDef[]{
                         new EngineConfigState.MarketDef(42, "ZZZ-USD", 1_000_000_000L, 2_000_000_000L, 1_000_000L),
                         new EngineConfigState.MarketDef(7, "AAA-USD", 500_000_000L, 1_500_000_000L, 500_000L)},
-                2, 50_000, 0x1234_5678_9ABC_DEF1L, 13);
+                2, 50_000, 0x1234_5678_9ABC_DEF1L, 14);
     }
 
     private static String withoutWrittenAt(final String json) {
@@ -52,7 +52,7 @@ public class ConfigStatusWriterTest {
                 + "\"genesisId\":\"1311768467463790321\",\"configVersion\":3,\"appliedAt\":1700000000000000,"
                 + "\"logPosition\":12345,\"writtenAt\":1765000000000000,\"impl\":\"array\",\"bookCapacity\":4096,"
                 + "\"maxMatchesPerOrder\":100,\"maxOrdersPerLevel\":0,\"behaviorVersion\":2,"
-                + "\"commandLedgerCapacity\":50000,\"maxWireVersion\":13,\"markets\":["
+                + "\"commandLedgerCapacity\":50000,\"maxWireVersion\":14,\"markets\":["
                 + "{\"marketId\":7,\"symbol\":\"AAA-USD\",\"tickSize\":500000,\"minPrice\":500000000,"
                 + "\"maxPrice\":1500000000},"
                 + "{\"marketId\":42,\"symbol\":\"ZZZ-USD\",\"tickSize\":1000000,\"minPrice\":1000000000,"
@@ -187,7 +187,7 @@ public class ConfigStatusWriterTest {
 
     private static String genesisIdOf(final long genesisId) {
         final EngineConfigState c = EngineConfigState.of(1, EngineConfigState.IMPL_ARRAY, 4096, 100, 0,
-                config(1).markets, 2, 50_000, genesisId, 13);
+                config(1).markets, 2, 50_000, genesisId, 14);
         final String json = new String(new ConfigStatusWriter.Status(0, "b", c, 1L, 2L).toJson(1),
                 StandardCharsets.UTF_8);
         final java.util.regex.Matcher m = java.util.regex.Pattern.compile("\"genesisId\":(\"?[0-9]+\"?),")

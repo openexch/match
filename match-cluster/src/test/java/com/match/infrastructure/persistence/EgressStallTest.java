@@ -73,7 +73,7 @@ public class EgressStallTest {
     @Before
     public void setUp() {
         service = MeStubCluster.attach(new AppClusteredService(), cluster);
-        service.onNewLeadershipTermEvent(5, cluster.logPosition, cluster.time, 0, 0, 7, TimeUnit.MICROSECONDS, 0);
+        service.onNewLeadershipTermEvent(5, cluster.nextPosition(), cluster.time, 0, 0, 7, TimeUnit.MICROSECONDS, 0);
         for (final ScriptedSession s : new ScriptedSession[] {reader, silent}) {
             cluster.sessions.add(s);
             service.onSessionOpen(s, cluster.time);

@@ -70,7 +70,7 @@ public class PackageInterfacesTest {
         final Map<String, Integer> want = new TreeMap<>();
         want.put("order-wire", com.match.infrastructure.generated.MessageHeaderDecoder.SCHEMA_VERSION);
         want.put("me-journal", com.match.infrastructure.mejournal.generated.MessageHeaderEncoder.SCHEMA_VERSION);
-        want.put("match-behaviour", 64 - Long.numberOfLeadingZeros(EngineConfigStateMachine.SUPPORTED_BEHAVIOR_VERSIONS_MASK));
+        want.put("match-behaviour", 64 - Long.numberOfLeadingZeros(com.match.application.engine.BehaviorVersions.PRODUCTION.mask()));
         want.put("config-status", Integer.parseInt(ConfigStatusWriter.FORMAT.substring("oe-config-status/".length())));
         want.put("cluster-auth", PackageInterfaces.CLUSTER_AUTH);
         want.put("aeron-protocol", PackageInterfaces.AERON_PROTOCOL);
@@ -131,7 +131,7 @@ public class PackageInterfacesTest {
         assertArrayEquals(new int[] {lo, hi}, r.get("match-behaviour"));
         // order-wire: the ingress gate's range, the same the member compat states
         assertArrayEquals(new int[] {SbeDemuxer.MIN_SUPPORTED_SCHEMA_VERSION,
-                EngineConfigStateMachine.SUPPORTED_MAX_WIRE_VERSION}, r.get("order-wire"));
+                com.match.application.engine.BehaviorVersions.PRODUCTION.maxOrderWire()}, r.get("order-wire"));
         assertArrayEquals(new int[] {MatchMemberCompat.WIRE_FLOOR, MatchMemberCompat.WIRE_TOP}, r.get("order-wire"));
         // aeron-protocol: a member speaks exactly the wire of the Aeron it carries
         assertArrayEquals(new int[] {PackageInterfaces.AERON_PROTOCOL, PackageInterfaces.AERON_PROTOCOL},
@@ -169,7 +169,7 @@ public class PackageInterfacesTest {
             System.setOut(out);
         }
         assertEquals("{\"provides\":{\"aeron-protocol\":1,\"cluster-auth\":2,\"config-status\":1,\"engine-http\":1,"
-                + "\"market-worst-price-bound\":1,\"match-behaviour\":2,\"me-journal\":2,\"nonzero-fill-quote\":1,\"order-wire\":13},"
+                + "\"market-worst-price-bound\":1,\"match-behaviour\":2,\"me-journal\":2,\"nonzero-fill-quote\":1,\"order-wire\":14},"
                 + "\"settings\":[\"MATCH_EGRESS_DRAIN_MAX\",\"ME_AUTH_CREDENTIAL\",\"ME_AUTH_KEYS\"]}\n",
                 buf.toString(StandardCharsets.UTF_8).replace(System.lineSeparator(), "\n"));
     }

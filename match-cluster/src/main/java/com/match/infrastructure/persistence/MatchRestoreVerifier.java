@@ -3,6 +3,7 @@ package com.match.infrastructure.persistence;
 
 import com.match.application.engine.Engine;
 import com.match.application.engine.EngineConfigStateMachine;
+import com.openexchange.cluster.MemberCompat;
 import com.openexchange.cluster.auth.ClusterPrincipal;
 import com.openexchange.cluster.log.ShadowEngine;
 import io.aeron.cluster.codecs.CloseReason;
@@ -25,9 +26,9 @@ public final class MatchRestoreVerifier implements ShadowEngine {
             () -> { throw new IllegalStateException("incompatible Match configuration"); }, ignored -> {});
     private final SbeDemuxer ingress = new SbeDemuxer(engine);
     private final HashMap<Long, Integer> sessions = new HashMap<>();
-    private TimeUnit clock;
+    TimeUnit clock; // set before the restore, from the export
 
-    private MatchRestoreVerifier() {
+    MatchRestoreVerifier() {
         ingress.setEngineConfigHandler(config::onEngineConfig);
     }
 
@@ -104,8 +105,12 @@ public final class MatchRestoreVerifier implements ShadowEngine {
         return 0;
     }
 
-    @Override public void onNewLeadershipTermEvent(long id, long position, long timestamp, TimeUnit unit) {
+    /** A repeat (an event at or below the last applied one, which the image may already hold) changes nothing. */
+    @Override public void onNewLeadershipTermEvent(long id, long position, long timestamp, TimeUnit unit,
+                                                   int appVersion) {
         if (clock != unit) throw new IllegalArgumentException("clock mismatch");
-        engine.advanceLogTime(timestamp);
+        if (engine.onLeadershipTerm(position, MemberCompat.fromAppVersion(appVersion))) {
+            engine.advanceLogTime(timestamp);
+        }
     }
 }

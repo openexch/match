@@ -75,7 +75,7 @@ public class MatchJournalProfilesTest {
         final com.match.application.engine.MeIdentity identity =
                 com.match.application.engine.MeIdentityTestAccess.restored(epoch, 20L, 2L);
         final SettlementJournal journal = new SettlementJournal(1 << 16);
-        journal.bindIdentity(identity);
+        journal.bindIdentity(new com.match.application.engine.RecordedVersions(identity));
         journal.appendTrade(11L, 5_000L, 1L, 1, 11L, 900_001L, 22L, 900_002L, 1_000L, 2_000L, true, 43L, 7_011L, 7_022L);
         journal.appendTerminal(12L, 5_100L, 11L, 900_001L, 1, 2, 42L, 7_011L, 0);
         final Map<Integer, long[]> seen = new HashMap<>();

@@ -262,7 +262,7 @@ public class EmbeddedFreshClusterConfigTest {
                     .aeronDirectoryName(clientDriver.aeronDirectoryName()));
 
             final byte[] fresh = BehaviourTwoLog.engineConfig(1, 2,
-                    com.match.application.engine.BehaviourTwoHarness.G, 13, 50_000);
+                    com.match.application.engine.BehaviourTwoHarness.G, 14, 50_000);
             final long deadline = System.currentTimeMillis() + 5000;
             while (b2Client.offer(new UnsafeBuffer(fresh), 0, fresh.length) < 0) {
                 b2Client.pollEgress();
@@ -339,7 +339,7 @@ public class EmbeddedFreshClusterConfigTest {
                 .behaviorVersion(2)
                 .commandLedgerCapacity(1_000)
                 .genesisId(com.match.application.engine.BehaviourTwoHarness.G)
-                .maxWireVersion(13);
+                .maxWireVersion(14);
         encoder.marketsCount(1).next()
                 .marketId(MARKET)
                 .symbol("BTC-USD")

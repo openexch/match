@@ -29,7 +29,7 @@ public class MeFlushTimerSurvivesFailoverTest {
     }
 
     private static void term(final AppClusteredService s, final MeStubCluster c, final long term) {
-        s.onNewLeadershipTermEvent(term, c.logPosition, c.time, 0, 0, 7, TimeUnit.MICROSECONDS, 0);
+        s.onNewLeadershipTermEvent(term, c.nextPosition(), c.time, 0, 0, 7, TimeUnit.MICROSECONDS, 0);
     }
 
     private static AppClusteredService service(final MeStubCluster c) {
@@ -156,7 +156,7 @@ public class MeFlushTimerSurvivesFailoverTest {
                 while (cursor[i] < log.size()) {
                     final long[] e = log.get(cursor[i]++);
                     if (e[0] == 0) {
-                        s[i].onNewLeadershipTermEvent(e[1], 0, now, 0, leader, 7, TimeUnit.MICROSECONDS, 0);
+                        s[i].onNewLeadershipTermEvent(e[1], 96L * cursor[i], now, 0, leader, 7, TimeUnit.MICROSECONDS, 0);
                     } else {
                         if (i != leader) {
                             c[i].consensusModule.onReplayTimerEvent(e[1]);

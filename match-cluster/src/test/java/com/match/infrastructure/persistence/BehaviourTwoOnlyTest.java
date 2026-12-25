@@ -66,7 +66,7 @@ public class BehaviourTwoOnlyTest {
                     LaunchModeServices.stateWithoutLogTime(r.snapshot()));
 
             // Positive control: after the genesis the same create is applied.
-            MeSessionAuthorityTest.applyAs(r, ADMIN, new Entry(engineConfig(1, 2, G, 13, 1_000), p += 128, p));
+            MeSessionAuthorityTest.applyAs(r, ADMIN, new Entry(engineConfig(1, 2, G, 14, 1_000), p += 128, p));
             assertEquals(List.of(Decision.FRESH), r.h.decisions);
             assertFalse(MeSessionAuthorityTest.applyAs(r, FORWARDER,
                     new Entry(durableCreate(0, 100, 9001, 0, 59_000, 1), p += 128, p)).isEmpty());
@@ -86,7 +86,7 @@ public class BehaviourTwoOnlyTest {
                 FixedPoint.fromDouble(59_000), FixedPoint.fromDouble(1), 0, 1, 0, 0, 0);
         final MutableDurableIntent view = new MutableDurableIntent().set(9001, 0, 100, 9001, 0,
                 FixedPoint.fromDouble(59_000), FixedPoint.fromDouble(1), 0, 1, 0, 0, 0, 0, 0);
-        assertEquals(Engine.REFUSED_UNCONFIGURED, engine.acceptDurableV2(view, 1_000L));
+        assertEquals(Engine.REFUSED_UNCONFIGURED, engine.acceptDurableV2(view, 0L, 1_000L));
         assertNull("the record-returning entry refuses too", engine.acceptDurable(create, 1_001L));
         engine.journalInvalid(view, 1_003L);
         engine.applyRelease(1, 1, new long[] {9001}, new long[] {0}, new int[] {1});
@@ -102,14 +102,14 @@ public class BehaviourTwoOnlyTest {
         for (final long t : new long[] {1, 3}) {
             try (Replica r = new Replica()) {
                 assertTrue(MeSessionAuthorityTest.applyAs(r, ADMIN,
-                        new Entry(engineConfig(1, t, G, 13, 1_000), 64L, 1_000L)).isEmpty());
+                        new Entry(engineConfig(1, t, G, 14, 1_000), 64L, 1_000L)).isEmpty());
                 assertEquals("behaviour " + t, List.of(Decision.REJECTED_INVALID), r.h.decisions);
                 assertNull(r.h.engine.getEngineConfig());
                 assertTrue(r.h.engine.isVirgin());
                 assertEquals("a refused genesis halts nothing", 0, r.h.failFast.get());
                 // the behaviour-2 genesis then binds
                 assertEquals(1, MeSessionAuthorityTest.applyAs(r, ADMIN,
-                        new Entry(engineConfig(1, 2, G, 13, 1_000), 192L, 1_001L)).size());
+                        new Entry(engineConfig(1, 2, G, 14, 1_000), 192L, 1_001L)).size());
                 assertEquals(Decision.FRESH, r.h.decisions.get(1));
                 assertEquals(G, r.h.engine.meIdentity().meEpoch());
             }
@@ -121,7 +121,7 @@ public class BehaviourTwoOnlyTest {
         try (Replica r = new Replica()) {
             r.h.engine.setTradeIdGenerator(9);
             assertTrue(MeSessionAuthorityTest.applyAs(r, ADMIN,
-                    new Entry(engineConfig(1, 2, G, 13, 1_000), 64L, 1_000L)).isEmpty());
+                    new Entry(engineConfig(1, 2, G, 14, 1_000), 64L, 1_000L)).isEmpty());
             assertEquals(List.of(Decision.REJECTED_INVALID), r.h.decisions);
             assertEquals(1, r.h.sm.nonVirginGenesisCount());
             assertNull(r.h.engine.getEngineConfig());
@@ -135,7 +135,7 @@ public class BehaviourTwoOnlyTest {
     @Test
     public void aSnapshotRecordingBehaviourOneIsRefusedAndTheNodeNeverServes() throws Exception {
         final byte[] behaviourOne = Files.readAllBytes(
-                Path.of("src", "test", "resources", "snapshot-layouts", "match-envelope5-behaviour2.image"));
+                Path.of("src", "test", "resources", "snapshot-layouts", "match-envelope6-behaviour2.image"));
         new org.agrona.concurrent.UnsafeBuffer(behaviourOne).putInt(SnapshotCodec.ENVELOPE_VERSION_OFFSET,
                 SnapshotCodec.ENVELOPE_V3);
         final LaunchModeServices.Service node = new LaunchModeServices.Service(true);
@@ -157,13 +157,13 @@ public class BehaviourTwoOnlyTest {
         body.putLong(p, 1); p += 8;     // tradeIdGen
         body.putInt(p, 0); p += 4;      // no market
         body.putInt(p, 0); p += 4;      // empty omsMap
-        final byte[] virgin = LaunchModeServices.envelopeV5(java.util.Arrays.copyOf(body.byteArray(), p));
+        final byte[] virgin = LaunchModeServices.envelopeV6(java.util.Arrays.copyOf(body.byteArray(), p));
         final Engine restored = Engine.deferredUntilConfig();
         SnapshotCodec.deserialize(new org.agrona.concurrent.UnsafeBuffer(virgin), 0, virgin.length, restored);
         assertTrue("the virgin image restores", restored.isVirgin());
 
         body.putLong(8, 2);             // a trade id was allocated: state with no config to own it
-        final byte[] moved = LaunchModeServices.envelopeV5(java.util.Arrays.copyOf(body.byteArray(), p));
+        final byte[] moved = LaunchModeServices.envelopeV6(java.util.Arrays.copyOf(body.byteArray(), p));
         final Engine target = Engine.deferredUntilConfig();
         final String why = assertThrows(IllegalStateException.class, () -> SnapshotCodec.deserialize(
                 new org.agrona.concurrent.UnsafeBuffer(moved), 0, moved.length, target)).getMessage();

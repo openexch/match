@@ -30,6 +30,13 @@ final class MeStubCluster implements Cluster {
 
     public Role role() { return role; }
     public long logPosition() { return logPosition; }
+
+    /** The position of the next log entry (a term event is applied once per position). */
+    long nextPosition() {
+        logPosition += 96;
+        return logPosition;
+    }
+
     public int memberId() { return 0; }
     public Aeron aeron() { throw new UnsupportedOperationException(); }
     public ClusteredServiceContainer.Context context() { throw new UnsupportedOperationException(); }

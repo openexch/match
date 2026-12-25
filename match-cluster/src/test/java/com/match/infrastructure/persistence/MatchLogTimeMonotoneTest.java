@@ -73,7 +73,7 @@ public class MatchLogTimeMonotoneTest {
         }
 
         void term(final long term, final long timestamp) {
-            svc.service.onNewLeadershipTermEvent(term, cluster.logPosition, timestamp, 0, 0, 7,
+            svc.service.onNewLeadershipTermEvent(term, cluster.nextPosition(), timestamp, 0, 0, 7,
                     TimeUnit.MICROSECONDS, 0);
         }
 
