@@ -229,7 +229,7 @@ test fast:
 	@excludes=$$(mktemp) || exit 1; trap 'rm -f "$$excludes"' EXIT; \
 	  python3 .github/ci/test-shards.py excludes "$$excludes" && \
 	  cat .github/ci/fast.excludes >> "$$excludes" && \
-	  ./test-mvn $(MVN_FLAGS) test -Dsurefire.reuseForks=true -Djacoco.skip=true -Dsurefire.excludesFile="$$excludes"
+	  mvn $(MVN_FLAGS) test -Dsurefire.reuseForks=true -Djacoco.skip=true -Dsurefire.excludesFile="$$excludes"
 
 full:
 	./test-mvn $(MVN_FLAGS) test

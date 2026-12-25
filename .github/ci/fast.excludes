@@ -12,6 +12,7 @@
 **/NodeEndpointCapabilitiesServiceTest.java
 **/SnapshotChunkingTransportTest.java
 **/NodeEndpointBuildIdentityTest.java
+**/ImmediateOrderMetricsTest.java
 **/ZeroAlloc*Test.java
 **/EngineHeapFootprintTest.java
 **/LegIndexInvariantTest.java

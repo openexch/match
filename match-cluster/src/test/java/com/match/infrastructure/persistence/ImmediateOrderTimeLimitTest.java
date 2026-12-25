@@ -31,7 +31,7 @@ import static org.junit.Assert.*;
  * The time limit of an immediate order ({@code executeBeforeUs}): a MARKET, IOC or FOK create applied at a log time
  * above it is REJECTED TOO_LATE and touches no book. On the array and the direct book, every command a frame through
  * the real {@link SbeDemuxer}; assertions read the journal, the books and the replicated state. The clock tests run
- * the production service.
+ * the production service; its counters on /metrics are in {@link ImmediateOrderMetricsTest}.
  */
 @RunWith(Parameterized.class)
 public class ImmediateOrderTimeLimitTest {
@@ -52,7 +52,7 @@ public class ImmediateOrderTimeLimitTest {
     }
 
     /** {@code frame} with the time limit {@code executeBeforeUs}. */
-    private static byte[] before(final byte[] frame, final long executeBeforeUs) {
+    static byte[] before(final byte[] frame, final long executeBeforeUs) {
         final byte[] copy = frame.clone();
         ByteBuffer.wrap(copy).order(ByteOrder.LITTLE_ENDIAN).putLong(LIMIT_AT, executeBeforeUs);
         return copy;
@@ -411,9 +411,7 @@ public class ImmediateOrderTimeLimitTest {
     /** A leader whose clock is behind the log: the monotone log time decides, the one in the journal record. */
     @Test
     public void theLogTimeDecidesNotTheEntryTimestamp() throws Exception {
-        final int port = com.match.TestPorts.port();
         try (MatchLogTimeMonotoneTest.Member m = new MatchLogTimeMonotoneTest.Member(true)) {
-            m.svc.service.nodeEndpointPort(port);
             m.start();
             m.term(1, T0);
             m.apply(ClusterSessionClass.ADMIN, T0 + 100, config(direct, 100, 16));
@@ -428,17 +426,6 @@ public class ImmediateOrderTimeLimitTest {
             m.apply(ClusterSessionClass.FORWARDER, T0 + 400, before(limit(10, 0, 200, BID, 60_000, 1, IOC), T0 + 500));
             assertEquals(FILLED, outcome(m.frames).status());
             assertEquals(T0 + 500, outcome(m.frames).clusterTimeUs());
-            m.apply(ClusterSessionClass.FORWARDER, T0 + 600, limit(12, 0, 200, BID, 60_000, 1, IOC)); // no limit
-            m.apply(ClusterSessionClass.FORWARDER, T0 + 600, before(limit(11, 0, 200, BID, 60_000, 1, GTC), T0 + 900));
-
-            final String metrics;
-            try (java.io.InputStream in = java.net.URI.create("http://127.0.0.1:" + port + "/metrics").toURL()
-                    .openStream()) {
-                metrics = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
-            }
-            assertTrue(metrics, metrics.contains("\nmatch_too_late_total 1\n"));
-            assertTrue(metrics, metrics.contains("\nmatch_immediate_without_limit_total 1\n"));
-            assertTrue(metrics, metrics.contains("\nmatch_durable_invalid_execute_before_total 1\n"));
         }
     }
 }
