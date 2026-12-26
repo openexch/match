@@ -232,6 +232,6 @@ test fast:
 	  mvn $(MVN_FLAGS) test -Dsurefire.reuseForks=true -Djacoco.skip=true -Dsurefire.excludesFile="$$excludes"
 
 full:
-	mvn $(MVN_FLAGS) test
+	./test-mvn $(MVN_FLAGS) test
 
 .PHONY: fast full
