@@ -537,9 +537,8 @@ public class EngineTest {
     @Test
     public void testUpdateLimitMakerAmend_CannotRest_Rejected() {
         // The replacement cannot rest → loud REJECTED (old order already gone), never a phantom NEW.
-        // Forced via the direct engine's hard 64-orders/level cap: the array engine can't fail a
-        // same-side amend (cancel frees a slot the re-add reclaims), so this terminal branch is
-        // exercised on the direct impl.
+        // Forced via the 64-orders/level cap of the test oracle's book: the array book can't fail a
+        // same-side amend (cancel frees a slot the re-add reclaims).
         Engine directEngine = com.match.application.engine.TestEngines.withCompiledMarkets("direct");
         RecordingEventSink sink = new RecordingEventSink();
         directEngine.setEventPublisher(sink);

@@ -3,6 +3,7 @@ package com.match.infrastructure.persistence;
 
 import com.match.infrastructure.InfrastructureConstants;
 import com.match.infrastructure.persistence.EngineDriverLifecycleProcessTest.Node;
+import com.openexchange.cluster.AgentExit;
 import com.openexchange.cluster.ClusterPorts;
 import com.openexchange.cluster.auth.ClusterSessionClass;
 import io.aeron.Aeron;
@@ -182,7 +183,7 @@ public class ClientInputErrorsProcessTest {
         node = rig.startNodeOnDriver(env);
         try (AeronCluster admin = cluster(ClusterSessionClass.ADMIN)) {
             assertTrue("config accepted", MeClusterHarness.offer(admin,
-                    BehaviourTwoLog.engineConfig(1, 2, GENESIS, 14, 1_000), 10_000) > 0);
+                    BehaviourTwoLog.engineConfig(1, 2, GENESIS, 15, 1_000), 10_000) > 0);
         }
         orders(1, 10);
         sender = Aeron.connect(new Aeron.Context().aeronDirectoryName(node.aeronDir().toString())
@@ -607,7 +608,7 @@ public class ClientInputErrorsProcessTest {
         Files.writeString(agent, "archive-conductor");
         assertTrue("still up: " + tail(node.log()), node.engine().waitFor(30, TimeUnit.SECONDS));
         assertEquals(tail(node.log()), 1, node.engine().exitValue());
-        assertTrue(node.log(), node.log().contains("agent archive-conductor ended while the member runs"));
+        assertTrue(node.log(), node.log().contains("agent archive-conductor ended while the process runs"));
     }
 
     private String repeated(final String kind, final int times, final int expectedExit) throws Exception {
@@ -620,7 +621,8 @@ public class ClientInputErrorsProcessTest {
         final Path dir = rig.newDir("match-error-handler-");
         final Path log = dir.resolve("out.log");
         final ProcessBuilder pb = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
-                "-Xmx48m", "-cp", System.getProperty("java.class.path"), ErrorHandlerMain.class.getName(), kind,
+                "-Xmx48m", "--add-opens", "java.base/jdk.internal.misc=ALL-UNNAMED", // Agrona's, for the driver's code
+                "-cp", System.getProperty("java.class.path"), ErrorHandlerMain.class.getName(), kind,
                 Integer.toString(times));
         pb.environment().putAll(com.match.KitTestSettings.childEnv());
         pb.environment().remove("JOURNAL_STREAM");
@@ -639,6 +641,12 @@ public class ClientInputErrorsProcessTest {
         }
     }
 
+    /** A client that keeps coming back makes the embedded driver say so each time, with the same figures. */
+    @Test(timeout = 120_000)
+    public void theDriversWarningOfLowSpaceNeverEndsTheMember() throws Exception {
+        assertTrue(repeated("low-space", 250, 0).contains("space is running low"));
+    }
+
     @Test(timeout = 300_000)
     public void theMembersOwnRepeatedErrorStillEndsIt() throws Exception {
         repeated("exception", 150, 0);
@@ -655,6 +663,20 @@ public class ClientInputErrorsProcessTest {
         repeated("log", 250, HOT_LOOP);
     }
 
+    /** One error 250 times: its stack trace once, the others as a count, and the log ends with why the member did. */
+    @Test(timeout = 120_000)
+    public void aRepeatedErrorIsPrintedOnceAndCountedBeforeTheLastLine() throws Exception {
+        final String log = repeated("exception", 250, HOT_LOOP);
+        final List<String> lines = log.lines().filter(l -> !l.isBlank()).toList();
+        assertEquals(log, 1, lines.stream().filter(l -> l.contains("Aeron error #1: ")).count());
+        assertEquals(log, 1, lines.stream().filter(l -> l.startsWith("\tat ") && l.contains("ErrorHandlerMain.error(")).count());
+        final List<String> counts = lines.stream().filter(l -> l.contains("the same error ")).toList();
+        assertTrue(log, counts.size() == 1 || counts.size() == 2);
+        assertTrue(log, counts.get(counts.size() - 1).contains(" 250 in all; "));
+        final String last = lines.get(lines.size() - 1);
+        assertTrue(log, last.contains("Match Engine node fatal close exceeded") && last.contains("halting with " + HOT_LOOP));
+    }
+
     /** An agent that cannot go on ends the member at once: an Error with 4, any other end of its thread with 1. */
     @Test(timeout = 300_000)
     public void anAgentThatEndedEndsTheMember() throws Exception {
@@ -662,7 +684,7 @@ public class ClientInputErrorsProcessTest {
         assertTrue(repeated("memory", 1, AGENT_ERROR).contains(line + "main ended by java.lang.OutOfMemoryError: Java heap"));
         assertTrue(repeated("no-heap", 1, AGENT_ERROR).contains(line + "main ended by java.lang.OutOfMemoryError"));
         assertTrue(repeated("agent-report-fails", 1, AGENT_ERROR).contains(line + "test-agent ended by "));
-        assertTrue(repeated("agent-ends", 1, 1).contains("agent test-agent ended while the member runs"));
+        assertTrue(repeated("agent-ends", 1, 1).contains("agent test-agent ended while the process runs"));
         repeated("agent-closed", 1, 0);
     }
 
@@ -681,6 +703,6 @@ public class ClientInputErrorsProcessTest {
     @Test(timeout = 300_000)
     public void aClosedAgentIsNeverTakenForOneThatEnded() throws Exception {
         repeated("agent-closed-at-once", 20_000, 0);
-        assertTrue(repeated("agent-ends-in-a-close", 1, 1).contains("agent test-agent ended while the member runs"));
+        assertTrue(repeated("agent-ends-in-a-close", 1, 1).contains("agent test-agent ended while the process runs"));
     }
 }

@@ -3,9 +3,7 @@ package com.match.infrastructure.persistence;
 
 import com.match.application.engine.Engine;
 import com.match.application.engine.EngineConfigStateMachine;
-import com.match.application.publisher.MarketEventHandler;
 import com.match.application.publisher.MatchEventPublisher;
-import com.match.application.publisher.PublishEvent;
 import com.match.domain.commands.DurableCommandOutcome;
 import com.match.infrastructure.journal.SettlementJournal;
 import org.agrona.ExpandableArrayBuffer;
@@ -45,13 +43,9 @@ public class PreConfigDurableCommandTest {
             publisher.setSettlementJournal(journal);
             sm = new EngineConfigStateMachine(engine, failFast::incrementAndGet, config -> {
                 for (var m : config.markets) {
-                    publisher.initMarket(m.marketId, new MarketEventHandler() {
-                        public int getMarketId() { return m.marketId; }
-                        public void onEvent(PublishEvent e, long seq, boolean end) { }
-                    });
+                    publisher.add(new com.match.application.publisher.MarketView(m.marketId, engine.getEngine(m.marketId)));
                 }
                 engine.setEventPublisher(publisher);
-                publisher.start();
             }, publisher::publishEngineConfig);
             demuxer.setEngineConfigHandler(sm::onEngineConfig);
         }
@@ -78,7 +72,6 @@ public class PreConfigDurableCommandTest {
 
         @Override
         public void close() {
-            publisher.shutdown();
             engine.close();
         }
     }
@@ -86,7 +79,7 @@ public class PreConfigDurableCommandTest {
     private static List<Entry> log() {
         final List<byte[]> f = new ArrayList<>();
         f.add(durableCreate(1, 100, 9001, 0, 59_000, 1));            // before any EngineConfig
-        f.add(engineConfig(1, 2, G, 14, 50_000));                   // FRESH at 2
+        f.add(engineConfig(1, 2, G, 15, 50_000));                   // FRESH at 2
         f.add(durableCreate(1, 100, 9001, 0, 59_000, 1));            // the same command id, now served
         return positioned(f);
     }

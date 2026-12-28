@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package com.match.infrastructure.persistence;
 
-import com.match.infrastructure.websocket.PublisherRig;
+import com.match.infrastructure.marketdata.PublisherRig;
 import com.openexchange.cluster.auth.ClusterSessionClass;
 import io.aeron.cluster.service.Cluster;
 import io.aeron.logbuffer.Header;
@@ -43,12 +43,12 @@ public class BookClockFailoverTest {
         a.s.onNewLeadershipTermEvent(1, a.cluster.nextPosition(), T, 0, 0, 7, TimeUnit.MICROSECONDS, 0);
         int termOffset = 0;
         termOffset = apply(a, ClusterSessionClass.ADMIN, T_CONFIG, termOffset,
-                engineConfigWith(1, 2, G, 14, 50_000, false, 4096, 100, 0, EpochHelloNode.MARKETS));
+                engineConfigWith(1, 2, G, 15, 50_000, false, 4096, 100, 0, EpochHelloNode.MARKETS));
         termOffset = apply(a, ClusterSessionClass.FORWARDER, T_MARKET_1, termOffset,
                 durableCreate(1, 100, 9001, BID, 59_000, 1));
         apply(a, ClusterSessionClass.FORWARDER, T_MARKET_2, termOffset,
                 DurableLedgerV2Test.createOn(2, 9002, 0, 101, BID, 60_000, 1));
-        a.rig = new PublisherRig(a.svc.engine(), PublisherRig.broadcasterOf(a.s), EpochHelloNode.MARKETS);
+        a.wirePublishers();
         return a;
     }
 
@@ -74,15 +74,12 @@ public class BookClockFailoverTest {
         return termOffset + 128;
     }
 
-    /** The first BookSnapshot of market 1 the node sends its session after a promotion and two leader flushes. */
+    /** The first BookSnapshot of market 1 the node sends its session at its first flush after a promotion. */
     private static PublisherRig.BookFrame resnapshotAsLeader(final EpochHelloNode n, final long term) {
         n.open();
         n.rig.flushAll();
         n.promote(term);
-        for (int i = 0; i < 2; i++) {
-            n.rig.flushAll();
-            n.busyFlush();
-        }
+        n.rig.flushAll();
         final PublisherRig.BookFrame snap = n.received(1).stream().filter(PublisherRig.BookFrame::isSnapshot)
                 .findFirst().orElse(null);
         assertNotNull("a BookSnapshot of market 1 after the promotion", snap);

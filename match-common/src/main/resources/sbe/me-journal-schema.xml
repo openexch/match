@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-    ME journal wire schema (schemaId 4, version 2).
+    ME journal wire schema (schemaId 4, version 3).
+
+    Version 3 adds record 6, MarketAdded. Records 1 to 5 are unchanged, so an archive may hold
+    version 2 and version 3 frames; record 6 is legal only from version 3.
 
     Version 2 renames the cluster time field of Trade, Terminal and CommandOutcome from timestamp to
     clusterTimeUs: epoch microseconds of cluster time, the engine's clamped log time
@@ -21,8 +24,8 @@
 <sbe:messageSchema xmlns:sbe="http://fixprotocol.io/2016/sbe"
                    package="com.match.infrastructure.mejournal.generated"
                    id="4"
-                   version="2"
-                   semanticVersion="1.1"
+                   version="3"
+                   semanticVersion="1.2"
                    description="Match ME Journal Schema"
                    byteOrder="littleEndian"
 >
@@ -65,6 +68,8 @@
              carries. 255 is the SBE null only; a schema-4 ME never writes it and readers refuse 255
              on record 2. -->
         <type name="RejectReasonCode" primitiveType="uint8" presence="optional" nullValue="255"/>
+        <!-- Fixed-length ASCII market symbol, null-padded; the same type as in the order schema. -->
+        <type name="Symbol" primitiveType="char" length="16" characterEncoding="ASCII"/>
     </types>
 
     <!-- Record 1: trade. Block 109, frame 117. -->
@@ -162,6 +167,19 @@
         <field name="ledgerCapacity" id="6" type="uint32"/>
         <field name="maxWireVersion" id="7" type="uint16"/>
         <field name="decision" id="8" type="ConfigDecision"/>
+    </sbe:message>
+
+    <!-- Record 6: a market added to the running engine. Block 72, frame 80. configVersion is the new one. -->
+    <sbe:message name="MarketAdded" id="6" sinceVersion="3" description="A market whose book now exists">
+        <field name="journalSeq" id="1" type="int64"/>
+        <field name="meEpoch" id="2" type="int64"/>
+        <field name="egressSeq" id="3" type="int64"/>
+        <field name="configVersion" id="4" type="uint32"/>
+        <field name="marketId" id="5" type="int32"/>
+        <field name="symbol" id="6" type="Symbol"/>
+        <field name="minPrice" id="7" type="int64"/>
+        <field name="maxPrice" id="8" type="int64"/>
+        <field name="tickSize" id="9" type="int64"/>
     </sbe:message>
 
 </sbe:messageSchema>

@@ -77,6 +77,7 @@ public class PackageInterfacesTest {
         want.put("engine-http", PackageInterfaces.ENGINE_HTTP);
         want.put("nonzero-fill-quote", PackageInterfaces.NONZERO_FILL_QUOTE);
         want.put("market-worst-price-bound", 1);
+        want.put("client-session-limit", 1);
         assertEquals(want, PackageInterfaces.provides());
         // the schema files the codecs are generated from say the same
         assertEquals(schemaVersion("order-schema.xml"), (int) want.get("order-wire"));
@@ -143,7 +144,7 @@ public class PackageInterfacesTest {
     @Test
     public void settingsAreTheEnvironmentNamesTheMemberAccepts() {
         final List<String> settings = PackageInterfaces.settings();
-        assertEquals(List.of("MATCH_EGRESS_DRAIN_MAX", "ME_AUTH_CREDENTIAL", "ME_AUTH_KEYS"), settings);
+        assertEquals(List.of("MATCH_MAX_CLIENT_SESSIONS", "ME_AUTH_CREDENTIAL", "ME_AUTH_KEYS"), settings);
         // the member starts with every listed name set ...
         assertNull(UnknownSettings.refusal("match-cluster.jar", MatchSettingNames.ENV_PREFIXES,
                 MatchSettingNames.PROPERTY_PREFIXES, MatchSettingNames.accepted(), settings, List.of()));
@@ -168,9 +169,9 @@ public class PackageInterfacesTest {
         } finally {
             System.setOut(out);
         }
-        assertEquals("{\"provides\":{\"aeron-protocol\":1,\"cluster-auth\":2,\"config-status\":1,\"engine-http\":1,"
-                + "\"market-worst-price-bound\":1,\"match-behaviour\":2,\"me-journal\":2,\"nonzero-fill-quote\":1,\"order-wire\":14},"
-                + "\"settings\":[\"MATCH_EGRESS_DRAIN_MAX\",\"ME_AUTH_CREDENTIAL\",\"ME_AUTH_KEYS\"]}\n",
+        assertEquals("{\"provides\":{\"aeron-protocol\":1,\"client-session-limit\":1,\"cluster-auth\":2,\"config-status\":1,\"engine-http\":1,"
+                + "\"market-worst-price-bound\":1,\"match-behaviour\":2,\"me-journal\":3,\"nonzero-fill-quote\":1,\"order-wire\":15},"
+                + "\"settings\":[\"MATCH_MAX_CLIENT_SESSIONS\",\"ME_AUTH_CREDENTIAL\",\"ME_AUTH_KEYS\"]}\n",
                 buf.toString(StandardCharsets.UTF_8).replace(System.lineSeparator(), "\n"));
     }
 }

@@ -32,7 +32,7 @@ public final class MeIdentity {
             throw new ExceptionInInitializerError(e);
         }
     }
-    // Volatile: the egress publisher threads read it for the version of a frame (RecordedVersions).
+    // Volatile: the market data publisher reads it for the version of a frame (RecordedVersions).
     private volatile long behaviorVersion;
 
     /** True once the genesis (FRESH) or a restore has bound the epoch. */
@@ -98,7 +98,7 @@ public final class MeIdentity {
 
     /**
      * The ONE journalSeq allocator: consume and return the next
-     * journalSeq of records 1-5. Bound identities only (nothing is journaled before the genesis).
+     * journalSeq of records 1-6. Bound identities only (nothing is journaled before the genesis).
      * No volatile read on this path: an unbound identity has {@code nextJournalSeq == 0}, a bound
      * one {@code >= 1}.
      */

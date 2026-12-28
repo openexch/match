@@ -24,31 +24,29 @@ public class ImmediateOrderMetricsTest {
 
     @Test
     public void lateUnlimitedAndInvalidOrdersAreCountedOnMetrics() throws Exception {
-        for (final boolean direct : new boolean[]{false, true}) {
-            final int port = com.match.TestPorts.port();
-            try (MatchLogTimeMonotoneTest.Member m = new MatchLogTimeMonotoneTest.Member(true)) {
-                m.svc.service.nodeEndpointPort(port);
-                m.start();
-                m.term(1, T0);
-                m.apply(ClusterSessionClass.ADMIN, T0 + 100, config(direct, 100, 16));
-                m.apply(ClusterSessionClass.FORWARDER, T0 + 500, limit(1, 0, 100, ASK, 60_000, 5, GTC));
-                // late, in time, without a limit, and a limit on an order that takes none
-                m.apply(ClusterSessionClass.FORWARDER, T0 + 500,
-                        before(limit(9, 0, 200, BID, 60_000, 1, IOC), T0 + 499));
-                m.apply(ClusterSessionClass.FORWARDER, T0 + 500,
-                        before(limit(10, 0, 200, BID, 60_000, 1, IOC), T0 + 500));
-                m.apply(ClusterSessionClass.FORWARDER, T0 + 600, limit(12, 0, 200, BID, 60_000, 1, IOC));
-                m.apply(ClusterSessionClass.FORWARDER, T0 + 600,
-                        before(limit(11, 0, 200, BID, 60_000, 1, GTC), T0 + 900));
+        final int port = com.match.TestPorts.port();
+        try (MatchLogTimeMonotoneTest.Member m = new MatchLogTimeMonotoneTest.Member(true)) {
+            m.svc.service.nodeEndpointPort(port);
+            m.start();
+            m.term(1, T0);
+            m.apply(ClusterSessionClass.ADMIN, T0 + 100, config(100));
+            m.apply(ClusterSessionClass.FORWARDER, T0 + 500, limit(1, 0, 100, ASK, 60_000, 5, GTC));
+            // late, in time, without a limit, and a limit on an order that takes none
+            m.apply(ClusterSessionClass.FORWARDER, T0 + 500,
+                    before(limit(9, 0, 200, BID, 60_000, 1, IOC), T0 + 499));
+            m.apply(ClusterSessionClass.FORWARDER, T0 + 500,
+                    before(limit(10, 0, 200, BID, 60_000, 1, IOC), T0 + 500));
+            m.apply(ClusterSessionClass.FORWARDER, T0 + 600, limit(12, 0, 200, BID, 60_000, 1, IOC));
+            m.apply(ClusterSessionClass.FORWARDER, T0 + 600,
+                    before(limit(11, 0, 200, BID, 60_000, 1, GTC), T0 + 900));
 
-                final String metrics;
-                try (InputStream in = URI.create("http://127.0.0.1:" + port + "/metrics").toURL().openStream()) {
-                    metrics = new String(in.readAllBytes(), StandardCharsets.UTF_8);
-                }
-                assertTrue(metrics, metrics.contains("\nmatch_too_late_total 1\n"));
-                assertTrue(metrics, metrics.contains("\nmatch_immediate_without_limit_total 1\n"));
-                assertTrue(metrics, metrics.contains("\nmatch_durable_invalid_execute_before_total 1\n"));
+            final String metrics;
+            try (InputStream in = URI.create("http://127.0.0.1:" + port + "/metrics").toURL().openStream()) {
+                metrics = new String(in.readAllBytes(), StandardCharsets.UTF_8);
             }
+            assertTrue(metrics, metrics.contains("\nmatch_too_late_total 1\n"));
+            assertTrue(metrics, metrics.contains("\nmatch_immediate_without_limit_total 1\n"));
+            assertTrue(metrics, metrics.contains("\nmatch_durable_invalid_execute_before_total 1\n"));
         }
     }
 }

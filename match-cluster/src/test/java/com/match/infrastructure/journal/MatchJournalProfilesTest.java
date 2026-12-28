@@ -5,6 +5,7 @@ import com.match.infrastructure.InfrastructureConstants;
 import com.match.infrastructure.mejournal.generated.CommandOutcomeDecoder;
 import com.match.infrastructure.mejournal.generated.CommandReleaseDecoder;
 import com.match.infrastructure.mejournal.generated.EngineConfigDecoder;
+import com.match.infrastructure.mejournal.generated.MarketAddedDecoder;
 import com.match.infrastructure.mejournal.generated.MessageHeaderDecoder;
 import com.match.infrastructure.mejournal.generated.TerminalDecoder;
 import com.match.infrastructure.mejournal.generated.TradeDecoder;
@@ -59,13 +60,14 @@ public class MatchJournalProfilesTest {
             {CommandOutcomeDecoder.journalSeqEncodingOffset(), CommandOutcomeDecoder.meEpochEncodingOffset(), CommandOutcomeDecoder.egressSeqEncodingOffset()},
             {CommandReleaseDecoder.journalSeqEncodingOffset(), CommandReleaseDecoder.meEpochEncodingOffset(), CommandReleaseDecoder.egressSeqEncodingOffset()},
             {EngineConfigDecoder.journalSeqEncodingOffset(), EngineConfigDecoder.meEpochEncodingOffset(), EngineConfigDecoder.egressSeqEncodingOffset()},
+            {MarketAddedDecoder.journalSeqEncodingOffset(), MarketAddedDecoder.meEpochEncodingOffset(), MarketAddedDecoder.egressSeqEncodingOffset()},
         };
         for (final int[] head : heads) {
             assertEquals(TradeDecoder.journalSeqEncodingOffset(), head[0]);
             assertEquals(TradeDecoder.meEpochEncodingOffset(), head[1]);
             assertEquals(TradeDecoder.egressSeqEncodingOffset(), head[2]);
         }
-        assertEquals(5, heads.length);
+        assertEquals(6, heads.length);
     }
 
     /** Records written by the production encoder, read back by the kit's profile, template by template. */
@@ -100,10 +102,10 @@ public class MatchJournalProfilesTest {
         assertEquals(12L, terminal[0]);
         assertEquals(epoch, terminal[1]);
         assertEquals(5_100L, terminal[2]);
-        // the other three templates: the same head by the layout row above, and the profile lists each for the
+        // the other four templates: the same head by the layout row above, and the profile lists each for the
         // log position (a template it did not list would read as "no log position" and never pass an off-box floor)
         for (final int template : new int[] {CommandOutcomeDecoder.TEMPLATE_ID, CommandReleaseDecoder.TEMPLATE_ID,
-            EngineConfigDecoder.TEMPLATE_ID}) {
+            EngineConfigDecoder.TEMPLATE_ID, MarketAddedDecoder.TEMPLATE_ID}) {
             final UnsafeBuffer b = new UnsafeBuffer(new byte[64]);
             new com.match.infrastructure.mejournal.generated.MessageHeaderEncoder().wrap(b, 0).blockLength(44)
                     .templateId(template).schemaId(4).version(1);

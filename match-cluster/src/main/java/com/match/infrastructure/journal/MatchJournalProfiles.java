@@ -5,6 +5,7 @@ import com.match.infrastructure.InfrastructureConstants;
 import com.match.infrastructure.mejournal.generated.CommandOutcomeDecoder;
 import com.match.infrastructure.mejournal.generated.CommandReleaseDecoder;
 import com.match.infrastructure.mejournal.generated.EngineConfigDecoder;
+import com.match.infrastructure.mejournal.generated.MarketAddedDecoder;
 import com.match.infrastructure.mejournal.generated.MessageHeaderDecoder;
 import com.match.infrastructure.mejournal.generated.TerminalDecoder;
 import com.match.infrastructure.mejournal.generated.TradeDecoder;
@@ -22,7 +23,7 @@ import java.util.Set;
  * recorded and where its records carry {@code journalSeq}, the epoch and the log position. Every offset comes from
  * the generated decoders, so a schema change moves it here with the codec.
  *
- * <p>All five records of schema 4 start with {@code journalSeq}, {@code meEpoch}, {@code egressSeq}. The epoch is
+ * <p>All six records of schema 4 start with {@code journalSeq}, {@code meEpoch}, {@code egressSeq}. The epoch is
  * {@code meEpoch}: the {@code genesisId} of the recorded {@code EngineConfig}, the same number the member publishes
  * as its genesis. The log position is {@code egressSeq}: the position in the cluster log of the frame end of the
  * command that produced the record. A record is one unfragmented frame of at most
@@ -36,7 +37,9 @@ public final class MatchJournalProfiles {
     private static final int HEADER = MessageHeaderDecoder.ENCODED_LENGTH;
     private static final int DATA_HEADER_LENGTH = 32;
     private static final int FRAME_ALIGNMENT = 32;
-    private static final int LOG_POSITION = HEADER + TradeDecoder.egressSeqEncodingOffset();
+    /** Where every record carries its {@code journalSeq}, the SBE header included. */
+    static final int JOURNAL_SEQ_OFFSET = HEADER + TradeDecoder.journalSeqEncodingOffset();
+    static final int LOG_POSITION = HEADER + TradeDecoder.egressSeqEncodingOffset();
 
     /** The largest aligned frame of one record, data header included. */
     public static final int MAX_FRAME_LENGTH =
@@ -45,12 +48,13 @@ public final class MatchJournalProfiles {
     /** Stream 4001 of the member's journal archive, schema 4. */
     public static final JournalProfile SETTLEMENT = new JournalProfile(SETTLEMENT_NAME,
             InfrastructureConstants.SETTLEMENT_JOURNAL_STREAM_ID, "aeron:ipc", TradeDecoder.SCHEMA_ID,
-            HEADER + TradeDecoder.journalSeqEncodingOffset(), HEADER + TradeDecoder.meEpochEncodingOffset(),
+            JOURNAL_SEQ_OFFSET, HEADER + TradeDecoder.meEpochEncodingOffset(),
             Map.of(TradeDecoder.TEMPLATE_ID, LOG_POSITION,
                     TerminalDecoder.TEMPLATE_ID, LOG_POSITION,
                     CommandOutcomeDecoder.TEMPLATE_ID, LOG_POSITION,
                     CommandReleaseDecoder.TEMPLATE_ID, LOG_POSITION,
-                    EngineConfigDecoder.TEMPLATE_ID, LOG_POSITION),
+                    EngineConfigDecoder.TEMPLATE_ID, LOG_POSITION,
+                    MarketAddedDecoder.TEMPLATE_ID, LOG_POSITION),
             0, MAX_FRAME_LENGTH)
             // the engine journals nothing of an epoch before it is bound to it (pre-config frames are rejected
             // without a record, an epoch is never rebound): a recording that starts at epoch 0 and ends in this

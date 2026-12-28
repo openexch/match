@@ -13,7 +13,7 @@ import com.openexchange.cluster.auth.ClusterSessionClass;
  * against the node-local key table ({@code ME_AUTH_KEYS}, environment only); ME clients present
  * {@code ME_AUTH_CREDENTIAL}, from the environment only (a set {@code -Dmatch.auth.credential} is refused: it would put
  * the secret on the command line). Classes: GATEWAY (market data, sends no order
- * ingress), FORWARDER (the durable lane), ADMIN (EngineConfig, operator reads) and REPLICA (the backup:
+ * ingress), FORWARDER (the durable lane), ADMIN (EngineConfig, operator reads) and REPLICA (a cluster backup:
  * BackupQuery and nothing else). The ME has no user scope: every key is {@code users=*} and an id
  * list fails the load (ownership is derived from the book).
  *

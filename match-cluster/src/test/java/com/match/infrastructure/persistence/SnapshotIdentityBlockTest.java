@@ -155,7 +155,7 @@ public class SnapshotIdentityBlockTest {
             final byte[] b2 = body2(i2);
             assertEquals("payload = body and config block + 41-byte block + empty 21-byte ledger v2 block",
                     b2.length + 41 + 21, p2.length);
-            assertArrayEquals(identityBlock(1, 2, 50_000, 14, G, G, 2),
+            assertArrayEquals(identityBlock(1, 2, 50_000, 15, G, G, 2),
                     Arrays.copyOfRange(p2, b2.length, b2.length + 41));
             assertArrayEquals("the empty ledger v2 block ends the payload", emptyLedgerV2(50_000),
                     Arrays.copyOfRange(p2, b2.length + 41, p2.length));
@@ -173,7 +173,7 @@ public class SnapshotIdentityBlockTest {
             final int ledgerLength = 21 + 132;
             final int split = p2.length - ledgerLength - 41;
             // FRESH took journalSeq 1 and the durable outcome 2, so the block carries 3.
-            assertArrayEquals(identityBlock(1, 2, 50_000, 14, G, G, 3), Arrays.copyOfRange(p2, split, split + 41));
+            assertArrayEquals(identityBlock(1, 2, 50_000, 15, G, G, 3), Arrays.copyOfRange(p2, split, split + 41));
             // Then the ledger v2 block with the one entry (132 B).
             final UnsafeBuffer v2 = new UnsafeBuffer(Arrays.copyOfRange(p2, split + 41, p2.length));
             assertEquals("ledger v2 block length", 21 + 132, v2.capacity());
@@ -202,14 +202,14 @@ public class SnapshotIdentityBlockTest {
 
             // Control: the hand-built shape of a good block is accepted.
             final Engine control = Engine.deferredUntilConfig();
-            final byte[] built = envelope(good, concat(concat(prefix, identityBlock(1, 2, 50_000, 14, G, G, 2)), tail));
+            final byte[] built = envelope(good, concat(concat(prefix, identityBlock(1, 2, 50_000, 15, G, G, 2)), tail));
             SnapshotCodec.deserialize(new UnsafeBuffer(built), 0, built.length, control);
             assertEquals(G, control.meIdentity().meEpoch());
 
             assertRefused("identity block without the envelope", p);
             assertRefused("truncated block", envelope(good, Arrays.copyOf(p, p.length - 8)));
-            assertRefused("block version 2", envelope(good, concat(concat(prefix, identityBlock(2, 2, 50_000, 14, G, G, 2)), tail)));
-            final byte[] behaviourOne = envelope(good, concat(concat(prefix, identityBlock(1, 1, 50_000, 14, G, G, 2)), tail));
+            assertRefused("block version 2", envelope(good, concat(concat(prefix, identityBlock(2, 2, 50_000, 15, G, G, 2)), tail)));
+            final byte[] behaviourOne = envelope(good, concat(concat(prefix, identityBlock(1, 1, 50_000, 15, G, G, 2)), tail));
             assertRefused("behaviour 1 in the block", behaviourOne);
             final Engine target = Engine.deferredUntilConfig();
             final String why = assertThrows(IllegalStateException.class, () -> SnapshotCodec.deserialize(
@@ -218,17 +218,17 @@ public class SnapshotIdentityBlockTest {
             assertTrue("refused before anything is installed", target.isVirgin());
             assertTrue(target.getEngines().isEmpty());
             assertEquals("not even the log time", 0L, target.logTime());
-            assertRefused("meEpoch != genesisId", envelope(good, concat(concat(prefix, identityBlock(1, 2, 50_000, 14, G, G + 1, 2)), tail)));
-            assertRefused("nextJournalSeq 1", envelope(good, concat(concat(prefix, identityBlock(1, 2, 50_000, 14, G, G, 1)), tail)));
+            assertRefused("meEpoch != genesisId", envelope(good, concat(concat(prefix, identityBlock(1, 2, 50_000, 15, G, G + 1, 2)), tail)));
+            assertRefused("nextJournalSeq 1", envelope(good, concat(concat(prefix, identityBlock(1, 2, 50_000, 15, G, G, 1)), tail)));
             assertRefused("structurally invalid four (ceiling 11)",
                     envelope(good, concat(concat(prefix, identityBlock(1, 2, 50_000, 11, G, G, 2)), tail)));
             assertRefused("an envelope-3 image with the identity block",
-                    envelope(good, concat(prefix, identityBlock(1, 2, 50_000, 14, G, G, 2)), 3));
+                    envelope(good, concat(prefix, identityBlock(1, 2, 50_000, 15, G, G, 2)), 3));
 
             // No config block before it: an image before the genesis (the body alone) followed by the block.
             final byte[] noConfig = payload(image(Engine.deferredUntilConfig()));
             assertRefused("no config block precedes it",
-                    envelope(good, concat(concat(noConfig, identityBlock(1, 2, 50_000, 14, G, G, 2)), tail)));
+                    envelope(good, concat(concat(noConfig, identityBlock(1, 2, 50_000, 15, G, G, 2)), tail)));
 
             // Control: the good image restores.
             final Engine e = Engine.deferredUntilConfig();
@@ -247,7 +247,7 @@ public class SnapshotIdentityBlockTest {
             // behaviour-2 image with the identity block naming t (its low 32 bits, read back unsigned).
             final byte[] good = image(h);
             final byte[] img = envelope(good, concat(concat(body2(good),
-                    identityBlock(1, (int) t, 50_000, 14, G, G, 2)), emptyLedgerV2(50_000)));
+                    identityBlock(1, (int) t, 50_000, 15, G, G, 2)), emptyLedgerV2(50_000)));
             final Engine e = Engine.deferredUntilConfig();
             final SnapshotCodec.Decoded d = SnapshotCodec.deserialize(new UnsafeBuffer(img), 0, img.length, e);
             assertTrue(d.identityPresent);

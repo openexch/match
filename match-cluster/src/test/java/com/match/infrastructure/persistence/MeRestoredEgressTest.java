@@ -72,17 +72,15 @@ public class MeRestoredEgressTest {
             h.startAll();
             final MeClusterHarness.Member leader = h.awaitLeader(null, 30_000);
             final java.util.concurrent.atomic.AtomicInteger heartbeats = new java.util.concurrent.atomic.AtomicInteger();
-            final java.util.concurrent.atomic.AtomicInteger books = new java.util.concurrent.atomic.AtomicInteger();
             final java.util.concurrent.atomic.AtomicInteger newLeaders = new java.util.concurrent.atomic.AtomicInteger();
-            final io.aeron.cluster.client.AeronCluster client = h.connect(TestAuth.credentials(ClusterSessionClass.ADMIN),
+            final MarketDataReader reader = new MarketDataReader(h.clientDirectory());
+            final io.aeron.cluster.client.AeronCluster client = h.connect(TestAuth.credentials(ClusterSessionClass.FORWARDER),
                     new io.aeron.cluster.client.EgressListener() {
                         public void onMessage(final long sessionId, final long ts, final org.agrona.DirectBuffer buffer,
                                               final int offset, final int length, final io.aeron.logbuffer.Header hdr) {
                             final int t = buffer.getShort(offset + 2, java.nio.ByteOrder.LITTLE_ENDIAN) & 0xFFFF;
                             if (t == CLUSTER_HEARTBEAT) {
                                 heartbeats.incrementAndGet();
-                            } else if (t == 22 || t == 25) { // BookSnapshot, BookDelta
-                                books.incrementAndGet();
                             }
                         }
 
@@ -90,12 +88,14 @@ public class MeRestoredEgressTest {
                                                 final String endpoints) {
                             newLeaders.incrementAndGet();
                         }
-                    }, 60_000);
+                    }, 60_000, reader.channel);
             try {
                 final long sessionId = client.clusterSessionId();
-                assertTrue(MeClusterHarness.offer(client,
-                        BehaviourTwoLog.engineConfig(1, 2, com.match.application.engine.BehaviourTwoHarness.G, 14, 1_000),
-                        10_000) > 0);
+                try (io.aeron.cluster.client.AeronCluster admin = h.connect(ClusterSessionClass.ADMIN)) {
+                    assertTrue(MeClusterHarness.offer(admin,
+                            BehaviourTwoLog.engineConfig(1, 2, com.match.application.engine.BehaviourTwoHarness.G, 15, 1_000),
+                            10_000) > 0);
+                }
                 assertTrue("record 5 on every member", MeClusterHarness.await(client,
                         () -> h.engineConfigRecords.get() >= MeClusterHarness.MEMBERS, 20_000));
                 h.snapshot(leader, client);
@@ -116,7 +116,6 @@ public class MeRestoredEgressTest {
                 assertTrue("non-vacuous: the new leader learned the session from the container snapshot",
                         restoredLeader.service.restoredSessionCount() >= 1);
                 final int hb0 = heartbeats.get();
-                final int books0 = books.get();
                 // A second client's order produces book data; it connects on another thread while this one keeps
                 // the restored session alive with keep-alives.
                 final java.util.concurrent.atomic.AtomicReference<Object> second = new java.util.concurrent.atomic.AtomicReference<>();
@@ -139,17 +138,18 @@ public class MeRestoredEgressTest {
                     final long t0 = System.currentTimeMillis();
                     final boolean reached = MeClusterHarness.await(client, () -> {
                         forwarder.pollEgress();
-                        return heartbeats.get() > hb0 && books.get() > books0;
+                        reader.poll();
+                        return heartbeats.get() > hb0 && reader.bookVersion(1) > 0;
                     }, 2_500);
                     System.out.println("[RESTORED] leader " + restoredLeader.id + " heartbeats " + hb0 + "->"
-                            + heartbeats.get() + " books " + books0 + "->" + books.get() + " in "
+                            + heartbeats.get() + " book version " + reader.bookVersion(1) + " in "
                             + (System.currentTimeMillis() - t0) + " ms");
                     assertTrue("the restored leader's keep-warm and a book update reach the pre-snapshot session "
-                            + "within 2.5 s (heartbeats " + hb0 + "->" + heartbeats.get() + ", books " + books0
-                            + "->" + books.get() + ")", reached);
+                            + "within 2.5 s (heartbeats " + hb0 + "->" + heartbeats.get() + ", book version "
+                            + reader.bookVersion(1) + ")", reached);
                 }
             } finally {
-                org.agrona.CloseHelper.quietClose(client);
+                org.agrona.CloseHelper.quietCloseAll(client, reader);
             }
         }
     }

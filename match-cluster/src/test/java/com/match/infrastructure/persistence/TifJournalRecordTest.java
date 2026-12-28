@@ -68,13 +68,13 @@ public class TifJournalRecordTest {
         return appliedOrderId(r.send(limit(h, 0, user, side, price, qty, GTC)));
     }
 
-    private static byte[] lowPriceMarket(boolean direct) {
+    private static byte[] lowPriceMarket() {
         final UnsafeBuffer buffer = new UnsafeBuffer(new byte[512]);
         final EngineConfigEncoder config = new EngineConfigEncoder();
         config.wrapAndApplyHeader(buffer, 0, new MessageHeaderEncoder())
-                .configVersion(1).impl(direct ? EngineImpl.DIRECT : EngineImpl.ARRAY)
-                .bookCapacity(direct ? 0 : 4096).maxOrdersPerLevel(direct ? 16 : 0).maxMatchesPerOrder(100)
-                .behaviorVersion(2).commandLedgerCapacity(1000).genesisId(BehaviourTwoHarness.G).maxWireVersion(14);
+                .configVersion(1).impl(EngineImpl.ARRAY)
+                .bookCapacity(4096).maxOrdersPerLevel(0).maxMatchesPerOrder(100)
+                .behaviorVersion(2).commandLedgerCapacity(1000).genesisId(BehaviourTwoHarness.G).maxWireVersion(15);
         config.marketsCount(1).next().marketId(BehaviourTwoHarness.MARKET).symbol("LOW-USD")
                 .minPrice(fp(0.01)).maxPrice(fp(0.10)).tickSize(fp(0.01));
         return Arrays.copyOf(buffer.byteArray(), MessageHeaderEncoder.ENCODED_LENGTH + config.encodedLength());
@@ -83,61 +83,57 @@ public class TifJournalRecordTest {
     @Test
     public void quoteFloorTerminalsAndOutcomes() {
         final int applied = DurableCommandOutcome.APPLIED, rejected = DurableCommandOutcome.REJECTED;
-        for (boolean direct : new boolean[]{false, true}) {
-            try (Run r = freshWith(lowPriceMarket(direct))) {
-                // At 0.01, 100 base atoms transfer exactly one quote atom.
-                final double unit = 0.000001;
-                final double half = unit / 2;
-                assertRow("post only", r, limitMaker(1, 0, 100, ASK, 0.01, half, GTC), List.of("4:17"),
-                        rejected, REJECTED, 17, 0, null, true);
-                final long maker = rest(r, 2, 100, ASK, 0.01, 2 * unit);
-                assertRow("amend", r, amendRaw(2, 1, 100, maker, ASK, 0.01, half, LIMIT, GTC, fp(2 * unit)),
-                        List.of(), rejected, REJECTED, 17, 0, maker, true);
-                assertRow("GTC", r, limit(3, 0, 200, BID, 0.02, half, GTC), List.of("4:17"),
-                        rejected, REJECTED, 17, 0, null, true);
-                assertRow("IOC", r, limit(4, 0, 200, BID, 0.02, half, IOC), List.of("3:17"),
-                        applied, CANCELLED, 17, 0, null, true);
-                assertRow("FOK", r, limit(5, 0, 200, BID, 0.02, 1.5 * unit, FOK), List.of("3:13"),
-                        applied, CANCELLED, FOK_UNFILLABLE, 0, null, true);
-                assertRow("market", r, market(6, 0, 200, BID, half, 1, GTC), List.of("4:17"),
-                        rejected, REJECTED, 17, 0, null, true);
-                assertEquals(200, remainingOf(book(r), maker));
-                final long next = rest(r, 7, 100, ASK, 0.01, unit);
-                assertRow("partial market", r, market(8, 0, 200, BID, 2.5 * unit, 1, GTC),
-                        List.of("T", "M", "3:17"), applied, CANCELLED, 17, 0, null, true);
-                assertEquals(100, remainingOf(book(r), next));
-                assertRow("exact", r, limit(9, 0, 200, BID, 0.01, unit, FOK),
-                        List.of("T", "M", "2:0"), applied, FILLED, 0, 0, null, true);
-            }
+        try (Run r = freshWith(lowPriceMarket())) {
+            // At 0.01, 100 base atoms transfer exactly one quote atom.
+            final double unit = 0.000001;
+            final double half = unit / 2;
+            assertRow("post only", r, limitMaker(1, 0, 100, ASK, 0.01, half, GTC), List.of("4:17"),
+                    rejected, REJECTED, 17, 0, null, true);
+            final long maker = rest(r, 2, 100, ASK, 0.01, 2 * unit);
+            assertRow("amend", r, amendRaw(2, 1, 100, maker, ASK, 0.01, half, LIMIT, GTC, fp(2 * unit)),
+                    List.of(), rejected, REJECTED, 17, 0, maker, true);
+            assertRow("GTC", r, limit(3, 0, 200, BID, 0.02, half, GTC), List.of("4:17"),
+                    rejected, REJECTED, 17, 0, null, true);
+            assertRow("IOC", r, limit(4, 0, 200, BID, 0.02, half, IOC), List.of("3:17"),
+                    applied, CANCELLED, 17, 0, null, true);
+            assertRow("FOK", r, limit(5, 0, 200, BID, 0.02, 1.5 * unit, FOK), List.of("3:13"),
+                    applied, CANCELLED, FOK_UNFILLABLE, 0, null, true);
+            assertRow("market", r, market(6, 0, 200, BID, half, 1, GTC), List.of("4:17"),
+                    rejected, REJECTED, 17, 0, null, true);
+            assertEquals(200, remainingOf(book(r), maker));
+            final long next = rest(r, 7, 100, ASK, 0.01, unit);
+            assertRow("partial market", r, market(8, 0, 200, BID, 2.5 * unit, 1, GTC),
+                    List.of("T", "M", "3:17"), applied, CANCELLED, 17, 0, null, true);
+            assertEquals(100, remainingOf(book(r), next));
+            assertRow("exact", r, limit(9, 0, 200, BID, 0.01, unit, FOK),
+                    List.of("T", "M", "2:0"), applied, FILLED, 0, 0, null, true);
         }
     }
 
     @Test
     public void snapshotReplayAndRetryKeepTheSameTradesAndTerminals() {
-        for (boolean direct : new boolean[]{false, true}) {
-            final byte[] partial = limit(3, 0, 200, BID, 0.02, 0.0000015, GTC);
-            final List<Entry> log = positioned(List.of(lowPriceMarket(direct),
-                    limit(1, 0, 100, ASK, 0.01, 0.000001, GTC),
-                    limit(2, 0, 100, ASK, 0.01, 0.000002, GTC), partial, partial,
-                    limit(4, 0, 200, BID, 0.01, 0.000002, FOK)));
-            try (Replica original = new Replica()) {
-                original.apply(log, 0, 3);
-                try (Replica restored = Replica.restoredFrom(original.snapshot())) {
-                    for (int i = 3; i < log.size(); i++) {
-                        final List<byte[]> live = original.apply(log.get(i));
-                        final List<byte[]> replay = restored.apply(log.get(i));
-                        assertEquals(live.size(), replay.size());
-                        for (int k = 0; k < live.size(); k++) assertArrayEquals(live.get(k), replay.get(k));
-                        if (i == 3) {
-                            assertEquals(100, tradedQuantity(live));
-                            assertEquals(CANCELLED, outcome(live).status());
-                            assertEquals(17, outcome(live).reason());
-                        } else {
-                            assertEquals(i == 4 ? 0 : 200, tradedQuantity(live));
-                        }
+        final byte[] partial = limit(3, 0, 200, BID, 0.02, 0.0000015, GTC);
+        final List<Entry> log = positioned(List.of(lowPriceMarket(),
+                limit(1, 0, 100, ASK, 0.01, 0.000001, GTC),
+                limit(2, 0, 100, ASK, 0.01, 0.000002, GTC), partial, partial,
+                limit(4, 0, 200, BID, 0.01, 0.000002, FOK)));
+        try (Replica original = new Replica()) {
+            original.apply(log, 0, 3);
+            try (Replica restored = Replica.restoredFrom(original.snapshot())) {
+                for (int i = 3; i < log.size(); i++) {
+                    final List<byte[]> live = original.apply(log.get(i));
+                    final List<byte[]> replay = restored.apply(log.get(i));
+                    assertEquals(live.size(), replay.size());
+                    for (int k = 0; k < live.size(); k++) assertArrayEquals(live.get(k), replay.get(k));
+                    if (i == 3) {
+                        assertEquals(100, tradedQuantity(live));
+                        assertEquals(CANCELLED, outcome(live).status());
+                        assertEquals(17, outcome(live).reason());
+                    } else {
+                        assertEquals(i == 4 ? 0 : 200, tradedQuantity(live));
                     }
-                    assertArrayEquals(original.snapshot(), restored.snapshot());
                 }
+                assertArrayEquals(original.snapshot(), restored.snapshot());
             }
         }
     }
@@ -145,7 +141,7 @@ public class TifJournalRecordTest {
     @Test
     public void everyRowOfSection6() {
         final int A = DurableCommandOutcome.APPLIED, R = DurableCommandOutcome.REJECTED, I = DurableCommandOutcome.INVALID;
-        try (Run r = freshWith(TifFrames.config(false, 2, 0))) {
+        try (Run r = freshWith(TifFrames.config(2))) {
             long h = 1;
             // IOC, full fill (a consumed maker gets its FILLED after its trade).
             rest(r, h++, 100, ASK, 60_000, 1);
@@ -221,9 +217,9 @@ public class TifJournalRecordTest {
             assertRow("INVALID type", r, amendRaw(mh, 3, 300, leg3, BID, 58_001, 8, MARKET, GTC, fp(10)), List.of(), I, -1,
                     0, 0, 0L, false);
         }
-        // UPDATE, reduced leg that could not rest (direct, a level of 1 already full): the new
+        // UPDATE, reduced leg that could not rest (the oracle's book, a level of 1 already full): the new
         // leg's REJECTED terminal, then record 3 REJECTED oldCancelled 1.
-        try (Run r = freshWith(TifFrames.config(true, 100, 1))) {
+        try (Run r = oracleWith(TifFrames.config(100), 1)) {
             rest(r, 1, 100, BID, 58_000, 1);
             final long leg = rest(r, 2, 101, BID, 57_000, 10);
             assertEquals(FILLED, outcome(r.send(market(3, 0, 200, ASK, 4, 0, GTC))).status()); // 1 @58000, 3 of leg

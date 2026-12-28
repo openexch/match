@@ -37,7 +37,7 @@ public class ConfigStatusWriterTest {
                 new EngineConfigState.MarketDef[]{
                         new EngineConfigState.MarketDef(42, "ZZZ-USD", 1_000_000_000L, 2_000_000_000L, 1_000_000L),
                         new EngineConfigState.MarketDef(7, "AAA-USD", 500_000_000L, 1_500_000_000L, 500_000L)},
-                2, 50_000, 0x1234_5678_9ABC_DEF1L, 14);
+                2, 50_000, 0x1234_5678_9ABC_DEF1L, 15);
     }
 
     private static String withoutWrittenAt(final String json) {
@@ -52,7 +52,7 @@ public class ConfigStatusWriterTest {
                 + "\"genesisId\":\"1311768467463790321\",\"configVersion\":3,\"appliedAt\":1700000000000000,"
                 + "\"logPosition\":12345,\"writtenAt\":1765000000000000,\"impl\":\"array\",\"bookCapacity\":4096,"
                 + "\"maxMatchesPerOrder\":100,\"maxOrdersPerLevel\":0,\"behaviorVersion\":2,"
-                + "\"commandLedgerCapacity\":50000,\"maxWireVersion\":14,\"markets\":["
+                + "\"commandLedgerCapacity\":50000,\"maxWireVersion\":15,\"markets\":["
                 + "{\"marketId\":7,\"symbol\":\"AAA-USD\",\"tickSize\":500000,\"minPrice\":500000000,"
                 + "\"maxPrice\":1500000000},"
                 + "{\"marketId\":42,\"symbol\":\"ZZZ-USD\",\"tickSize\":1000000,\"minPrice\":1000000000,"

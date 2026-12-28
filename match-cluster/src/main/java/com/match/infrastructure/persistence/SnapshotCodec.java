@@ -2,12 +2,13 @@
 package com.match.infrastructure.persistence;
 
 import com.match.application.engine.Engine;
+import com.match.application.index.SteadyLongMap;
 import com.match.application.orderbook.MatchingEngine;
+import com.openexchange.cluster.LongWork;
 import com.openexchange.cluster.SnapshotLayouts;
 import org.agrona.DirectBuffer;
 import org.agrona.MutableDirectBuffer;
 import org.agrona.collections.Int2ObjectHashMap;
-import org.agrona.collections.Long2LongHashMap;
 
 import java.util.Arrays;
 
@@ -37,7 +38,7 @@ import java.util.Arrays;
  *     [configVersion : long]           // config is recorded (after the genesis). Before the genesis
  *     [impl : byte]                    // the payload ends after the omsMap section (then the time
  *     [bookCapacity : int]             // trailer), and the image must be virgin.
- *     [maxMatchesPerOrder : int]       // impl byte: 0=array, 1=direct (EngineImpl wire values).
+ *     [maxMatchesPerOrder : int]       // impl byte: 0=array (the EngineImpl wire value).
  *     [maxOrdersPerLevel : int]        // markets in ASCENDING marketId order (the normalized form).
  *     [numConfigMarkets : int]
  *     repeat numConfigMarkets:
@@ -115,6 +116,8 @@ public final class SnapshotCodec {
 
     /** Marker byte of the identity block. */
     static final byte IDENTITY_MARKER = 3;
+    /** The impl byte of the config block: the wire value of {@code EngineImpl.ARRAY}, the one book there is. */
+    private static final byte IMPL_ARRAY_BYTE = 0;
     /** The only identity block version. */
     static final int IDENTITY_BLOCK_VERSION = 1;
     /** Marker + version + 3 ints + 3 longs. */
@@ -154,6 +157,12 @@ public final class SnapshotCodec {
     static final int ENVELOPE_CRC_OFFSET = 16;
     /** Offset of the envelope version, the image's layout tag, inside the envelope header. */
     static final int ENVELOPE_VERSION_OFFSET = 8;
+
+    /**
+     * Image bytes of one resting order beside the ledger entry of its command: its book entry (4 longs) and its orderId
+     * pair (2 longs). For sizing a heap; nothing is encoded with it.
+     */
+    public static final int IMAGE_BYTES_PER_RESTING_ORDER = 32 + 16;
 
     /** One image layout: its writer and its reader. The envelope version is its tag. */
     public interface Layout {
@@ -320,11 +329,10 @@ public final class SnapshotCodec {
         // This is safe only because the engines are installed from the recorded config, in its normalized
         // (marketId-ascending) order, by the genesis and by a restore alike (Engine.installEngines), and
         // nothing is ever removed: the table layout is therefore the same on a node that replayed from the
-        // genesis and one that restored a snapshot. Make markets lazily created, dynamically listed, or
-        // removable and that stops holding — the snapshot bytes would start depending on the order markets
-        // were first traded, and comparing two nodes' snapshots would report divergence on books that agree.
-        // Sort by marketId here if that day comes. (The core had exactly this defect in its account/hold
-        // maps; see BalanceSnapshotCodec.)
+        // genesis and one that restored a snapshot. A listing keeps it so: its id is above every recorded one
+        // (EngineConfigState.listingRefusal), so the put order is still the config's. Make markets lazily
+        // created or removable and that stops holding: the bytes would depend on the history, and comparing two
+        // nodes' snapshots would report divergence on books that agree. Sort by marketId here if that day comes.
         final Int2ObjectHashMap<MatchingEngine>.KeyIterator keyIt = engines.keySet().iterator();
         while (keyIt.hasNext()) {
             final int marketId = keyIt.nextInt();
@@ -340,6 +348,7 @@ public final class SnapshotCodec {
                 dst.putLong(pos, value);
                 pos += 8;
             }
+            LongWork.serve();
 
             final long[] askOrders = matchingEngine.getAskOrders();
             dst.putInt(pos, askOrders.length / 4);
@@ -348,26 +357,20 @@ public final class SnapshotCodec {
                 dst.putLong(pos, value);
                 pos += 8;
             }
+            LongWork.serve();
         }
 
         // v9: the orderId -> omsOrderId correlation map (maker omsOrderId lookup on a fill).
-        // Long2LongHashMap iteration order is NOT deterministic across nodes that inserted in a
-        // different sequence, so writing it in native iteration order would fork snapshot bytes
-        // between replicas and break byte-determinism / cross-impl tests. Write it in ASCENDING
-        // orderId order: collect keys, Arrays.sort, emit (orderId, omsOrderId) pairs. The snapshot
-        // is not a hot path, so the sort cost is acceptable.
-        final Long2LongHashMap omsMap = engine.getOrderIdToOmsOrderId();
+        // The order of the map's rows depends on the node's history, so the pairs are written in ASCENDING
+        // orderId order, the same bytes on every replica. The snapshot is not a hot path, so the sort cost
+        // is acceptable.
+        final SteadyLongMap omsMap = engine.getOrderIdToOmsOrderId();
         final int omsMapCount = omsMap.size();
-        final long[] sortedOrderIds = new long[omsMapCount];
-        int k = 0;
-        final Long2LongHashMap.KeyIterator keyIter = omsMap.keySet().iterator();
-        while (keyIter.hasNext()) {
-            sortedOrderIds[k++] = keyIter.nextValue();
-        }
-        Arrays.sort(sortedOrderIds);
+        final long[] sortedOrderIds = omsMap.sortedKeys();
         dst.putInt(pos, omsMapCount);
         pos += 4;
         for (int i = 0; i < omsMapCount; i++) {
+            LongWork.step();
             final long orderId = sortedOrderIds[i];
             dst.putLong(pos, orderId);
             pos += 8;
@@ -388,8 +391,7 @@ public final class SnapshotCodec {
             pos += 1;
             dst.putLong(pos, config.configVersion);
             pos += 8;
-            dst.putByte(pos, (byte) (com.match.application.engine.EngineConfigState.IMPL_DIRECT
-                    .equals(config.impl) ? 1 : 0)); // EngineImpl wire values: 0=array, 1=direct
+            dst.putByte(pos, IMPL_ARRAY_BYTE);
             pos += 1;
             dst.putInt(pos, (int) config.bookCapacity);
             pos += 4;
@@ -440,7 +442,9 @@ public final class SnapshotCodec {
                 throw new IllegalStateException("[SNAPSHOT] behaviour " + config.behaviorVersion
                         + " engine without a ledger v2: refusing to write a snapshot");
             }
+            LongWork.serve();
             pos = ledger.write(dst, pos);
+            LongWork.serve();
         } else if (!engine.isVirgin()) {
             // Before the genesis nothing moves but the log time.
             throw new IllegalStateException("[SNAPSHOT] an engine without a recorded config holds state: refusing to"
@@ -597,6 +601,7 @@ public final class SnapshotCodec {
                 askOrders[i] = src.getLong(pos);
                 pos += 8;
             }
+            LongWork.serve();
             bookBids[m] = bidOrders;
             bookAsks[m] = askOrders;
         }
@@ -615,6 +620,7 @@ public final class SnapshotCodec {
         final long[] omsKeys = new long[omsMapCount];
         final long[] omsValues = new long[omsMapCount];
         for (int i = 0; i < omsMapCount; i++) {
+            LongWork.step();
             final long orderId = src.getLong(pos);
             pos += 8;
             final long omsOrderId = src.getLong(pos);
@@ -653,6 +659,10 @@ public final class SnapshotCodec {
         final long configVersion = src.getLong(pos);
         pos += 8;
         final byte implByte = src.getByte(pos);
+        if (implByte != IMPL_ARRAY_BYTE) {
+            throw new IllegalStateException("[SNAPSHOT] refused: the image records engine impl " + implByte
+                    + "; this build has the array book (0) only (nothing was installed)");
+        }
         pos += 1;
         final long bookCapacity = src.getInt(pos);
         pos += 4;
@@ -723,8 +733,7 @@ public final class SnapshotCodec {
 
         final com.match.application.engine.EngineConfigState config =
                 com.match.application.engine.EngineConfigState.of(configVersion,
-                        implByte == 1 ? com.match.application.engine.EngineConfigState.IMPL_DIRECT
-                                      : com.match.application.engine.EngineConfigState.IMPL_ARRAY,
+                        com.match.application.engine.EngineConfigState.IMPL_ARRAY,
                         bookCapacity, maxMatchesPerOrder, maxOrdersPerLevel, defs,
                         behaviorVersion, commandLedgerCapacity, genesisId, maxWireVersion);
         // A recorded config was validated at accept time, so an invalid one here means snapshot corruption: fail
@@ -750,6 +759,7 @@ public final class SnapshotCodec {
                         + (bookBids[m].length / 4 + bookAsks[m].length / 4) + " order(s) in the snapshot but is not"
                         + " in the recorded engineConfig (corrupt snapshot)");
             }
+            LongWork.serve();
             final int refused = me.restoreFromSnapshot(bookBids[m], bookAsks[m]);
             if (refused != 0) {
                 throw new IllegalStateException("[SNAPSHOT] R11: " + refused + " order(s) refused by the book of"
@@ -764,6 +774,7 @@ public final class SnapshotCodec {
         engine.setTradeIdGenerator(tradeIdGen);
         final com.match.application.engine.LegIndex legIndex = engine.legIndex();
         for (int i = 0; i < omsMapCount; i++) {
+            LongWork.step();
             legIndex.restore(omsKeys[i], omsValues[i]);
         }
         // The engines in the recorded config's normalized market order, as the original creation did.
@@ -922,6 +933,7 @@ public final class SnapshotCodec {
                     + " omsMap key(s): a resting leg without a key or a key without a leg (corrupt snapshot)");
         }
         for (final long orderId : omsKeys) {
+            LongWork.step();
             boolean rests = false;
             final Int2ObjectHashMap<MatchingEngine>.ValueIterator it = engines.values().iterator();
             while (it.hasNext() && !rests) {

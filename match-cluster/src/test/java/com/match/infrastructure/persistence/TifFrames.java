@@ -38,10 +38,9 @@ final class TifFrames {
     static final int NEW = 0, PARTIALLY_FILLED = 1, FILLED = 2, CANCELLED = 3, REJECTED = 4;
     static final int BID = 0, ASK = 1;
 
-    /** A behaviour-2 FRESH on market 1 with an explicit impl, match cap and direct level size. */
-    static byte[] config(boolean direct, int cap, int maxOrdersPerLevel) {
-        return engineConfigWith(1, 2, G, 14, 1_000_000, direct, direct ? 0 : 4_096, cap,
-                direct ? maxOrdersPerLevel : 0, 1);
+    /** A behaviour-2 FRESH on market 1 with an explicit match cap. */
+    static byte[] config(int cap) {
+        return engineConfigWith(1, 2, G, 15, 1_000_000, false, 4_096, cap, 0, 1);
     }
 
     static byte[] limit(long h, long attempt, long user, int side, double price, double qty, int tif) {

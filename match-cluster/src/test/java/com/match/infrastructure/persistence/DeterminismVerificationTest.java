@@ -37,7 +37,7 @@ import static org.junit.Assert.*;
  * <ol>
  *   <li>A SINK-LESS replica on the full parity log (CONFLICT, suppressed duplicate, INVALID,
  *       BUMP) ends with the journaled replica's snapshot bytes; JournalDarkNodeParityTest covers
- *       DARK and RINGLESS only.</li>
+ *       DARK and VIEWLESS only.</li>
  *   <li>A sink-less replica's snapshot, restored into a journaled replica, re-journals the rest of
  *       the log byte for byte at every cut (replay after restore from a sink-less member).</li>
  *   <li>Equal retries of a recorded REJECTED (result 1) and NOT_OWNER (result 5) outcome are
@@ -102,7 +102,7 @@ public class DeterminismVerificationTest {
     @Test
     public void equalRetriesOfRecordedRejectedAndNotOwnerAreSuppressed() {
         try (Replica r = new Replica()) {
-            r.apply(new Entry(engineConfig(1, 2, G, 14, 50_000), 64L, 1_000L));
+            r.apply(new Entry(engineConfig(1, 2, G, 15, 50_000), 64L, 1_000L));
             // REJECTED (result 1): price below the market minimum, a terminal plus the outcome.
             final byte[] rejected = durableCreate(1, 100, 9001, 0, 40_000, 1);
             List<byte[]> f = r.apply(new Entry(rejected, 192L, 1_001L));
@@ -152,14 +152,9 @@ public class DeterminismVerificationTest {
                 FixedPoint.fromDouble(1.0))};
     }
 
-    /** DIRECT, 2 orders per level (LEVEL_FULL), match cap 3 (MATCH_LIMIT). */
-    private static EngineConfigState direct() {
-        return EngineConfigState.of(1, EngineConfigState.IMPL_DIRECT, 0, 3, 2, narrowMarket(), 2, 50_000, G, 14);
-    }
-
     /** ARRAY, book capacity 6 (BOOK_FULL), match cap 3. */
     private static EngineConfigState array() {
-        return EngineConfigState.of(1, EngineConfigState.IMPL_ARRAY, 6, 3, 0, narrowMarket(), 2, 50_000, G, 14);
+        return EngineConfigState.of(1, EngineConfigState.IMPL_ARRAY, 6, 3, 0, narrowMarket(), 2, 50_000, G, 15);
     }
 
     private static long hostilePrice(Random rnd) {
@@ -202,13 +197,10 @@ public class DeterminismVerificationTest {
     private record Leg(long orderId, long userId, long omsOrderId, int side) { }
 
     /**
-     * @param restoreMidRun also restore a replica from the SINK-LESS member's snapshot at a random cut
-     *                      and require it to re-journal the rest byte for byte. Off for the DIRECT
-     *                      book: its snapshot export drops the last order of a full level
-     *                      (pre-existing, DirectBookFullLevelSnapshotVerifierTest), which a restore
-     *                      on that book exposes independently of journalSeq allocation.
+     * Also restores a replica from the SINK-LESS member's snapshot at a random cut and requires it to re-journal the
+     * rest byte for byte.
      */
-    private static int fuzz(EngineConfigState config, long seed, boolean restoreMidRun) {
+    private static int fuzz(EngineConfigState config, long seed) {
         final Random rnd = new Random(seed);
         final int n = 2_500;
         final int cut = 700 + rnd.nextInt(1_100);
@@ -279,7 +271,7 @@ public class DeterminismVerificationTest {
                     final Entry e = new Entry(frame, position, 1_000L + i);
                     final List<byte[]> f = on.apply(e);
                     assertTrue("sink-less journals nothing", sinkless.apply(e).isEmpty());
-                    if (restoreMidRun && i == cut) {
+                    if (i == cut) {
                         restored = Replica.restoredFrom(sinkless.snapshot());
                     } else if (restored != null) {
                         assertFramesEqual("restored replica, entry " + i, f, restored.apply(e));
@@ -319,9 +311,7 @@ public class DeterminismVerificationTest {
                 assertEquals(on.h.engine.getTradeIdGenerator(), sinkless.h.engine.getTradeIdGenerator());
                 assertEquals(on.h.engine.suppressedDuplicateCount(), sinkless.h.engine.suppressedDuplicateCount());
                 assertArrayEquals("sink-less snapshot", on.snapshot(), sinkless.snapshot());
-                if (restoreMidRun) {
-                    assertArrayEquals("restored snapshot", on.snapshot(), restored.snapshot());
-                }
+                assertArrayEquals("restored snapshot", on.snapshot(), restored.snapshot());
                 // Non-vacuous: trades, suppressions, conflicts, several reject reasons.
                 assertTrue("trades", on.h.engine.getTradeIdGenerator() > 50);
                 assertTrue("suppressed duplicates", on.h.engine.suppressedDuplicateCount() > 20);
@@ -348,19 +338,10 @@ public class DeterminismVerificationTest {
     }
 
     @Test
-    public void hostileFramesNeverReachTheRejectReasonGuardOnADirectBook() {
-        int applied = 0;
-        for (long seed = 1; seed <= 4; seed++) {
-            applied += fuzz(direct(), seed, false);
-        }
-        assertTrue("applied cancels/replaces over four seeds " + applied, applied > 40);
-    }
-
-    @Test
-    public void hostileFramesNeverReachTheRejectReasonGuardOnAnArrayBook() {
+    public void hostileFramesNeverReachTheRejectReasonGuard() {
         int applied = 0;
         for (long seed = 11; seed <= 14; seed++) {
-            applied += fuzz(array(), seed, true);
+            applied += fuzz(array(), seed);
         }
         assertTrue("applied cancels/replaces over four seeds " + applied, applied > 40);
     }

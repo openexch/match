@@ -79,7 +79,7 @@ public final class ArchiveAuthority {
      * Replay and catalog reads, plus the session's own housekeeping (the archive id on connect, keep-alive). No
      * {@code StopReplay}: it names any replay session id, so a reader could stop another reader's replay. A reader's
      * replay ends when its subscription closes (the replay's image goes away) or at the bounded replay's limit;
-     * Aeron's replication and the cluster backup send {@code StopReplay} fire-and-forget on close, and its refusal
+     * Aeron's replication and its ClusterBackup send {@code StopReplay} fire-and-forget on close, and its refusal
      * changes nothing for them.
      */
     public static final int[] READ_ACTIONS = {
@@ -100,7 +100,7 @@ public final class ArchiveAuthority {
 
     /** The class a remote reader of the settlement journal archive presents (ct-bridge, oe-marketdata). */
     public static final ClusterSessionClass JOURNAL_READER = ClusterSessionClass.GATEWAY;
-    /** The class a remote reader of a member's cluster archive presents (a peer member, the backup agent). */
+    /** The class a remote reader of a member's cluster archive presents (a peer member, the bundle capture). */
     public static final ClusterSessionClass MEMBER_ARCHIVE_READER = ClusterSessionClass.REPLICA;
 
     /** Pending owner sessions kept at most (oldest dropped: that session is rejected when it connects). */

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package com.match.application.engine;
 
-import org.agrona.collections.Long2LongHashMap;
+import com.match.application.index.SteadyLongMap;
 
 /**
  * The one owner of the {@code orderId -> omsOrderId} correlation map and of
@@ -13,33 +13,35 @@ import org.agrona.collections.Long2LongHashMap;
  * the resting legs (an invariant), so {@link #count} is the {@code LEG_LIVE} input of an
  * {@code ORDER} release.</p>
  *
- * <p>Single-threaded (service thread). Allocation-free after warm-up: both maps are agrona primitive
- * maps whose removal compacts the chain in place; only a resize allocates.</p>
+ * <p>Single-threaded (service thread). Both maps hold at most one entry per order that rests on any book, plus the
+ * order being placed, so at most {@code commandLedgerCapacity} and one. That can be recorded as high as 2^31 - 1, so
+ * they are not sized for it: they grow in small steps ({@link SteadyLongMap}) and allocate nothing below the largest
+ * size they had.</p>
  */
 public final class LegIndex {
 
     /** The missing value of the correlation map (as before). */
     public static final long MISSING = -1L;
 
-    private final Long2LongHashMap orderIdToOmsOrderId = new Long2LongHashMap(MISSING);
+    private final SteadyLongMap orderIdToOmsOrderId = new SteadyLongMap(MISSING);
     // omsOrderId -> number of keys mapping to it. 0 is the missing value: a count is removed when it
     // reaches 0, never stored as 0.
-    private final Long2LongHashMap legCount = new Long2LongHashMap(0L);
+    private final SteadyLongMap legCount = new SteadyLongMap(0L);
 
     /** Map {@code orderId} to {@code omsOrderId}, replacing (and un-counting) a previous mapping. */
     public void put(long orderId, long omsOrderId) {
         final long previous = orderIdToOmsOrderId.put(orderId, omsOrderId);
         if (previous != MISSING) {
-            decrement(previous);
+            legCount.decrement(previous, 1);
         }
-        legCount.put(omsOrderId, legCount.get(omsOrderId) + 1);
+        legCount.increment(omsOrderId, 1);
     }
 
     /** Remove {@code orderId}; returns its omsOrderId or {@link #MISSING}. */
     public long remove(long orderId) {
         final long previous = orderIdToOmsOrderId.remove(orderId);
         if (previous != MISSING) {
-            decrement(previous);
+            legCount.decrement(previous, 1);
         }
         return previous;
     }
@@ -76,16 +78,7 @@ public final class LegIndex {
     }
 
     /** Read view for the snapshot serializer and diagnostics. Never mutate it. */
-    public Long2LongHashMap view() {
+    public SteadyLongMap view() {
         return orderIdToOmsOrderId;
-    }
-
-    private void decrement(long omsOrderId) {
-        final long n = legCount.get(omsOrderId) - 1;
-        if (n <= 0) {
-            legCount.remove(omsOrderId);
-        } else {
-            legCount.put(omsOrderId, n);
-        }
     }
 }

@@ -31,14 +31,16 @@ public final class TestEngines {
     private TestEngines() {
     }
 
-    /** Engines for every compiled market, implementation from {@code match.engine.impl} (default array). */
+    /** An engine with every compiled market. */
     public static Engine withCompiledMarkets() {
-        return withCompiledMarkets(resolvedImpl());
+        return withGenesis(compiledConfig());
     }
 
-    /** Engines for every compiled market with an explicit implementation ("array" | "direct"). */
+    /** "array", or "direct": the same engine with the books of the oracle ({@code OracleBooks}, 64 orders a level). */
     public static Engine withCompiledMarkets(final String impl) {
-        return withGenesis(compiledConfig(impl));
+        final Engine engine = withCompiledMarkets();
+        return "direct".equals(impl) ? com.match.application.orderbook.OracleBooks.install(engine,
+                com.match.application.orderbook.DirectIndexOrderBook.DEFAULT_MAX_ORDERS_PER_LEVEL) : engine;
     }
 
     /** A fresh engine past the genesis {@code config} (FRESH through the state machine). */
@@ -63,23 +65,18 @@ public final class TestEngines {
 
     /**
      * The behaviour-2 genesis config over the compiled market table with the values an engine had when it was
-     * built from that table: array = capacity {@code match.engine.book.capacity} (default 131072) and the
-     * compiled match cap; direct = the compiled match cap and 64 orders per level.
+     * built from that table: capacity {@code match.engine.book.capacity} (default 131072) and the compiled
+     * match cap.
      */
-    public static EngineConfigState compiledConfig(final String impl) {
-        final boolean direct = EngineConfigState.IMPL_DIRECT.equals(impl);
+    private static EngineConfigState compiledConfig() {
         final MarketConfig[] all = MarketConfig.ALL_MARKETS;
         final EngineConfigState.MarketDef[] defs = new EngineConfigState.MarketDef[all.length];
         for (int i = 0; i < all.length; i++) {
             defs[i] = new EngineConfigState.MarketDef(all[i].marketId, all[i].symbol, all[i].basePrice,
                     all[i].maxPrice, all[i].tickSize);
         }
-        return EngineConfigState.of(1, direct ? EngineConfigState.IMPL_DIRECT : EngineConfigState.IMPL_ARRAY,
-                direct ? 0 : resolveBookCapacity(),
-                direct ? com.match.application.orderbook.DirectMatchingEngine.MAX_MATCHES_PER_ORDER
-                        : com.match.application.orderbook.ArrayMatchingEngine.MAX_MATCHES_PER_ORDER,
-                direct ? com.match.application.orderbook.DirectIndexOrderBook.DEFAULT_MAX_ORDERS_PER_LEVEL : 0,
-                defs, 2, LEDGER_CAPACITY, GENESIS_ID, BehaviorVersions.PRODUCTION.maxOrderWire());
+        return EngineConfigState.of(1, EngineConfigState.IMPL_ARRAY, resolveBookCapacity(),
+                com.match.application.orderbook.ArrayMatchingEngine.MAX_MATCHES_PER_ORDER, 0, defs, 2, LEDGER_CAPACITY, GENESIS_ID, BehaviorVersions.PRODUCTION.maxOrderWire());
     }
 
     /**
@@ -91,15 +88,6 @@ public final class TestEngines {
                                            final EngineConfigState.MarketDef[] markets) {
         return EngineConfigState.of(configVersion, impl, bookCapacity, maxMatchesPerOrder, maxOrdersPerLevel,
                 markets, 2, LEDGER_CAPACITY, GENESIS_ID, BehaviorVersions.PRODUCTION.maxOrderWire());
-    }
-
-    /** The implementation flag: {@code -Dmatch.engine.impl}, then {@code MATCH_ENGINE_IMPL}, default "array". */
-    public static String resolvedImpl() {
-        String p = System.getProperty("match.engine.impl");
-        if (p == null || p.isEmpty()) {
-            p = System.getenv("MATCH_ENGINE_IMPL");
-        }
-        return (p == null || p.isEmpty()) ? "array" : p.toLowerCase();
     }
 
     private static int resolveBookCapacity() {

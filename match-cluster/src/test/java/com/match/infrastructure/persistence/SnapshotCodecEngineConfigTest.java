@@ -4,8 +4,6 @@ package com.match.infrastructure.persistence;
 import com.match.application.engine.Engine;
 import com.match.application.engine.EngineConfigState;
 import com.match.application.orderbook.ArrayMatchingEngine;
-import com.match.application.orderbook.DirectIndexOrderBook;
-import com.match.application.orderbook.DirectMatchingEngine;
 import com.match.application.engine.MarketConfig;
 import org.agrona.ExpandableArrayBuffer;
 import org.junit.Test;
@@ -76,22 +74,41 @@ public class SnapshotCodecEngineConfigTest {
                 bytes(b1, l1), bytes(b3, l3));
     }
 
-    /** Direct-impl config round-trips too (impl byte 1 + per-level cap). */
+    /** Impl byte 0 is the array book. 1 was a second book; like every other value it refuses the image, whole. */
     @Test
-    public void directImplConfigRoundTrips() {
+    public void anImageWithAnotherImplIsRefusedAndInstallsNothing() {
         Engine orig = com.match.application.engine.TestEngines.withGenesis(
-                com.match.application.engine.TestEngines.config(2L, EngineConfigState.IMPL_DIRECT, 0, 100, 8,
+                com.match.application.engine.TestEngines.config(2L, EngineConfigState.IMPL_ARRAY, 4096, 100, 0,
                 new EngineConfigState.MarketDef[]{
                         new EngineConfigState.MarketDef(7, "AAA-USD", 500_000_000L, 1_500_000_000L, 500_000L)}));
-
         ExpandableArrayBuffer b = new ExpandableArrayBuffer();
-        orig.setTradeIdGenerator(1L); int len = SnapshotCodec.serialize(orig, java.util.concurrent.TimeUnit.MICROSECONDS, b);
-
-        Engine restored = Engine.deferredUntilConfig();
-        SnapshotCodec.Decoded decoded = SnapshotCodec.deserialize(b, 0, len, restored);
-        assertTrue(decoded.engineConfigPresent);
-        assertTrue(restored.getEngine(7) instanceof DirectMatchingEngine);
-        assertTrue(restored.getEngineConfig().equalsConfig(orig.getEngineConfig()));
+        int len = SnapshotCodec.serialize(orig, java.util.concurrent.TimeUnit.MICROSECONDS, b);
+        final byte[] image = bytes(b, len);
+        final byte[] block = new byte[13]; // configVersion 2, impl 0, bookCapacity 4096 (native order, as written)
+        final org.agrona.concurrent.UnsafeBuffer w = new org.agrona.concurrent.UnsafeBuffer(block);
+        w.putLong(0, 2L);
+        w.putInt(9, 4096);
+        int impl = -1;
+        for (int i = 0; i + block.length <= image.length; i++) {
+            if (java.util.Arrays.equals(image, i, i + block.length, block, 0, block.length)) {
+                assertEquals("one config block", -1, impl);
+                impl = i + 8;
+            }
+        }
+        assertTrue("the config block", impl > 0);
+        assertEquals("the control: byte 0 restores", 0, SnapshotCodec.deserialize(
+                new org.agrona.concurrent.UnsafeBuffer(image), 0, len, Engine.deferredUntilConfig()).rejectedOrders);
+        for (final byte other : new byte[]{1, 7, -1}) {
+            image[impl] = other;
+            final java.util.zip.CRC32C crc = new java.util.zip.CRC32C();
+            crc.update(image, SnapshotCodec.ENVELOPE_HEADER_LENGTH, len - SnapshotCodec.ENVELOPE_HEADER_LENGTH);
+            new org.agrona.concurrent.UnsafeBuffer(image).putInt(SnapshotCodec.ENVELOPE_CRC_OFFSET, (int) crc.getValue());
+            final Engine engine = Engine.deferredUntilConfig();
+            final IllegalStateException e = org.junit.Assert.assertThrows(IllegalStateException.class, () ->
+                    SnapshotCodec.deserialize(new org.agrona.concurrent.UnsafeBuffer(image), 0, len, engine));
+            assertTrue(e.getMessage(), e.getMessage().contains("records engine impl " + other));
+            assertTrue("nothing installed", engine.isVirgin());
+        }
     }
 
     /**
@@ -162,8 +179,6 @@ public class SnapshotCodecEngineConfigTest {
     /** The compiled caps the test-factory engines record at their genesis. */
     @Test
     public void compiledCapsAreTheDocumentedDefaults() {
-        assertEquals(64, DirectIndexOrderBook.DEFAULT_MAX_ORDERS_PER_LEVEL);
         assertEquals(10_000, ArrayMatchingEngine.MAX_MATCHES_PER_ORDER);
-        assertEquals(10_000, DirectMatchingEngine.MAX_MATCHES_PER_ORDER);
     }
 }

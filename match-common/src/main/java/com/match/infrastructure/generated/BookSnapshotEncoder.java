@@ -13,7 +13,7 @@ public final class BookSnapshotEncoder
     public static final int BLOCK_LENGTH = 44;
     public static final int TEMPLATE_ID = 22;
     public static final int SCHEMA_ID = 1;
-    public static final int SCHEMA_VERSION = 14;
+    public static final int SCHEMA_VERSION = 15;
     public static final String SEMANTIC_VERSION = "5.5";
     public static final java.nio.ByteOrder BYTE_ORDER = java.nio.ByteOrder.LITTLE_ENDIAN;
 
@@ -97,6 +97,110 @@ public final class BookSnapshotEncoder
         this.limit = limit;
     }
 
+    public static int leadershipTermIdId()
+    {
+        return 7;
+    }
+
+    public static int leadershipTermIdSinceVersion()
+    {
+        return 0;
+    }
+
+    public static int leadershipTermIdEncodingOffset()
+    {
+        return 0;
+    }
+
+    public static int leadershipTermIdEncodingLength()
+    {
+        return 8;
+    }
+
+    public static String leadershipTermIdMetaAttribute(final MetaAttribute metaAttribute)
+    {
+        if (MetaAttribute.PRESENCE == metaAttribute)
+        {
+            return "required";
+        }
+
+        return "";
+    }
+
+    public static long leadershipTermIdNullValue()
+    {
+        return -9223372036854775808L;
+    }
+
+    public static long leadershipTermIdMinValue()
+    {
+        return -9223372036854775807L;
+    }
+
+    public static long leadershipTermIdMaxValue()
+    {
+        return 9223372036854775807L;
+    }
+
+    public BookSnapshotEncoder leadershipTermId(final long value)
+    {
+        buffer.putLong(offset + 0, value, BYTE_ORDER);
+        return this;
+    }
+
+
+    public static int meEpochId()
+    {
+        return 8;
+    }
+
+    public static int meEpochSinceVersion()
+    {
+        return 0;
+    }
+
+    public static int meEpochEncodingOffset()
+    {
+        return 8;
+    }
+
+    public static int meEpochEncodingLength()
+    {
+        return 8;
+    }
+
+    public static String meEpochMetaAttribute(final MetaAttribute metaAttribute)
+    {
+        if (MetaAttribute.PRESENCE == metaAttribute)
+        {
+            return "required";
+        }
+
+        return "";
+    }
+
+    public static long meEpochNullValue()
+    {
+        return -9223372036854775808L;
+    }
+
+    public static long meEpochMinValue()
+    {
+        return -9223372036854775807L;
+    }
+
+    public static long meEpochMaxValue()
+    {
+        return 9223372036854775807L;
+    }
+
+    public BookSnapshotEncoder meEpoch(final long value)
+    {
+        buffer.putLong(offset + 8, value, BYTE_ORDER);
+        return this;
+    }
+
+
     public static int marketIdId()
     {
         return 1;
@@ -109,7 +213,7 @@ public final class BookSnapshotEncoder
 
     public static int marketIdEncodingOffset()
     {
-        return 0;
+        return 16;
     }
 
     public static int marketIdEncodingLength()
@@ -144,7 +248,7 @@ public final class BookSnapshotEncoder
 
     public BookSnapshotEncoder marketId(final int value)
     {
-        buffer.putInt(offset + 0, value, BYTE_ORDER);
+        buffer.putInt(offset + 16, value, BYTE_ORDER);
         return this;
     }
 
@@ -161,7 +265,7 @@ public final class BookSnapshotEncoder
 
     public static int sentAtUsEncodingOffset()
     {
-        return 4;
+        return 20;
     }
 
     public static int sentAtUsEncodingLength()
@@ -196,110 +300,6 @@ public final class BookSnapshotEncoder
 
     public BookSnapshotEncoder sentAtUs(final long value)
     {
-        buffer.putLong(offset + 4, value, BYTE_ORDER);
-        return this;
-    }
-
-
-    public static int bidVersionId()
-    {
-        return 3;
-    }
-
-    public static int bidVersionSinceVersion()
-    {
-        return 0;
-    }
-
-    public static int bidVersionEncodingOffset()
-    {
-        return 12;
-    }
-
-    public static int bidVersionEncodingLength()
-    {
-        return 8;
-    }
-
-    public static String bidVersionMetaAttribute(final MetaAttribute metaAttribute)
-    {
-        if (MetaAttribute.PRESENCE == metaAttribute)
-        {
-            return "required";
-        }
-
-        return "";
-    }
-
-    public static long bidVersionNullValue()
-    {
-        return -9223372036854775808L;
-    }
-
-    public static long bidVersionMinValue()
-    {
-        return -9223372036854775807L;
-    }
-
-    public static long bidVersionMaxValue()
-    {
-        return 9223372036854775807L;
-    }
-
-    public BookSnapshotEncoder bidVersion(final long value)
-    {
-        buffer.putLong(offset + 12, value, BYTE_ORDER);
-        return this;
-    }
-
-
-    public static int askVersionId()
-    {
-        return 4;
-    }
-
-    public static int askVersionSinceVersion()
-    {
-        return 0;
-    }
-
-    public static int askVersionEncodingOffset()
-    {
-        return 20;
-    }
-
-    public static int askVersionEncodingLength()
-    {
-        return 8;
-    }
-
-    public static String askVersionMetaAttribute(final MetaAttribute metaAttribute)
-    {
-        if (MetaAttribute.PRESENCE == metaAttribute)
-        {
-            return "required";
-        }
-
-        return "";
-    }
-
-    public static long askVersionNullValue()
-    {
-        return -9223372036854775808L;
-    }
-
-    public static long askVersionMinValue()
-    {
-        return -9223372036854775807L;
-    }
-
-    public static long askVersionMaxValue()
-    {
-        return 9223372036854775807L;
-    }
-
-    public BookSnapshotEncoder askVersion(final long value)
-    {
         buffer.putLong(offset + 20, value, BYTE_ORDER);
         return this;
     }
@@ -312,7 +312,7 @@ public final class BookSnapshotEncoder
 
     public static int bookVersionSinceVersion()
     {
-        return 4;
+        return 0;
     }
 
     public static int bookVersionEncodingOffset()
@@ -364,7 +364,7 @@ public final class BookSnapshotEncoder
 
     public static int clusterTimeUsSinceVersion()
     {
-        return 13;
+        return 0;
     }
 
     public static int clusterTimeUsEncodingOffset()

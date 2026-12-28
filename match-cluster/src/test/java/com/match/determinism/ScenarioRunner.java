@@ -47,7 +47,7 @@ public final class ScenarioRunner {
     private final RecordingEventSink sink = new RecordingEventSink();
     private final LogicalClock clock;
     private int market = Engine.MARKET_BTC_USD;
-    // Matching implementation to use; null = the flag-resolved default (production behavior).
+    // "direct" runs the books of the test oracle; null or "array" the engine's own.
     private final String impl;
     // True after GENESIS (the engine is past its genesis at behaviour 2).
     private boolean genesis;
@@ -60,11 +60,6 @@ public final class ScenarioRunner {
         engine.setEventPublisher(sink);
     }
 
-    /** The impl the runner builds: explicit, else the flag-resolved one. */
-    private String resolvedImpl() {
-        return impl != null ? impl : com.match.application.engine.TestEngines.resolvedImpl();
-    }
-
     /** FRESH at behaviour 2 with the five compiled markets' geometry. */
     private void genesis(Map<String, String> kv) {
         if (lines != 1) {
@@ -72,7 +67,6 @@ public final class ScenarioRunner {
         }
         final long behaviour = reqLong(kv, "behaviour");
         final long cap = Long.parseLong(kv.getOrDefault("cap", "10000"));
-        final boolean direct = "direct".equals(resolvedImpl());
         final com.match.application.engine.MarketConfig[] all = com.match.application.engine.MarketConfig.ALL_MARKETS;
         final com.match.application.engine.EngineConfigState.MarketDef[] defs =
                 new com.match.application.engine.EngineConfigState.MarketDef[all.length];
@@ -81,10 +75,8 @@ public final class ScenarioRunner {
                     all[i].basePrice, all[i].maxPrice, all[i].tickSize);
         }
         final com.match.application.engine.EngineConfigState config = com.match.application.engine.EngineConfigState.of(
-                1, direct ? com.match.application.engine.EngineConfigState.IMPL_DIRECT
-                        : com.match.application.engine.EngineConfigState.IMPL_ARRAY,
-                direct ? 0 : 4096, cap, direct ? 64 : 0, defs, behaviour, 100_000,
-                0x1234_5678_9ABC_DEF1L, 14);
+                1, com.match.application.engine.EngineConfigState.IMPL_ARRAY, 4096, cap, 0, defs, behaviour, 100_000,
+                0x1234_5678_9ABC_DEF1L, 15);
         genesis = true;
         sink.recordOutcomes();
         engine = Engine.deferredUntilConfig();
@@ -95,6 +87,9 @@ public final class ScenarioRunner {
         final var d = sm.onEngineConfig(config);
         if (d != com.match.application.engine.EngineConfigStateMachine.Decision.FRESH) {
             throw new IllegalArgumentException("GENESIS: expected FRESH, got " + d);
+        }
+        if ("direct".equals(impl)) {
+            com.match.application.orderbook.OracleBooks.install(engine, 64);
         }
     }
 
@@ -131,7 +126,7 @@ public final class ScenarioRunner {
         engine.acceptDurableV2(intent, before, logTime());
     }
 
-    /** Run a scenario file and return its canonical rendered output (flag-resolved impl). */
+    /** Run a scenario file and return its canonical rendered output (the engine's own books). */
     public static String run(Path scenarioFile) throws IOException {
         return run(scenarioFile, null);
     }
@@ -141,7 +136,7 @@ public final class ScenarioRunner {
         return runLines(Files.readAllLines(scenarioFile, StandardCharsets.UTF_8), impl);
     }
 
-    /** Run a scenario given as raw lines and return its canonical rendered output (flag-resolved impl). */
+    /** Run a scenario given as raw lines and return its canonical rendered output (the engine's own books). */
     public static String runLines(List<String> lines) {
         return runLines(lines, null);
     }

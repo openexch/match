@@ -2,8 +2,6 @@
 package com.match.application.engine;
 
 import com.match.application.orderbook.ArrayMatchingEngine;
-import com.match.application.orderbook.DirectIndexOrderBook;
-import com.match.application.orderbook.DirectMatchingEngine;
 import com.match.application.orderbook.MatchingEngine;
 import org.junit.Test;
 
@@ -68,18 +66,20 @@ public class EngineConfigStateMachineTest {
         assertEquals(0, f.sm.duplicateCount());
     }
 
+    /** "direct" was a second book. A config that names it, or any other impl, creates nothing. */
     @Test
-    public void freshAcceptDirectImplCreatesDirectEngines() {
-        Fixture f = new Fixture(Engine.deferredUntilConfig());
-        EngineConfigState direct = com.match.application.engine.TestEngines.config(1L, EngineConfigState.IMPL_DIRECT, 0, 100, 8,
-                new EngineConfigState.MarketDef[]{
-                        new EngineConfigState.MarketDef(7, "AAA-USD", 500_000_000L, 1_500_000_000L, 500_000L),
-                });
-
-        f.sm.onEngineConfig(direct);
-
-        assertEquals(1, f.sm.acceptedCount());
-        assertTrue("direct impl requested", f.engine.getEngine(7) instanceof DirectMatchingEngine);
+    public void anotherImplIsRefusedAndCreatesNothing() {
+        for (final String impl : new String[]{"direct", "", null}) {
+            Fixture f = new Fixture(Engine.deferredUntilConfig());
+            f.sm.onEngineConfig(com.match.application.engine.TestEngines.config(1L, impl, 4096, 100, 0,
+                    new EngineConfigState.MarketDef[]{
+                            new EngineConfigState.MarketDef(7, "AAA-USD", 500_000_000L, 1_500_000_000L, 500_000L),
+                    }));
+            assertEquals(impl, 0, f.sm.acceptedCount());
+            assertEquals(impl, 1, f.sm.rejectCount());
+            assertTrue(impl, f.engine.isVirgin());
+            assertNull(impl, f.engine.getEngineConfig());
+        }
     }
 
     // ---- duplicate: idempotent no-op ACK ----

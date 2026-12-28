@@ -1,24 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 package com.match.application.orderbook;
 
-import org.agrona.collections.Long2LongHashMap;
+import com.match.application.index.KeyHash;
+import com.match.application.index.SteadyIndex;
 
 /**
  * Array-backed, pooled, geometry-free order book for one side (bid or ask).
  *
- * <p>Replaces the preallocated {@link DirectIndexOrderBook}'s fixed price→index geometry
- * (and its 64-orders-per-level cap and memory-∝-price-range footprint) with:
+ * <p>Nothing depends on the width of the price range:
  * <ul>
  *   <li><b>Price levels</b> = an AA balanced BST stored in parallel primitive arrays,
  *       node ids drawn from a free-list. Keyed by the actual price;{@code ascending} only flips which
  *       end is "best" and which direction the taker sweep walks.</li>
  *   <li><b>Orders</b> = a single shared slot pool; each price level owns an intrusive
  *       <b>doubly-linked FIFO</b> through that pool, so per-level depth is bounded only by
- *       the pool (no 64-cap) and memory scales with resting orders, not price range.</li>
+ *       the pool and memory scales with resting orders, not price range.</li>
  * </ul>
  *
  * <p><b>Zero hot-path allocation, zero GC references</b> — all state is primitive arrays
- * (the order-id index map is Agrona's open-addressed {@link Long2LongHashMap}).
+ * (the order-id index too: {@link SteadyIndex}, sized for {@code capacity}, so it never grows).
  *
  * <p><b>Why orders reference their level by price, not by node id:</b> AA deletion rebalances
  * by copying a successor/predecessor's level payload into the deleted node's slot (node
@@ -31,8 +31,8 @@ import org.agrona.collections.Long2LongHashMap;
  * the intended trade for unbounded, dynamic, memory-proportional levels.
  *
  * <p><b>Threading:</b> single-writer (cluster/matching thread). {@code version} is volatile
- * for cross-thread change detection; structural reads by other threads must go through the
- * matching engine's published snapshot, not this book directly.
+ * for cross-thread change detection; structural reads belong to the matching thread too:
+ * other threads get a copy of the top (MatchingEngine.top).
  */
 public final class ArrayOrderBook {
 
@@ -53,9 +53,9 @@ public final class ArrayOrderBook {
     private final int[]  sFree;      // free-slot stack
     private int sFreeTop;            // number of free slots (all free initially)
 
-    // orderId -> slot, O(1) cancel/reduce lookup. missing = -1.
-    private static final long NO_SLOT = -1L;
-    private final Long2LongHashMap orderLocations;
+    // orderId -> slot, O(1) cancel/reduce lookup; the row of an order is slot + 1. An order id rests once.
+    private static final int NO_SLOT = -1;
+    private final SteadyIndex orderLocations;
 
     // ---- Price-level node pool (AA tree). Node ids: 1..capacity (0 = NIL). ----
     private final long[] nPrice;     // level price (BST key)
@@ -112,10 +112,20 @@ public final class ArrayOrderBook {
         this.nCount = new int[capacity + 1];
         this.nFree = new int[capacity];
 
-        this.orderLocations = new Long2LongHashMap(NO_SLOT);
+        this.orderLocations = new SteadyIndex(capacity);
 
         initPools();
         preTouch();
+    }
+
+    /**
+     * Heap bytes the constructor allocates for one side: 92 per unit of capacity, and the order-id index (16 to 24). The
+     * array headers and the index's page directories are not in it. An array added above belongs here too.
+     */
+    public static long heapBytes(final int capacity) {
+        final long slot = 4 * Long.BYTES + 3 * Integer.BYTES; // sOrderId, sUserId, sQty, sPrice; sNext, sPrev, sFree
+        final long node = 2 * Long.BYTES + 8 * Integer.BYTES; // nPrice, nTotalQty; the eight int arrays
+        return capacity * (slot + node) + SteadyIndex.heapBytes(capacity);
     }
 
     private void initPools() {
@@ -202,37 +212,31 @@ public final class ArrayOrderBook {
         nCount[node]++;
         addToTotal(node, quantity);
 
-        orderLocations.put(orderId, slot);
+        orderLocations.insert(slot + 1, KeyHash.hash(orderId));
         version++;
         return OrderRejectReason.NONE;
     }
 
-    /**
-     * Cancel a resting order by id. O(log n) to resolve the level + O(1) unlink.
-     *
-     * @return true if the order was present and removed
-     */
-    /**
-     * The owner of a resting order, or -1. The same guards as
-     * {@link #cancelOrder}: a location must exist and the slot must still hold this order id.
-     */
+    private int slotOf(long orderId) {
+        final int hash = KeyHash.hash(orderId);
+        int row = orderLocations.first(hash);
+        while (row != 0 && sOrderId[row - 1] != orderId) {
+            row = orderLocations.next(row, hash);
+        }
+        return row - 1; // NO_SLOT when there is no row
+    }
+
+    /** The owner of a resting order, or -1. */
     public long restingUserId(long orderId) {
-        final long slotL = orderLocations.get(orderId);
-        if (slotL == NO_SLOT) return -1L;
-        final int slot = (int) slotL;
-        if (sOrderId[slot] != orderId) return -1L; // stale / collision guard
+        final int slot = slotOf(orderId);
+        if (slot == NO_SLOT) return -1L;
         return sUserId[slot];
     }
 
-    /**
-     * The remaining quantity of a resting order, or -1. The guards of
-     * {@link #restingUserId}. Read-only.
-     */
+    /** The remaining quantity of a resting order, or -1. Read-only. */
     public long restingRemaining(long orderId) {
-        final long slotL = orderLocations.get(orderId);
-        if (slotL == NO_SLOT) return -1L;
-        final int slot = (int) slotL;
-        if (sOrderId[slot] != orderId) return -1L; // stale / collision guard
+        final int slot = slotOf(orderId);
+        if (slot == NO_SLOT) return -1L;
         return sQty[slot];
     }
 
@@ -253,11 +257,14 @@ public final class ArrayOrderBook {
         return sQty[slot];
     }
 
+    /**
+     * Cancel a resting order by id. O(log n) to resolve the level + O(1) unlink.
+     *
+     * @return true if the order was present and removed
+     */
     public boolean cancelOrder(long orderId) {
-        long slotL = orderLocations.get(orderId);
-        if (slotL == NO_SLOT) return false;
-        int slot = (int) slotL;
-        if (sOrderId[slot] != orderId) return false; // stale / collision guard
+        int slot = slotOf(orderId);
+        if (slot == NO_SLOT) return false;
 
         long price = sPrice[slot];
         int node = findLevel(price);
@@ -266,7 +273,7 @@ public final class ArrayOrderBook {
         unlinkSlot(node, slot);
         subtractFromTotal(node, sQty[slot]);
         nCount[node]--;
-        orderLocations.remove(orderId);
+        orderLocations.remove(slot + 1);
         freeSlot(slot);
 
         if (nCount[node] == 0) {
@@ -294,7 +301,6 @@ public final class ArrayOrderBook {
         boolean emptied = false;
         if (newQty <= 0) {
             // Fully filled — unlink head and free it.
-            long orderId = sOrderId[slot];
             int next = sNext[slot];
             nHead[node] = next;
             if (next == -1) {
@@ -302,7 +308,7 @@ public final class ArrayOrderBook {
             } else {
                 sPrev[next] = -1;
             }
-            orderLocations.remove(orderId);
+            orderLocations.remove(slot + 1);
             freeSlot(slot);
             nCount[node]--;
 
@@ -395,7 +401,7 @@ public final class ArrayOrderBook {
 
     // ==================== Queries ====================
 
-    /** Best price, or a side-appropriate sentinel when empty (matches DirectIndexOrderBook). */
+    /** Best price, or a side-appropriate sentinel when empty. */
     public long getBestPrice() {
         int best = getBestLevel();
         if (best == NIL) return ascending ? Long.MAX_VALUE : Long.MIN_VALUE;

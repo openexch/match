@@ -198,7 +198,7 @@
     {
       "id": 5,
       "type": "timeseries",
-      "title": "Egress queues & drops",
+      "title": "Market data streams",
       "gridPos": {
         "x": 0,
         "y": 16,
@@ -211,40 +211,94 @@
       },
       "targets": [
         {
-          "expr": "match_egress_queue_oms",
+          "expr": "match_market_data_readers",
           "refId": "A",
           "datasource": {
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "legendFormat": "omsQ {{instance}}"
+          "legendFormat": "open {{instance}}"
         },
         {
-          "expr": "match_egress_queue_market",
+          "expr": "match_market_data_readers_connected",
           "refId": "B",
           "datasource": {
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "legendFormat": "mktQ {{instance}}"
+          "legendFormat": "connected {{instance}}"
         },
         {
-          "expr": "rate(match_dropped_oms_egress_total[$__rate_interval])",
+          "expr": "rate(match_market_data_failed_offers_total[$__rate_interval])",
           "refId": "C",
           "datasource": {
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "legendFormat": "oms drops/s"
+          "legendFormat": "failed offers/s"
         },
         {
-          "expr": "rate(match_dropped_market_msgs_total[$__rate_interval])",
+          "expr": "rate(match_market_data_forced_snapshots_total[$__rate_interval])",
           "refId": "D",
           "datasource": {
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "legendFormat": "mkt drops/s"
+          "legendFormat": "forced snapshots/s"
+        },
+        {
+          "expr": "match_market_data_oldest_unsent_ms",
+          "refId": "E",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "legendFormat": "oldest unsent ms {{instance}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        }
+      }
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Stalled sessions and journal backpressure",
+      "gridPos": {
+        "x": 12,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "expr": "rate(match_egress_stalled_session_closes_total[$__rate_interval])",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "legendFormat": "stalled closes/s {{instance}}"
+        },
+        {
+          "expr": "rate(match_journal_ring_backpressure_events_total[$__rate_interval])",
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "legendFormat": "journal backpressure/s {{instance}}"
         }
       ],
       "fieldConfig": {

@@ -3,12 +3,12 @@ package com.match.infrastructure.persistence;
 
 import com.match.application.engine.BehaviourTwoHarness;
 import com.match.application.engine.Engine;
+import com.match.application.index.SteadyLongMap;
 import com.match.application.orderbook.MatchingEngine;
 import com.match.domain.FixedPoint;
 import com.match.domain.commands.DurableCommandOutcome;
 import com.match.infrastructure.mejournal.generated.CommandOutcomeDecoder;
 import org.agrona.ExpandableArrayBuffer;
-import org.agrona.collections.Long2LongHashMap;
 import org.junit.Test;
 
 import java.util.List;
@@ -25,9 +25,8 @@ import static org.junit.Assert.assertEquals;
  * flat list of resting orders ({@code [orderId, userId, price, qty]} 4-tuples), so a snapshot taken
  * by one matching implementation must restore losslessly into the other.
  *
- * <p>This is what makes the array-backed engine safe to roll out on a live direct-index cluster (and
- * to roll back): an existing node's snapshot loads into a node running the other implementation, and
- * the restored resting books are identical (both serialize in ascending price, FIFO within a level).
+ * <p>The other implementation is the test oracle ({@code OracleBooks}): two books written apart from each other
+ * agree on the order of a snapshot (ascending price, FIFO within a level).
  */
 public class CrossImplSnapshotTest {
 
@@ -98,10 +97,8 @@ public class CrossImplSnapshotTest {
 
     private static TreeMap<Long, Long> omsMap(Engine e) {
         final TreeMap<Long, Long> out = new TreeMap<>();
-        final Long2LongHashMap m = e.getOrderIdToOmsOrderId();
-        final Long2LongHashMap.KeyIterator it = m.keySet().iterator();
-        while (it.hasNext()) {
-            final long k = it.nextValue();
+        final SteadyLongMap m = e.getOrderIdToOmsOrderId();
+        for (final long k : m.sortedKeys()) {
             out.put(k, m.get(k));
         }
         return out;
@@ -115,8 +112,8 @@ public class CrossImplSnapshotTest {
      */
     @Test
     public void behaviourTwoTifAndAmendHistoryIsImplementationIndependent() {
-        try (Run arr = freshWith(TifFrames.config(false, 4, 0));
-             Run dir = freshWith(TifFrames.config(true, 4, 4))) {
+        try (Run arr = freshWith(TifFrames.config(4));
+             Run dir = oracleWith(TifFrames.config(4), 4)) {
             rest(arr, dir, 1, ASK, 60_000, 1);
             rest(arr, dir, 2, ASK, 60_001, 1);
             step(arr, dir, limit(3, 0, 200, BID, 60_001, 3, IOC), A, CANCELLED, IOC_REMAINDER);       // IOC partial

@@ -9,8 +9,7 @@ import java.util.function.UnaryOperator;
 /**
  * The one reader of the boot settings that place a process in the cluster: {@code CLUSTER_NODE} (or
  * {@code -Dnode.id}), {@code CLUSTER_ADDRESSES} (or {@code -Dcluster.addresses}), {@code CLUSTER_PORT_BASE} (or
- * {@code -Dport.base}), {@code BASE_DIR}, and the boot settings of the backup, which is not a member
- * ({@code BACKUP_HOST}, {@code BACKUP_INTERVAL_SEC}, {@code BACKUP_STALL_EXIT_SEC}). Strict: a missing value, a
+ * {@code -Dport.base}) and {@code BASE_DIR}. Strict: a missing value, a
  * value the environment and the system property both give differently, a node id that is not a non-negative integer,
  * an empty host entry, a node id that names no host, a port base outside 1..{@value #PORT_BASE_MAX}, a number
  * outside its range and a state directory that is not an absolute path are refused; nothing is defaulted. Each entry
@@ -144,10 +143,10 @@ public final class ClusterMembership {
     }
 
     /**
-     * A required text setting ({@code BACKUP_HOST}); {@code what} says what it names. A null {@code propertyName}
+     * A required text setting; {@code what} says what it names. A null {@code propertyName}
      * reads the environment only.
      */
-    public static String required(final UnaryOperator<String> env, final UnaryOperator<String> properties,
+    private static String required(final UnaryOperator<String> env, final UnaryOperator<String> properties,
                                   final String envName, final String propertyName, final String what) {
         final String value = one(env, properties, envName, propertyName);
         if (value == null) {
@@ -157,8 +156,7 @@ public final class ClusterMembership {
     }
 
     /**
-     * A required integer setting in [{@code min}, {@code max}] ({@code BACKUP_INTERVAL_SEC},
-     * {@code BACKUP_STALL_EXIT_SEC}); {@code what} says what it is.
+     * A required integer setting in [{@code min}, {@code max}]; {@code what} says what it is.
      */
     public static long integer(final UnaryOperator<String> env, final UnaryOperator<String> properties,
                                final String envName, final String propertyName, final String what,

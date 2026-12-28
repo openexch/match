@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 package com.match.application.engine;
 
+import com.match.application.index.SteadyLongMap;
 import com.match.application.orderbook.ArrayMatchingEngine;
-import com.match.application.orderbook.DirectMatchingEngine;
 import com.match.application.orderbook.MatchingEngine;
 import com.match.application.orderbook.OrderRejectReason;
 import com.match.application.orderbook.QuoteFloor;
@@ -16,21 +16,19 @@ import com.match.domain.enums.OrderSide;
 import com.match.domain.enums.OrderType;
 import com.match.infrastructure.Logger;
 import org.agrona.collections.Int2ObjectHashMap;
-import org.agrona.collections.Long2LongHashMap;
 
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Ultra-low latency matching engine.
- * Uses direct array indexing for O(1) operations and ZERO allocations in hot path.
+ * One {@link ArrayMatchingEngine} per market, ZERO allocations in the hot path.
  *
  * Target: Sub-microsecond stable latency.
  */
 public class Engine {
     private static final Logger logger = Logger.getLogger(Engine.class);
 
-    // Matching engines per market (zero allocation matching). Concrete implementation
-    // selected by the match.engine.impl / MATCH_ENGINE_IMPL flag (see createMatchingEngine).
+    // Matching engines per market, built from the recorded config (buildBook).
     private final Int2ObjectHashMap<MatchingEngine> engines;
 
     // Atomic order ID generator
@@ -38,7 +36,7 @@ public class Engine {
 
     // The trade-id generator, engine-owned REPLICATED state
     // (snapshot payload offset 8). One getAndIncrement per match in publishTradeExecutions, before
-    // any sink call and outside every sink guard, so a ring-less, journal-dark or sink-less member
+    // any sink call and outside every sink guard, so a journal-dark or sink-less member
     // allocates exactly what a production member does. AtomicLong like orderIdGenerator: the
     // /metrics scraper reads it (match_trades_total).
     private final AtomicLong tradeIdGenerator = new AtomicLong(1);
@@ -168,6 +166,14 @@ public class Engine {
     private volatile long amendReducedCount;
     private volatile long amendNoRemainderCount;
     private volatile long amendRemainingMismatchCount;
+    private volatile long restingLimitCount;
+    private volatile long matchLimitCount;
+    // Node-local like the counters: read by none of the decisions.
+    private long limitsCountedFrom = Long.MIN_VALUE;
+    private volatile long restingOrdersGauge;
+    /** The books in marketId order for the scraper, which must not read {@link #engines}. Replaced whole. */
+    private volatile Book[] books = {};
+    private record Book(int marketId, MatchingEngine engine) { }
     // Pooled command objects of the durable apply.
     private final CreateOrderCommand durableCreate = new CreateOrderCommand();
     private final CancelOrderCommand durableCancel = new CancelOrderCommand();
@@ -365,6 +371,8 @@ public class Engine {
             } else {
                 applyDurable(engine, c, timestamp);
             }
+            restingOrdersGauge = legIndex.size();
+            engine.publishFullerSide();
             outcome.set(c, currentLogPosition, timestamp, outcomeOrder, outcomeStatus, outcomeReason,
                     outcomeOldCancelled, outcomeStatus == OrderStatusType.REJECTED ? 1 : 0);
         }
@@ -525,6 +533,7 @@ public class Engine {
             throw new IllegalStateException("ledger v2 restored without a bound identity");
         }
         this.ledgerV2 = restored;
+        restingOrdersGauge = legIndex.size();
     }
 
     /** The result code a refused pre-genesis entry returns (never a wire result). */
@@ -594,11 +603,45 @@ public class Engine {
     public long amendNoRemainderCount() { return amendNoRemainderCount; }
     public long amendRemainingMismatchCount() { return amendRemainingMismatchCount; }
 
-    /** Gauges: ledger v2 size, capacity, floors, tombstone ranges (0 without a v2 ledger). */
-    public long ledgerSizeGauge() { final DurableCommandLedgerV2 l = ledgerV2; return l == null ? 0 : l.gaugeSize(); }
-    public long ledgerCapacityGauge() { final DurableCommandLedgerV2 l = ledgerV2; return l == null ? 0 : l.capacity(); }
-    public long ledgerFloorsGauge() { final DurableCommandLedgerV2 l = ledgerV2; return l == null ? 0 : l.gaugeFloors(); }
-    public long ledgerRangesGauge() { final DurableCommandLedgerV2 l = ledgerV2; return l == null ? 0 : l.gaugeRanges(); }
+    /** Creates that found no place because the engine held as many resting orders as it may. */
+    public long restingLimitCount() { return restingLimitCount; }
+    /** Orders and amends that ended at the match limit of one order with something left to match. */
+    public long matchLimitCount() { return matchLimitCount; }
+    /** Count only commands with this log time or a later one: the older ones of a replay were counted when they were new. */
+    public void countLimitsFrom(final long logTime) { limitsCountedFrom = logTime; }
+    /** Orders resting on all books together. */
+    public long restingOrdersGauge() { return restingOrdersGauge; }
+
+    /** Show {@code book}, empty or filled from a snapshot, to the scraper. */
+    private void showBook(final int marketId, final MatchingEngine book) {
+        book.publishFullerSide();
+        final Book[] next = java.util.Arrays.copyOf(books, books.length + 1);
+        next[books.length] = new Book(marketId, book);
+        books = next;
+    }
+
+    /** Orders resting on the fullest side of any book: that side is full at the book capacity. Any thread. */
+    public long fullestBookSideOrders() {
+        int most = 0;
+        for (final Book b : books) {
+            most = Math.max(most, b.engine.fullerSideOrders());
+        }
+        return most;
+    }
+
+    /** The market of {@link #fullestBookSideOrders}, the lowest id of several; 0 while no order rests. Any thread. */
+    public long fullestBookSideMarket() {
+        int most = 0;
+        int market = 0;
+        for (final Book b : books) {
+            final int orders = b.engine.fullerSideOrders();
+            if (orders > most) {
+                most = orders;
+                market = b.marketId;
+            }
+        }
+        return market;
+    }
 
     /**
      * The engine's single mutable outcome, handed to the sink as a view (the
@@ -656,7 +699,7 @@ public class Engine {
 
     // match#91: orders rejected at admission for a non-positive quantity (LIMIT / LIMIT_MAKER /
     // UPDATE) or a non-positive market size (MARKET buy budget / sell quantity). Plain long:
-    // written and read on the service thread only; surfaced on the EGRESS-DIAG line as invalidQtyRej.
+    // written on the service thread only, exported as match_invalid_qty_rejects_total.
     private long invalidQuantityRejectCount;
 
     // Market ID constants
@@ -685,11 +728,6 @@ public class Engine {
     private final MeIdentity meIdentity = new MeIdentity();
     private final BehaviorVersions behaviors;
     private final RecordedVersions versions;
-
-    // The creation values this engine was built from: copied from the accepted config.
-    // null/0 until a config is accepted.
-    private String implName;
-    private int effectiveBookCapacity;
 
     // Deferred construction: builds NO engines.
     private Engine(final BehaviorVersions behaviors) {
@@ -754,9 +792,8 @@ public class Engine {
     }
 
     /**
-     * Slice C fresh path: create every matching engine FROM the (already validated) replicated
-     * config — impl, capacity, match caps, markets — and record it. Never touches
-     * {@code MarketConfig.ALL_MARKETS} and never reads env. Markets are inserted in the config's
+     * Create every matching engine from the (already validated) replicated config (capacity, match
+     * caps, markets) and record it. Never reads env. Markets are inserted in the config's
      * normalized (marketId-ascending) order, so the engines-map iteration order — which the
      * snapshot byte layout depends on — is identical on every replica and on every
      * fresh-from-snapshot rebuild.
@@ -779,61 +816,10 @@ public class Engine {
         return built;
     }
 
-    /**
-     * Build just the proposed book, outside the engine thread, from the captured creation values.
-     * The caller budgets the order slots per side before construction. This is a detached allocation,
-     * never a route or an EngineConfig decision. A future install must recheck the captured revision.
-     */
-    static MatchingEngine prepareBook(EngineConfigState current, EngineConfigState.MarketDef next,
-                                      int reservedSlotsPerSide) {
-        if (current == null || next == null || current.markets.length == 0 || reservedSlotsPerSide <= 0) {
-            throw new IllegalArgumentException("missing configuration, market or reservation");
-        }
-        if (next.marketId <= current.markets[current.markets.length - 1].marketId) {
-            throw new IllegalArgumentException("market ID must follow the installed IDs");
-        }
-        for (EngineConfigState.MarketDef live : current.markets) {
-            if (live.symbol.equals(next.symbol)) {
-                throw new IllegalArgumentException("market symbol already exists");
-            }
-        }
-        EngineConfigState candidate = EngineConfigState.of(current.configVersion, current.impl,
-                current.bookCapacity, current.maxMatchesPerOrder, current.maxOrdersPerLevel,
-                new EngineConfigState.MarketDef[]{next}, current.behaviorVersion,
-                current.commandLedgerCapacity, current.genesisId, current.maxWireVersion);
-        String invalid = candidate.invalidReason();
-        if (invalid != null) {
-            throw new IllegalArgumentException(invalid);
-        }
-        if (next.minPrice % next.tickSize != 0 || next.maxPrice % next.tickSize != 0) {
-            throw new IllegalArgumentException("price bounds must be on the tick grid");
-        }
-        long slots = current.bookCapacity;
-        if (EngineConfigState.IMPL_DIRECT.equals(current.impl)) {
-            long levels = (next.maxPrice - next.minPrice) / next.tickSize + 1;
-            slots = directBookSlots(levels, current.maxOrdersPerLevel);
-        }
-        if (slots > reservedSlotsPerSide) {
-            throw new IllegalArgumentException("insufficient reserved order slots");
-        }
-        return buildBook(current, next);
-    }
-
-    static long directBookSlots(long levels, long ordersPerLevel) {
-        // Four longs per slot. The pre-touch loop advances an int by 64 even on the last pass.
-        long maxSlots = (Integer.MAX_VALUE - 63L) / 4;
-        if (levels <= 0 || ordersPerLevel <= 0 || levels > maxSlots / ordersPerLevel) {
-            throw new IllegalArgumentException("direct book exceeds array limits");
-        }
-        return levels * ordersPerLevel;
-    }
-
-    private static MatchingEngine buildBook(EngineConfigState config, EngineConfigState.MarketDef m) {
-        return EngineConfigState.IMPL_ARRAY.equals(config.impl)
-                ? new ArrayMatchingEngine(m.minPrice, m.maxPrice, m.tickSize,
-                        (int) config.bookCapacity, (int) config.maxMatchesPerOrder)
-                : new DirectMatchingEngine(m.minPrice, m.maxPrice, m.tickSize,
-                        (int) config.maxMatchesPerOrder, (int) config.maxOrdersPerLevel);
+    /** The empty book of {@code m} with the creation values of {@code config}, its memory touched. Any thread. */
+    public static MatchingEngine buildBook(EngineConfigState config, EngineConfigState.MarketDef m) {
+        return new ArrayMatchingEngine(m.minPrice, m.maxPrice, m.tickSize,
+                (int) config.bookCapacity, (int) config.maxMatchesPerOrder);
     }
 
     /**
@@ -860,23 +846,33 @@ public class Engine {
         }
         for (EngineConfigState.MarketDef m : config.markets) {
             engines.put(m.marketId, built.get(m.marketId));
+            showBook(m.marketId, built.get(m.marketId));
             logger.info("Initialized {} engine from EngineConfig (marketId={})", m.symbol, m.marketId);
         }
         this.engineConfig = config;
-        this.implName = config.impl;
-        this.effectiveBookCapacity = (int) config.bookCapacity;
         logger.info("Engine created {} markets from replicated EngineConfig (configVersion={}, impl={})",
                 config.markets.length, config.configVersion, config.impl);
     }
 
-    /** Node-effective implementation name ("array"|"direct") — adopt-path cross-check input. */
-    public String getImplName() {
-        return implName;
-    }
-
-    /** Node-effective book capacity (0 when the impl has no capacity knob) — cross-check input. */
-    public int getEffectiveBookCapacity() {
-        return effectiveBookCapacity;
+    /**
+     * Append one market to a configured engine and record the config that holds it. The book is built, from the
+     * recorded creation values, before anything changes: a member that cannot build it throws here with its state
+     * untouched. The id is above every recorded one, so the engines-map insertion order stays the config's.
+     *
+     * @param prepared the book {@link #buildBook} made for exactly this row and the recorded config, or null to build it
+     * @return the recorded config
+     */
+    EngineConfigState appendMarket(EngineConfigState.MarketDef m, MatchingEngine prepared) {
+        final String refusal = engineConfig.listingRefusal(m);
+        if (refusal != null) {
+            throw new IllegalArgumentException(refusal);
+        }
+        final EngineConfigState next = engineConfig.withMarket(m);
+        final MatchingEngine book = prepared == null ? buildBook(next, m) : prepared;
+        engines.put(m.marketId, book);
+        showBook(m.marketId, book);
+        this.engineConfig = next;
+        return next;
     }
 
     /**
@@ -911,10 +907,6 @@ public class Engine {
                 processUpdate(engine, (UpdateOrderCommand) command, marketId, timestamp);
                 break;
         }
-
-        // Refresh the writer-published top-of-book snapshot for the market-data flush thread.
-        // No-op for the direct-index engine; cheap dirty-gated refresh for the array engine.
-        engine.publishTopOfBook();
     }
 
     /**
@@ -961,7 +953,8 @@ public class Engine {
             } else {
                 matchCount = engine.processMarketOrder(orderId, userId, false, worstPrice, quantity, 0);
             }
-            // Publish trades (order book published at 50ms intervals by MarketPublisher)
+            countMatchLimit(engine, timestamp);
+            // Publish trades
             publishTradeExecutions(engine, marketId, timestamp, orderId, userId, isBuy, matchCount, omsOrderId);
             long filledQty = calculateFilledQuantity(engine, matchCount);
             publishBoundedMarketStatus(engine, marketId, timestamp, orderId, userId, isBuy, price, omsOrderId,
@@ -995,12 +988,19 @@ public class Engine {
                 return;
             }
 
-            matchCount = engine.processLimitOrder(orderId, userId, isBuy, price, quantity);
+            final boolean place = placeForOneMore();
+            matchCount = place ? engine.processLimitOrder(orderId, userId, isBuy, price, quantity)
+                    : engine.processLimitOrderNoRest(orderId, userId, isBuy, price, quantity);
+            countMatchLimit(engine, timestamp);
             publishTradeExecutions(engine, marketId, timestamp, orderId, userId, isBuy, matchCount, omsOrderId);
             // Publish order status
             long remainingQty = engine.getTakerRemainingQuantity();
             long filledQty = quantity - remainingQty;
             int restReason = engine.getLastRestRejectReason();
+            if (!place && restReason == OrderRejectReason.IOC_REMAINDER) {
+                // The makers it filled are off the books and the leg index by now: one of them may have left it a place.
+                restReason = restWithinLimit(engine, orderId, userId, isBuy, price, remainingQty, timestamp);
+            }
             if (remainingQty == 0 && matchCount > 0) {
                 // Fully filled
                 publishOrderStatus(marketId, timestamp, orderId, userId, OrderStatusType.FILLED,
@@ -1056,7 +1056,7 @@ public class Engine {
             boolean wouldMatch = wouldCrossOpposite(engine, isBuy, price);
 
             if (!wouldMatch) {
-                int addResult = engine.addOrderNoMatch(orderId, userId, isBuy, price, quantity);
+                int addResult = restWithinLimit(engine, orderId, userId, isBuy, price, quantity, timestamp);
                 if (addResult != OrderRejectReason.NONE) {
                     // Could not rest (e.g. level full) — loud rejection, not phantom NEW
                     if (logger.isWarn()) logger.warn("LIMIT_MAKER could not rest: market={} orderId={} userId={} price={} reason={}",
@@ -1076,6 +1076,35 @@ public class Engine {
                 legIndex.remove(orderId);
             }
         }
+    }
+
+    /**
+     * Whether one more order may rest: the engine holds at most {@code commandLedgerCapacity} resting orders over all
+     * its books, so that a member's heap has a bound that a snapshot fits beside. The leg index has one entry for each
+     * of them and one for the order being placed, and is part of the snapshot, so every member answers the same. A
+     * replacement is not asked: its old leg left in the same command, so it never raises the count.
+     */
+    private boolean placeForOneMore() {
+        return legIndex.size() - 1 < ledgerV2.capacity();
+    }
+
+    /** After a sweep: count an order that the match limit ended. A FOK never gets there. Node-local, decides nothing. */
+    private void countMatchLimit(final MatchingEngine engine, final long timestamp) {
+        if (engine.wasMatchLimitReached() && timestamp >= limitsCountedFrom) {
+            matchLimitCount = matchLimitCount + 1;
+        }
+    }
+
+    /** Rest a create that matches nothing (more): NONE, or why it could not, BOOK_FULL at the limit of the engine too. */
+    private int restWithinLimit(MatchingEngine engine, long orderId, long userId, boolean isBuy, long price,
+                                long quantity, long timestamp) {
+        if (!placeForOneMore()) {
+            if (timestamp >= limitsCountedFrom) {
+                restingLimitCount = restingLimitCount + 1;
+            }
+            return OrderRejectReason.BOOK_FULL;
+        }
+        return engine.addOrderNoMatch(orderId, userId, isBuy, price, quantity);
     }
 
     /**
@@ -1108,6 +1137,7 @@ public class Engine {
         } else {
             iocCount = iocCount + 1;
             final int matchCount = engine.processLimitOrderNoRest(orderId, userId, isBuy, price, quantity);
+            countMatchLimit(engine, timestamp);
             publishTradeExecutions(engine, marketId, timestamp, orderId, userId, isBuy, matchCount, omsOrderId);
             final long filledQty = quantity - engine.getTakerRemainingQuantity();
             final int reason = engine.getLastRestRejectReason();
@@ -1244,7 +1274,6 @@ public class Engine {
 
     /**
      * Publish trade executions only.
-     * Order book is published at 50ms intervals by MarketPublisher.
      */
     private void publishTradeExecutions(MatchingEngine engine, int marketId, long timestamp,
             long takerOrderId, long takerUserId, boolean takerIsBuy, int matchCount, long takerOmsOrderId) {
@@ -1473,6 +1502,7 @@ public class Engine {
         }
 
         int matchCount = engine.processLimitOrder(newOrderId, userId, isBuy, newPrice, placeQuantity);
+        countMatchLimit(engine, timestamp);
         publishTradeExecutions(engine, marketId, timestamp, newOrderId, userId, isBuy, matchCount, omsOrderId);
 
         long remainingQty = engine.getTakerRemainingQuantity();
@@ -1588,26 +1618,6 @@ public class Engine {
         return engines.get(marketId);
     }
 
-    /**
-     * After a snapshot restore, publish every configured market's restored top of book past the dirty gate,
-     * labelled with the book version and book time the image recorded (the snapshot's time trailer). A member
-     * that never restarted holds the same pair for a market without a command since the snapshot, so a restored
-     * leader and a never-restarted one publish a quiet market identically. Without the republish the array
-     * engine's published top stays empty until the market's next command.
-     *
-     * <p>Egress only: the version and the time are already restored by the codec; this changes neither.</p>
-     *
-     * @return the number of market engines republished
-     */
-    public int republishRestoredBooks() {
-        int n = 0;
-        for (MatchingEngine e : engines.values()) {
-            e.republishTopOfBook();
-            n++;
-        }
-        return n;
-    }
-
     public void close() {
         // No resources to close
     }
@@ -1668,7 +1678,7 @@ public class Engine {
     /**
      * Get the orderId-to-omsOrderId mapping for snapshot.
      */
-    public Long2LongHashMap getOrderIdToOmsOrderId() {
+    public SteadyLongMap getOrderIdToOmsOrderId() {
         return legIndex.view();
     }
 }

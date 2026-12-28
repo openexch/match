@@ -46,7 +46,7 @@ public final class BehaviorVersions {
     public static final int LEVEL = 0;
 
     /** This build's table. A row with other versions than the row before it needs its own encoders. */
-    public static final BehaviorVersions PRODUCTION = new BehaviorVersions(LEVEL, new Row(2, 14, 2, 0));
+    public static final BehaviorVersions PRODUCTION = new BehaviorVersions(LEVEL, new Row(2, 15, 3, 0));
 
     private final int ownLevel;
     private final List<Row> rows;

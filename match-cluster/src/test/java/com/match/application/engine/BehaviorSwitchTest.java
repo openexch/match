@@ -22,7 +22,7 @@ public class BehaviorSwitchTest {
         return new UnsafeBuffer(frame).getShort(6, ByteOrder.LITTLE_ENDIAN) & 0xFFFF;
     }
 
-    /** A harness past the genesis at behaviour 2, ceiling 14, in a term whose leader runs {@code level}. */
+    /** A harness past the genesis at behaviour 2, ceiling 15, in a term whose leader runs {@code level}. */
     private static BehaviourTwoHarness past(final Engine engine, final int level) {
         final BehaviourTwoHarness h = new BehaviourTwoHarness(NextBuild.inTermOf(engine, 32L, level));
         assertEquals(Decision.FRESH, h.apply(fresh2(), 64L));
@@ -43,14 +43,14 @@ public class BehaviorSwitchTest {
     @Test
     public void oneStepUpIsRecordedJournaledAndStampedWithTheNewVersions() {
         try (BehaviourTwoHarness h = next(NextBuild.LEVEL)) {
-            assertEquals("at behaviour 2", 14, h.engine.versions().orderWire());
-            assertEquals(2, h.engine.versions().meJournal());
+            assertEquals("at behaviour 2", 15, h.engine.versions().orderWire());
+            assertEquals(3, h.engine.versions().meJournal());
 
-            assertEquals(Decision.SWITCH, h.apply(config(2, 3, G, 15, 50_000), 192L));
+            assertEquals(Decision.SWITCH, h.apply(config(2, 3, G, 16, 50_000), 192L));
             final EngineConfigState recorded = h.engine.getEngineConfig();
             assertEquals(3L, recorded.behaviorVersion);
             assertEquals(2L, recorded.configVersion);
-            assertEquals("the ceiling rose with it", 15L, recorded.maxWireVersion);
+            assertEquals("the ceiling rose with it", 16L, recorded.maxWireVersion);
             assertEquals(3L, h.engine.meIdentity().behaviorVersion());
             assertEquals("the epoch stays", G, h.engine.meIdentity().meEpoch());
             assertEquals("journalSeq 2 consumed", 3L, h.engine.meIdentity().nextJournalSeq());
@@ -60,7 +60,7 @@ public class BehaviorSwitchTest {
 
             final List<byte[]> frames = h.drain();
             assertEquals("one record 5", 1, frames.size());
-            assertEquals("in the journal version of the new behaviour", 3, versionOf(frames.get(0)));
+            assertEquals("in the journal version of the new behaviour", 4, versionOf(frames.get(0)));
             final EngineConfigDecoder r5 = record5(frames.get(0));
             assertEquals(2L, r5.journalSeq());
             assertEquals(G, r5.meEpoch());
@@ -68,8 +68,8 @@ public class BehaviorSwitchTest {
             assertEquals("SWITCH", EngineConfigStateMachine.JOURNAL_DECISION_SWITCH, r5.decisionRaw());
             assertEquals(2, EngineConfigStateMachine.JOURNAL_DECISION_SWITCH);
 
-            assertEquals(15, h.engine.versions().orderWire());
-            assertEquals(3, h.engine.versions().meJournal());
+            assertEquals(16, h.engine.versions().orderWire());
+            assertEquals(4, h.engine.versions().meJournal());
         }
     }
 
@@ -78,14 +78,14 @@ public class BehaviorSwitchTest {
     public void beforeTheSwitchTheRecordsCarryTheOldVersion() {
         try (BehaviourTwoHarness h = new BehaviourTwoHarness(
                 NextBuild.inTermOf(NextBuild.engine(), 32L, NextBuild.LEVEL))) {
-            assertEquals("before a config: the first row", 14, h.engine.versions().orderWire());
-            assertEquals(2, h.engine.versions().meJournal());
+            assertEquals("before a config: the first row", 15, h.engine.versions().orderWire());
+            assertEquals(3, h.engine.versions().meJournal());
             h.apply(fresh2(), 64L);
-            h.apply(config(2, 2, G, 14, 50_000), 128L);
+            h.apply(config(2, 2, G, 15, 50_000), 128L);
             final List<byte[]> frames = h.drain();
             assertEquals(2, frames.size());
             for (final byte[] f : frames) {
-                assertEquals(2, versionOf(f));
+                assertEquals(3, versionOf(f));
             }
         }
     }
@@ -93,19 +93,19 @@ public class BehaviorSwitchTest {
     @Test
     public void afterTheSwitchTheOldRowsJudgeAgainstTheNewBehaviour() {
         try (BehaviourTwoHarness h = next(NextBuild.LEVEL)) {
-            assertEquals(Decision.SWITCH, h.apply(config(2, 3, G, 15, 50_000), 192L));
+            assertEquals(Decision.SWITCH, h.apply(config(2, 3, G, 16, 50_000), 192L));
             h.drain();
             final String after = state(h.engine);
-            assertEquals(Decision.DUPLICATE, h.apply(config(2, 3, G, 15, 50_000), 256L));
-            assertEquals(Decision.STALE, h.apply(config(2, 2, G, 15, 50_000), 320L));
-            assertEquals("never down", Decision.REJECTED_DOWNGRADE, h.apply(config(3, 2, G, 15, 50_000), 384L));
+            assertEquals(Decision.DUPLICATE, h.apply(config(2, 3, G, 16, 50_000), 256L));
+            assertEquals(Decision.STALE, h.apply(config(2, 2, G, 16, 50_000), 320L));
+            assertEquals("never down", Decision.REJECTED_DOWNGRADE, h.apply(config(3, 2, G, 16, 50_000), 384L));
             assertEquals("one behaviour nobody up to the leader has", Decision.REJECTED_SWITCH,
-                    h.apply(config(3, 4, G, 15, 50_000), 448L));
+                    h.apply(config(3, 4, G, 16, 50_000), 448L));
             assertEquals(after, state(h.engine));
             assertTrue(h.drain().isEmpty());
-            assertEquals("a later bump keeps the behaviour", Decision.BUMP, h.apply(config(3, 3, G, 15, 50_000), 512L));
+            assertEquals("a later bump keeps the behaviour", Decision.BUMP, h.apply(config(3, 3, G, 16, 50_000), 512L));
             assertEquals(3L, h.engine.meIdentity().behaviorVersion());
-            assertEquals(15L, h.engine.getEngineConfig().maxWireVersion);
+            assertEquals(16L, h.engine.getEngineConfig().maxWireVersion);
             assertEquals(0, h.failFast.get());
         }
     }
@@ -114,18 +114,17 @@ public class BehaviorSwitchTest {
     public void aStepUpUnderAnyOtherChangeIsRefusedForThatChange() {
         try (BehaviourTwoHarness h = next(NextBuild.LEVEL)) {
             final String before = state(h.engine);
-            assertEquals(Decision.STALE, h.apply(config(1, 3, G, 14, 50_000), 128L));
-            assertEquals("a jump", Decision.REJECTED_SWITCH, h.apply(config(2, 4, G, 14, 50_000), 192L));
-            assertEquals(Decision.REJECTED_GENESIS, h.apply(config(2, 3, G2, 14, 50_000), 256L));
-            assertEquals(Decision.REJECTED_CHANGE, h.apply(config(2, 3, G, 14, 49_999), 320L));
-            assertEquals(Decision.REJECTED_CHANGE, h.apply(config(2, 3, G, 14, 50_000,
-                    EngineConfigState.IMPL_ARRAY, 99, 0), 384L));
+            assertEquals(Decision.STALE, h.apply(config(1, 3, G, 15, 50_000), 128L));
+            assertEquals("a jump", Decision.REJECTED_SWITCH, h.apply(config(2, 4, G, 15, 50_000), 192L));
+            assertEquals(Decision.REJECTED_GENESIS, h.apply(config(2, 3, G2, 15, 50_000), 256L));
+            assertEquals(Decision.REJECTED_CHANGE, h.apply(config(2, 3, G, 15, 49_999), 320L));
+            assertEquals(Decision.REJECTED_CHANGE, h.apply(config(2, 3, G, 15, 50_000, 99), 384L));
             assertEquals("a ceiling jump", Decision.REJECTED_CEILING_RAISED,
-                    h.apply(config(2, 3, G, 16, 50_000), 512L));
+                    h.apply(config(2, 3, G, 17, 50_000), 512L));
             assertEquals(before, state(h.engine));
             assertTrue("nothing journaled", h.drain().isEmpty());
-            assertEquals(Decision.BUMP, h.apply(config(2, 2, G, 15, 50_000), 576L));
-            assertEquals(Decision.REJECTED_CEILING_LOWERED, h.apply(config(3, 3, G, 14, 50_000), 640L));
+            assertEquals(Decision.BUMP, h.apply(config(2, 2, G, 16, 50_000), 576L));
+            assertEquals(Decision.REJECTED_CEILING_LOWERED, h.apply(config(3, 3, G, 15, 50_000), 640L));
             assertEquals(2L, h.engine.meIdentity().behaviorVersion());
             assertEquals(0, h.failFast.get());
         }
@@ -134,8 +133,8 @@ public class BehaviorSwitchTest {
     @Test
     public void theBehaviourAndTheCeilingMayRiseInOneCommand() {
         try (BehaviourTwoHarness h = next(NextBuild.LEVEL)) {
-            assertEquals(Decision.SWITCH, h.apply(config(2, 3, G, 15, 50_000), 192L));
-            assertEquals(15L, h.engine.getEngineConfig().maxWireVersion);
+            assertEquals(Decision.SWITCH, h.apply(config(2, 3, G, 16, 50_000), 192L));
+            assertEquals(16L, h.engine.getEngineConfig().maxWireVersion);
             assertEquals("one record, one journalSeq", 1, h.drain().size());
             assertEquals(3L, h.engine.meIdentity().nextJournalSeq());
         }
@@ -146,10 +145,10 @@ public class BehaviorSwitchTest {
     public void underAnOldLeaderBothBuildsRefuse() {
         try (BehaviourTwoHarness older = past(Engine.deferredUntilConfig(), 0); BehaviourTwoHarness newer = next(0)) {
             for (final BehaviourTwoHarness h : List.of(older, newer)) {
-                assertEquals(Decision.REJECTED_SWITCH, h.apply(config(2, 3, G, 14, 50_000), 192L));
-                assertEquals(Decision.REJECTED_CEILING_RAISED, h.apply(config(2, 2, G, 15, 50_000), 256L));
+                assertEquals(Decision.REJECTED_SWITCH, h.apply(config(2, 3, G, 15, 50_000), 192L));
+                assertEquals(Decision.REJECTED_CEILING_RAISED, h.apply(config(2, 2, G, 16, 50_000), 256L));
                 assertEquals("a jump of the ceiling", Decision.REJECTED_CEILING_RAISED,
-                        h.apply(config(2, 2, G, 16, 50_000), 320L));
+                        h.apply(config(2, 2, G, 17, 50_000), 320L));
                 assertTrue(h.drain().isEmpty());
                 assertEquals(0, h.failFast.get());
             }
@@ -160,8 +159,8 @@ public class BehaviorSwitchTest {
     /** Under a later leader this build stops, before anything changes: no state, no record, and the exit hook once. */
     @Test
     public void underALaterLeaderAnUnknownStepStopsTheMemberBeforeARecord() {
-        for (final EngineConfigState step : List.of(config(2, 3, G, 14, 50_000), config(2, 2, G, 15, 50_000),
-                config(2, 3, G, 15, 50_000))) {
+        for (final EngineConfigState step : List.of(config(2, 3, G, 15, 50_000), config(2, 2, G, 16, 50_000),
+                config(2, 3, G, 16, 50_000))) {
             try (BehaviourTwoHarness h = past(Engine.deferredUntilConfig(), 1)) {
                 final String before = state(h.engine);
                 assertEquals(Decision.STOPPED, h.apply(step, 192L));
@@ -177,9 +176,9 @@ public class BehaviorSwitchTest {
     @Test
     public void underALaterLeaderAJumpOrADowngradeStillRefuses() {
         try (BehaviourTwoHarness h = past(Engine.deferredUntilConfig(), 1)) {
-            assertEquals(Decision.REJECTED_SWITCH, h.apply(config(2, 4, G, 14, 50_000), 192L));
-            assertEquals(Decision.REJECTED_CEILING_RAISED, h.apply(config(2, 2, G, 16, 50_000), 256L));
-            assertEquals(Decision.REJECTED_GENESIS, h.apply(config(2, 3, G2, 14, 50_000), 320L));
+            assertEquals(Decision.REJECTED_SWITCH, h.apply(config(2, 4, G, 15, 50_000), 192L));
+            assertEquals(Decision.REJECTED_CEILING_RAISED, h.apply(config(2, 2, G, 17, 50_000), 256L));
+            assertEquals(Decision.REJECTED_GENESIS, h.apply(config(2, 3, G2, 15, 50_000), 320L));
             assertEquals(0, h.failFast.get());
         }
     }
@@ -188,13 +187,13 @@ public class BehaviorSwitchTest {
     @Test
     public void theTermAtTheCommandDecides() {
         try (BehaviourTwoHarness h = next(0)) {
-            assertEquals(Decision.REJECTED_SWITCH, h.apply(config(2, 3, G, 15, 50_000), 192L));
+            assertEquals(Decision.REJECTED_SWITCH, h.apply(config(2, 3, G, 16, 50_000), 192L));
             assertTrue(h.engine.onLeadershipTerm(256L, NextBuild.leader(1)));
             assertFalse("the older event again", h.engine.onLeadershipTerm(32L, NextBuild.leader(0)));
             assertFalse("the same event again", h.engine.onLeadershipTerm(256L, NextBuild.leader(0)));
             assertEquals(1, h.engine.termLevel());
             assertEquals(256L, h.engine.termPosition());
-            assertEquals(Decision.SWITCH, h.apply(config(2, 3, G, 15, 50_000), 320L));
+            assertEquals(Decision.SWITCH, h.apply(config(2, 3, G, 16, 50_000), 320L));
         }
     }
 
@@ -216,8 +215,8 @@ public class BehaviorSwitchTest {
         return new BehaviourTwoHarness(level < 0 ? engine : NextBuild.inTermOf(engine, 32L, level));
     }
 
-    private static final List<EngineConfigState> LATER_GENESES = List.of(config(1, 3, G, 14, 50_000),
-            config(1, 2, G, 15, 50_000), config(1, 3, G, 15, 50_000));
+    private static final List<EngineConfigState> LATER_GENESES = List.of(config(1, 3, G, 15, 50_000),
+            config(1, 2, G, 16, 50_000), config(1, 3, G, 16, 50_000));
 
     /** Nothing created, bound, counted as accepted or journaled. */
     private static void assertNoGenesis(final BehaviourTwoHarness h) {
@@ -231,7 +230,7 @@ public class BehaviorSwitchTest {
 
     @Test
     public void aGenesisIsAcceptedUnderALeaderThatCarriesIt() {
-        for (final EngineConfigState genesis : List.of(config(1, 2, G, 15, 50_000), config(1, 3, G, 15, 50_000))) {
+        for (final EngineConfigState genesis : List.of(config(1, 2, G, 16, 50_000), config(1, 3, G, 16, 50_000))) {
             try (BehaviourTwoHarness h = virgin(NextBuild.engine(), NextBuild.LEVEL)) {
                 assertEquals(genesis.describe(), Decision.FRESH, h.apply(genesis, 64L));
                 assertEquals(genesis.behaviorVersion, h.engine.meIdentity().behaviorVersion());
@@ -279,8 +278,8 @@ public class BehaviorSwitchTest {
         // Unknown to the next build too, at its own level and below it.
         for (int level = 0; level <= NextBuild.LEVEL; level++) {
             try (BehaviourTwoHarness h = virgin(NextBuild.engine(), level)) {
-                assertEquals(Decision.REJECTED_INVALID, h.apply(config(1, 4, G, 14, 50_000), 64L));
-                assertEquals(Decision.REJECTED_INVALID, h.apply(config(1, 2, G, 16, 50_000), 128L));
+                assertEquals(Decision.REJECTED_INVALID, h.apply(config(1, 4, G, 15, 50_000), 64L));
+                assertEquals(Decision.REJECTED_INVALID, h.apply(config(1, 2, G, 17, 50_000), 128L));
                 assertNoGenesis(h);
                 assertEquals(0, h.failFast.get());
             }
@@ -319,25 +318,25 @@ public class BehaviorSwitchTest {
         }
     }
 
-    // ---- the ceiling covers the behaviour's order wire (behaviour 3 of the next build writes 15) ----
+    // ---- the ceiling covers the behaviour's order wire (behaviour 3 of the next build writes 16) ----
 
     @Test
     public void aSwitchUnderACeilingBelowItsWireIsRefused() {
         try (BehaviourTwoHarness h = next(NextBuild.LEVEL)) {
             final String before = state(h.engine);
-            assertEquals(Decision.REJECTED_SWITCH, h.apply(config(2, 3, G, 14, 50_000), 192L));
+            assertEquals(Decision.REJECTED_SWITCH, h.apply(config(2, 3, G, 15, 50_000), 192L));
             assertEquals(before, state(h.engine));
             assertTrue("nothing journaled", h.drain().isEmpty());
             assertEquals(0, h.failFast.get());
-            assertEquals("with the raise", Decision.SWITCH, h.apply(config(2, 3, G, 15, 50_000), 256L));
+            assertEquals("with the raise", Decision.SWITCH, h.apply(config(2, 3, G, 16, 50_000), 256L));
         }
     }
 
     @Test
     public void aSwitchAfterASeparateRaiseIsAccepted() {
         try (BehaviourTwoHarness h = next(NextBuild.LEVEL)) {
-            assertEquals(Decision.BUMP, h.apply(config(2, 2, G, 15, 50_000), 192L));
-            assertEquals(Decision.SWITCH, h.apply(config(3, 3, G, 15, 50_000), 256L));
+            assertEquals(Decision.BUMP, h.apply(config(2, 2, G, 16, 50_000), 192L));
+            assertEquals(Decision.SWITCH, h.apply(config(3, 3, G, 16, 50_000), 256L));
             assertEquals(3L, h.engine.meIdentity().behaviorVersion());
             assertEquals(2, h.drain().size());
         }
@@ -348,12 +347,12 @@ public class BehaviorSwitchTest {
     public void aGenesisUnderACeilingBelowItsWireIsRefused() {
         try (BehaviourTwoHarness h = virgin(NextBuild.engine(), NextBuild.LEVEL);
              BehaviourTwoHarness older = virgin(Engine.deferredUntilConfig(), NextBuild.LEVEL)) {
-            assertEquals(Decision.REJECTED_INVALID, h.apply(config(1, 3, G, 14, 50_000), 64L));
+            assertEquals(Decision.REJECTED_INVALID, h.apply(config(1, 3, G, 15, 50_000), 64L));
             assertNoGenesis(h);
             assertEquals(0, h.failFast.get());
-            assertEquals(Decision.STOPPED, older.apply(config(1, 3, G, 14, 50_000), 64L));
+            assertEquals(Decision.STOPPED, older.apply(config(1, 3, G, 15, 50_000), 64L));
             assertNoGenesis(older);
-            assertEquals(Decision.FRESH, h.apply(config(1, 3, G, 15, 50_000), 128L));
+            assertEquals(Decision.FRESH, h.apply(config(1, 3, G, 16, 50_000), 128L));
         }
     }
 }

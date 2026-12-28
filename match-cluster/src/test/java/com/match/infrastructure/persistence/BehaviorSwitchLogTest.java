@@ -32,10 +32,10 @@ public class BehaviorSwitchLogTest {
     private static List<Step> log() {
         final List<Step> log = new ArrayList<>();
         log.add(new Step(64, 0, null));
-        final byte[][] first = {engineConfig(1, 2, G, 14, 1_000), create(1, 0, 100, 0, 59_000, 2),
-                engineConfig(2, 3, G, 15, 1_000), create(2, 0, 101, 1, 59_000, 1)};
-        final byte[][] second = {create(3, 0, 102, 0, 58_000, 1), engineConfig(2, 3, G, 15, 1_000),
-                create(4, 0, 103, 1, 59_000, 1), engineConfig(3, 3, G, 15, 1_000), create(5, 0, 104, 0, 57_000, 3)};
+        final byte[][] first = {engineConfig(1, 2, G, 15, 1_000), create(1, 0, 100, 0, 59_000, 2),
+                engineConfig(2, 3, G, 16, 1_000), create(2, 0, 101, 1, 59_000, 1)};
+        final byte[][] second = {create(3, 0, 102, 0, 58_000, 1), engineConfig(2, 3, G, 16, 1_000),
+                create(4, 0, 103, 1, 59_000, 1), engineConfig(3, 3, G, 16, 1_000), create(5, 0, 104, 0, 57_000, 3)};
         long p = 64;
         for (final byte[] f : first) {
             log.add(new Step(p += 128, 0, f));
@@ -91,12 +91,12 @@ public class BehaviorSwitchLogTest {
             assertEquals("the switch under the old leader is refused",
                     List.of(Decision.FRESH, Decision.REJECTED_SWITCH), r.h.decisions);
             assertTrue(before.size() >= 4);
-            before.forEach(f -> assertEquals(2, version(f)));
+            before.forEach(f -> assertEquals(3, version(f)));
             final List<byte[]> after = apply(r, log.subList(7, log.size()));
             assertEquals(List.of(Decision.FRESH, Decision.REJECTED_SWITCH, Decision.SWITCH, Decision.BUMP),
                     r.h.decisions);
             assertTrue(after.size() >= 5);
-            after.forEach(f -> assertEquals(3, version(f)));
+            after.forEach(f -> assertEquals(4, version(f)));
             assertEquals(3L, r.h.engine.meIdentity().behaviorVersion());
         }
     }
@@ -181,7 +181,7 @@ public class BehaviorSwitchLogTest {
         assertEquals(logTime + 5_000, engine.logTime());
     }
 
-    /** The frames the service encodes itself (heartbeat, open orders, journal head) carry the recorded order wire. */
+    /** The frames the service encodes itself (heartbeat, journal head) carry the recorded order wire. */
     @Test
     public void theServicesOwnFramesFollowTheRecordedBehaviour() {
         final AppClusteredService s = AppClusteredService.withEngine(NextBuild.engine());
@@ -197,14 +197,14 @@ public class BehaviorSwitchLogTest {
         final io.aeron.cluster.service.ClientSession admin =
                 TestAuth.session(5, com.openexchange.cluster.auth.ClusterSessionClass.ADMIN);
 
-        send(s, cluster, admin, engineConfig(1, 2, G, 14, 1_000));
-        assertEquals(java.util.Set.of(14), ownFrames(s, cluster, forwarder));
-        send(s, cluster, admin, engineConfig(2, 3, G, 15, 1_000));
+        send(s, cluster, admin, engineConfig(1, 2, G, 15, 1_000));
+        assertEquals(java.util.Set.of(15), ownFrames(s, cluster, forwarder));
+        send(s, cluster, admin, engineConfig(2, 3, G, 16, 1_000));
         assertEquals(3L, engineOf(s).meIdentity().behaviorVersion());
         final JournalHeadRequestTest.Client later = new JournalHeadRequestTest.Client(32);
         cluster.sessions.add(later);
         s.onSessionOpen(later, cluster.time);
-        assertEquals(java.util.Set.of(15), ownFrames(s, cluster, later));
+        assertEquals(java.util.Set.of(16), ownFrames(s, cluster, later));
         s.onTerminate(cluster);
     }
 
@@ -221,15 +221,15 @@ public class BehaviorSwitchLogTest {
         final JournalHeadRequestTest.Client forwarder = new JournalHeadRequestTest.Client(31);
         cluster.sessions.add(forwarder);
         s.onSessionOpen(forwarder, cluster.time);
-        assertEquals("heartbeat, open orders and journal head", java.util.Set.of(14), ownFrames(s, cluster, forwarder));
+        assertEquals("heartbeat and journal head", java.util.Set.of(15), ownFrames(s, cluster, forwarder));
 
         send(s, cluster, TestAuth.session(5, com.openexchange.cluster.auth.ClusterSessionClass.ADMIN),
-                engineConfig(1, 3, G, 15, 1_000));
+                engineConfig(1, 3, G, 16, 1_000));
         assertEquals(3L, engineOf(s).meIdentity().behaviorVersion());
         final JournalHeadRequestTest.Client later = new JournalHeadRequestTest.Client(32);
         cluster.sessions.add(later);
         s.onSessionOpen(later, cluster.time);
-        assertEquals(java.util.Set.of(15), ownFrames(s, cluster, later));
+        assertEquals(java.util.Set.of(16), ownFrames(s, cluster, later));
         s.onTerminate(cluster);
     }
 
@@ -239,12 +239,11 @@ public class BehaviorSwitchLogTest {
                 JournalHeadRequestTest.header(cluster.nextPosition()));
     }
 
-    /** The versions of a heartbeat, an OpenOrdersSnapshot and a JournalHead, all of which {@code session} must get. */
+    /** The versions of a heartbeat and a JournalHead, both of which {@code session} must get. */
     private static java.util.Set<Integer> ownFrames(final AppClusteredService s, final MeStubCluster cluster,
                                                     final JournalHeadRequestTest.Client session) {
         session.offered.clear();
         s.onTimerEvent(s.currentFlushTimerId(), cluster.time); // the hello of a new session
-        send(s, cluster, session, MeSessionAuthorityTest.openOrdersRequest(1));
         send(s, cluster, session, JournalHeadRequestTest.headRequest(1, 2));
         s.onTimerEvent(s.currentFlushTimerId(), cluster.time);
         final java.util.Set<Integer> templates = new java.util.TreeSet<>();
@@ -255,7 +254,6 @@ public class BehaviorSwitchLogTest {
         }
         assertTrue("templates " + templates, templates.containsAll(List.of(
                 com.match.infrastructure.generated.ClusterHeartbeatDecoder.TEMPLATE_ID,
-                com.match.infrastructure.generated.OpenOrdersSnapshotDecoder.TEMPLATE_ID,
                 com.match.infrastructure.generated.JournalHeadDecoder.TEMPLATE_ID)));
         return versions;
     }

@@ -21,7 +21,7 @@ import static org.junit.Assert.*;
 /**
  * No allocation per template-9 or template-10 frame on the service
  * thread at behaviour 2, after warm-up. The frames go through {@link SbeDemuxer#dispatch} into an
- * engine with a real {@code MatchEventPublisher} (egress rings with no-op handlers) and a real
+ * engine with a real {@code MatchEventPublisher} and a real
  * {@code SettlementJournal} whose ring another thread drains, on the array and the direct book.
  * The measured window mixes resting creates, cancels, amends, suppressed duplicates, RELEASED,
  * INVALID, CAPACITY and release frames (APPLIED and all-NOOP); the warm-up runs the same mix, so
@@ -30,6 +30,7 @@ import static org.junit.Assert.*;
  * {@link #TIF_PER_CYCLE} TIF / amend sub-cycles (IOC filled and no match, FOK infeasible and filled, a bounded
  * market buy, a reduced amend and a no-remainder amend, then their ORDER release), about 1k of
  * each in the window.
+ * Measured in a {@link BatchCompileJvm}, so that the result does not depend on the load of the machine.
  */
 public class ZeroAllocDurablePathTest {
 
@@ -173,6 +174,7 @@ public class ZeroAllocDurablePathTest {
                     h.engine.setCurrentLogPosition(position);
                     // The FORWARDER class check is on the measured path (R1-R4, zero allocation).
                     demuxer.dispatch(SbeDemuxer.CLASS_FORWARDER, 3L, b, 0, b.capacity(), ts++);
+                    BatchCompileJvm.awaitRoom(ring);
                 }
                 final long warmApplyErrors = demuxer.applyErrorCount();
                 final int warmLedger = DurableLedgerProbe.ledgerSize(h.engine);
@@ -194,6 +196,7 @@ public class ZeroAllocDurablePathTest {
                     h.engine.setCurrentLogPosition(position);
                     // The FORWARDER class check is on the measured path (R1-R4, zero allocation).
                     demuxer.dispatch(SbeDemuxer.CLASS_FORWARDER, 3L, b, 0, b.capacity(), ts++);
+                    BatchCompileJvm.awaitRoom(ring);
                 }
                 final long allocated = mx.getCurrentThreadAllocatedBytes() - a0 - calibration;
                 final long[] after = causes(h.engine, demuxer);
@@ -255,7 +258,10 @@ public class ZeroAllocDurablePathTest {
 
     @Test
     public void zeroAllocDurablePath() throws Exception {
-        run(engineConfigWith(1, 2, G, 14, C, false, 4_096, 100, 0, 1), "array");
-        run(engineConfigWith(1, 2, G, 14, C, true, 0, 100, 64, 1), "direct");
+        if (!BatchCompileJvm.active()) {
+            BatchCompileJvm.run(ZeroAllocDurablePathTest.class);
+            return;
+        }
+        run(engineConfigWith(1, 2, G, 15, C, false, 4_096, 100, 0, 1), "array");
     }
 }

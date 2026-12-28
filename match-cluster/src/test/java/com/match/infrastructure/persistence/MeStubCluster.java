@@ -39,7 +39,10 @@ final class MeStubCluster implements Cluster {
 
     public int memberId() { return 0; }
     public Aeron aeron() { throw new UnsupportedOperationException(); }
-    public ClusteredServiceContainer.Context context() { throw new UnsupportedOperationException(); }
+    /** Names a media driver that is not there: a test on this stub opens no stream. */
+    public ClusteredServiceContainer.Context context() {
+        return new ClusteredServiceContainer.Context().aeronDirectoryName("/dev/shm/no-driver-of-this-test");
+    }
 
     public ClientSession getClientSession(final long id) {
         for (ClientSession s : sessions) {

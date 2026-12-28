@@ -46,6 +46,12 @@ public final class PackageInterfaces {
      */
     public static final int MARKET_WORST_PRICE_BOUND = 1;
 
+    /**
+     * client-session-limit: the member requires {@code MATCH_MAX_CLIENT_SESSIONS}. Whoever writes its settings sends
+     * that one only to a build that provides this; an earlier build refuses the name and holds 50 sessions.
+     */
+    public static final int CLIENT_SESSION_LIMIT = 1;
+
     private PackageInterfaces() {
     }
 
@@ -61,6 +67,7 @@ public final class PackageInterfaces {
         p.put("engine-http", ENGINE_HTTP);
         p.put("nonzero-fill-quote", NONZERO_FILL_QUOTE);
         p.put("market-worst-price-bound", MARKET_WORST_PRICE_BOUND);
+        p.put("client-session-limit", CLIENT_SESSION_LIMIT);
         return p;
     }
 

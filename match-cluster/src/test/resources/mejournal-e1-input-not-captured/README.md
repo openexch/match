@@ -1,0 +1,1 @@
+Input for readers that must detect a hole in a member's journal: `dark_node_hole` was captured when a member still took a snapshot without waiting for its journal archive, so member 1 lacks records 3 to 7; a member no longer makes this hole itself, but one that is seeded from a snapshot still has one.

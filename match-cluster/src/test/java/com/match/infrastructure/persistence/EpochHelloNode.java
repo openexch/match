@@ -6,8 +6,8 @@ import com.match.domain.FixedPoint;
 import com.match.domain.commands.CreateOrderCommand;
 import com.match.domain.enums.OrderSide;
 import com.match.domain.enums.OrderType;
-import com.match.infrastructure.websocket.PublisherRig;
-import com.match.infrastructure.websocket.NegativeControlSeams;
+import com.match.infrastructure.marketdata.PublisherRig;
+import com.match.infrastructure.marketdata.RecordingAudience;
 import com.openexchange.cluster.SnapshotImageReader;
 import io.aeron.cluster.service.Cluster;
 import io.aeron.logbuffer.FragmentHandler;
@@ -17,11 +17,9 @@ import org.agrona.ExpandableArrayBuffer;
 import org.agrona.concurrent.NoOpIdleStrategy;
 import org.agrona.concurrent.UnsafeBuffer;
 
-import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import java.util.Queue;
 import java.util.concurrent.TimeUnit;
 
 import static com.match.application.engine.BehaviourTwoHarness.G;
@@ -32,8 +30,7 @@ import static org.junit.Assert.assertTrue;
 /**
  * Test scope: the {@link MeEpochHelloTest} node (an {@link AppClusteredService} on a
  * {@link MeStubCluster}, not started, restored from a snapshot image) plus a {@link PublisherRig} over its
- * engine and its own broadcaster, and one FORWARDER session. Every epoch-hello / resnapshot API the ME tests touch goes through this
- * class (the seam fields, the onStart restore step, the role-change probe).
+ * engine under the service's own leadership, with one recording reader, and one FORWARDER session.
  */
 final class EpochHelloNode {
 
@@ -44,20 +41,17 @@ final class EpochHelloNode {
     final LaunchModeServices.Service svc = new LaunchModeServices.Service(true);
     final AppClusteredService s = svc.service;
     final MeEpochHelloTest.RecordingSession session;
+    final RecordingAudience.RecordingReader reader = new RecordingAudience.RecordingReader();
     PublisherRig rig;
 
     EpochHelloNode(final long sessionId) {
         session = new MeEpochHelloTest.RecordingSession(sessionId);
-        s.restoreRepublish = !NegativeControlSeams.off("RESTORE_REPUBLISH");
-        s.resnapshotOnLeader = !NegativeControlSeams.off("RESNAPSHOT_ON_LEADER");
-        // inverted on purpose: listing this name in -Dmatch.test.disable switches the withdrawn order ON
-        s.resnapshotBeforeIsLeader = NegativeControlSeams.off("RESNAPSHOT_BEFORE_IS_LEADER");
     }
 
     /** The image: EngineConfig (ARRAY, markets 1 and 2) at 64, one resting bid on market 1 at 192. */
     static byte[] image() {
         final List<byte[]> f = new ArrayList<>();
-        f.add(engineConfigWith(1, 2, G, 14, 50_000, false, 4096, 100, 0, MARKETS));
+        f.add(engineConfigWith(1, 2, G, 15, 50_000, false, 4096, 100, 0, MARKETS));
         f.add(durableCreate(1, 100, 9001, 0, 59_000, 1));
         final List<Entry> log = positioned(f);
         try (Replica r = new Replica()) {
@@ -67,7 +61,7 @@ final class EpochHelloNode {
         }
     }
 
-    /** Restore through the codec only (the resnapshot-on-leader cases: no restored-book republish involved). */
+    /** Restore through the codec only (the resnapshot-on-leader cases). */
     EpochHelloNode restoreByCodec(final byte[] image) {
         svc.restore(image);
         assertEquals(0, svc.failFast.get());
@@ -86,8 +80,13 @@ final class EpochHelloNode {
         cluster.role = role;
         MeStubCluster.attach(s, cluster);
         s.onNewLeadershipTermEvent(term, cluster.nextPosition(), cluster.time, 0, 0, 7, TimeUnit.MICROSECONDS, 0);
-        rig = new PublisherRig(svc.engine(), PublisherRig.broadcasterOf(s), MARKETS);
+        wirePublishers();
         return this;
+    }
+
+    /** Publishers that see the service's own leadership and offer to {@link #reader}. */
+    void wirePublishers() {
+        rig = new PublisherRig(svc.engine(), new RecordingAudience(s.marketDataStreams()::lead, reader), MARKETS);
     }
 
     void open() {
@@ -107,23 +106,6 @@ final class EpochHelloNode {
         cluster.role = Cluster.Role.FOLLOWER;
         s.onRoleChange(Cluster.Role.FOLLOWER);
         s.onNewLeadershipTermEvent(term, cluster.nextPosition(), cluster.time, 0, 0, 7, TimeUnit.MICROSECONDS, 0);
-    }
-
-    /** One leader flush with egress having flowed just now (keep-warm suppressed), as MeEpochHelloTest. */
-    void busyFlush() {
-        final long now = System.currentTimeMillis();
-        set("lastEgressSendMs", now);
-        set("lastBroadcastEgressMs", now); // the stream every session gets, which times the keep-warm
-        s.onTimerEvent(s.currentFlushTimerId(), cluster.time);
-    }
-
-    /** A node that led {@code agoMs} ago: its periodic resnapshot is not due. */
-    void ledAgo(final long agoMs) {
-        set("lastPeriodicResnapshotMs", System.currentTimeMillis() - agoMs);
-    }
-
-    void roleChangeProbe(final Runnable probe) {
-        s.roleChangeProbe = probe;
     }
 
     /**
@@ -154,29 +136,8 @@ final class EpochHelloNode {
         return Arrays.copyOf(buf.byteArray(), len);
     }
 
-    /** Frames waiting in this node's lossy market-data queue (a follower must hold none). */
-    int marketDataQueued() {
-        try {
-            final Field f = AppClusteredService.class.getDeclaredField("marketDataQueue");
-            f.setAccessible(true);
-            return ((Queue<?>) f.get(s)).size();
-        } catch (ReflectiveOperationException e) {
-            throw new AssertionError(e);
-        }
-    }
-
     List<PublisherRig.BookFrame> received(final int market) {
-        return PublisherRig.bookFrames(session.offered, market);
-    }
-
-    private void set(final String field, final long value) {
-        try {
-            final Field f = AppClusteredService.class.getDeclaredField(field);
-            f.setAccessible(true);
-            f.setLong(s, value);
-        } catch (ReflectiveOperationException e) {
-            throw new AssertionError(e);
-        }
+        return PublisherRig.bookFrames(reader.frames, market);
     }
 
     /** Assert every delta after the first snapshot of {@code frames} chains to the frame before it. */

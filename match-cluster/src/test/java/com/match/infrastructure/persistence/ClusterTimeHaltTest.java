@@ -206,7 +206,6 @@ public class ClusterTimeHaltTest {
 
         final Node n = new Node(configuredUs());
         n.cluster.unit = TimeUnit.MILLISECONDS; // the container read MILLISECONDS from the snapshot
-        n.svc.service.restoreRepublish = false;
         final IllegalStateException[] thrown = new IllegalStateException[1];
         final String stderr = LaunchModeServices.stderrOf(() -> thrown[0] = assertThrows(IllegalStateException.class,
                 () -> n.svc.service.restoreSnapshot(new EpochHelloNode.OneShotSource(image), NoOpIdleStrategy.INSTANCE,
@@ -231,7 +230,6 @@ public class ClusterTimeHaltTest {
         writer.apply(ClusterSessionClass.ADMIN, T0 + 100, engineConfig(1, 2, G, CEILING, 64));
         final byte[] image = writer.snapshot();
         final Node n = new Node(configuredUs());
-        n.svc.service.restoreRepublish = false;
         n.svc.service.restoreSnapshot(new EpochHelloNode.OneShotSource(image), NoOpIdleStrategy.INSTANCE,
                 n.cluster.logPosition, n.cluster.timeUnit());
         assertEquals(0, n.svc.failFast.get());

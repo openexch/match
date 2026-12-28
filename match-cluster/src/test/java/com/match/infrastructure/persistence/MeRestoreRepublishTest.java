@@ -6,7 +6,7 @@ import com.match.domain.commands.CreateOrderCommand;
 import com.match.domain.enums.OrderSide;
 import com.match.domain.enums.OrderType;
 import com.match.application.engine.Engine;
-import com.match.infrastructure.websocket.PublisherRig;
+import com.match.infrastructure.marketdata.PublisherRig;
 import io.aeron.cluster.service.Cluster;
 import org.junit.Test;
 
@@ -41,9 +41,7 @@ public class MeRestoreRepublishTest {
     @Test
     public void restoredQuietMarketPublishesTheImagesBookClock() {
         final EpochHelloNode n = restoredLeader(EpochHelloNode.image(), 71);
-        n.open(); // one generation bump (session open)
         n.rig.flushAll();
-        n.busyFlush();
         final PublisherRig.BookFrame snap = n.received(1).stream().filter(PublisherRig.BookFrame::isSnapshot)
                 .findFirst().orElse(null);
         if (snap == null) {
@@ -52,9 +50,12 @@ public class MeRestoreRepublishTest {
         assertEquals("the restored bid", 1, snap.bids);
         assertEquals("bookVersion: the image's (its last command's position), not P", V1, snap.bookVersion);
         assertEquals("clusterTimeUs: the image's (its last command's time)", T1, snap.clusterTimeUs);
-        // market 2 was never touched: version 0, silent, exactly as on a node that never restarted
+        // market 2 was never touched: an empty book of version 0, exactly as on a node that never restarted
         assertEquals(0, n.bookVersion(2));
-        assertTrue("market 2: nothing published for a never-touched book", n.received(2).isEmpty());
+        assertEquals("market 2: its one full book", 1, n.received(2).size());
+        assertTrue(n.received(2).get(0).isSnapshot());
+        assertEquals(0, n.received(2).get(0).bookVersion);
+        assertEquals(0, n.received(2).get(0).bids + n.received(2).get(0).asks);
     }
 
     @Test
@@ -65,12 +66,11 @@ public class MeRestoreRepublishTest {
         republished.open();
         for (int i = 0; i < 2; i++) {
             republished.rig.flushAll();
-            republished.busyFlush();
         }
         assertFalse("the republished node delivered its book", republished.received(1).isEmpty());
         assertArrayEquals(image, plain.snapshot());
-        // the whole image, log time included: the republished node applied a term event, a session open and timer
-        // entries, all at the stub cluster's time, so its log time is max(the image's, that time), its term is that event
+        // the whole image, log time included: the republished node applied a term event and a session open,
+        // both at the stub cluster's time, so its log time is max(the image's, that time), its term is that event
         // and nothing else moved
         final long logTime = Math.max(LaunchModeServices.logTimeOf(image), republished.cluster.time);
         assertTrue("the entries moved the log time", logTime > LaunchModeServices.logTimeOf(image));
@@ -81,7 +81,7 @@ public class MeRestoreRepublishTest {
     @Test
     public void restoredNodeConvergesAtTheNextCommand() {
         final List<byte[]> frames = new ArrayList<>();
-        frames.add(engineConfigWith(1, 2, G, 14, 50_000, false, 4096, 100, 0, EpochHelloNode.MARKETS));
+        frames.add(engineConfigWith(1, 2, G, 15, 50_000, false, 4096, 100, 0, EpochHelloNode.MARKETS));
         frames.add(durableCreate(1, 100, 9001, 0, 59_000, 1));
         final List<Entry> log = positioned(frames);
         final long q = 8_192;

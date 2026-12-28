@@ -7,7 +7,7 @@ package com.match.application.publisher;
  * <p>The {@link com.match.application.engine.Engine} depends on this interface rather than
  * the concrete {@link MatchEventPublisher} so that the deterministic output of matching
  * (trade executions + order status updates) can be captured inline, on the calling thread,
- * without the async Disruptor. Production wires in {@link MatchEventPublisher}; determinism
+ * without any other thread. Production wires in {@link MatchEventPublisher}; determinism
  * tests wire in a synchronous recorder. The two methods are exactly the ones the engine
  * calls in its hot path — no lifecycle or snapshot concerns belong here.</p>
  */

@@ -30,7 +30,7 @@ public class SnapshotParseBeforeInstallTest {
 
     /** A two-market behaviour-2 image: a bid resting on A (orderId 1, oms 11), an ask on B (orderId 2, oms 12). */
     private static byte[] reference() {
-        try (Run r = freshWith(engineConfigWith(1, 2, G, 14, 50, false, 4096, 100, 0, MARKET_A, MARKET_B))) {
+        try (Run r = freshWith(engineConfigWith(1, 2, G, 15, 50, false, 4096, 100, 0, MARKET_A, MARKET_B))) {
             assertEquals(1L, appliedOrderId(r.send(createOn(MARKET_A, 11, 0, 100, 0, 59_000, 1))));
             assertEquals(2L, appliedOrderId(r.send(createOn(MARKET_B, 12, 0, 101, 1, 61_000, 1))));
             return r.r.snapshot();

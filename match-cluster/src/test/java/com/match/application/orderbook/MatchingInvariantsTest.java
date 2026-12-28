@@ -15,7 +15,7 @@ import static org.junit.Assert.assertTrue;
 /**
  * Property-style tests over a large, SEEDED pseudo-random order stream. Complements the
  * hand-authored determinism corpus by exercising the matching engine at scale while asserting
- * structural invariants and determinism.
+ * structural invariants and determinism, on the engine's book and on the test oracle.
  *
  * <p>Same seed → same stream → same result: the determinism check replays one stream through two
  * independent engines and requires byte-identical trade tapes and final books.</p>
@@ -29,7 +29,19 @@ public class MatchingInvariantsTest {
     /** No crossed book ever, and strict quantity conservation across the whole run. */
     @Test
     public void invariantsHoldOverSeededStream() {
-        DirectMatchingEngine e = new DirectMatchingEngine(BASE_PRICE, MAX_PRICE, TICK_SIZE);
+        invariantsHold(array());
+        invariantsHold(oracle());
+    }
+
+    private static MatchingEngine array() {
+        return new ArrayMatchingEngine(BASE_PRICE, MAX_PRICE, TICK_SIZE, 4096, ArrayMatchingEngine.MAX_MATCHES_PER_ORDER);
+    }
+
+    private static MatchingEngine oracle() {
+        return new DirectMatchingEngine(BASE_PRICE, MAX_PRICE, TICK_SIZE);
+    }
+
+    private static void invariantsHold(MatchingEngine e) {
         List<long[]> stream = genStream(42L, 600);
 
         long restedTotal = 0;   // Σ of remainders that successfully rested on the book
@@ -66,13 +78,21 @@ public class MatchingInvariantsTest {
     public void deterministicAcrossTwoEngines() {
         List<long[]> stream = genStream(1234L, 500);
         assertEquals("same input must produce identical trades and final book",
-                replayAndCapture(stream), replayAndCapture(stream));
+                replayAndCapture(array(), stream), replayAndCapture(array(), stream));
+    }
+
+    /** The oracle, a book written apart from the engine's, trades and rests the same. */
+    @Test
+    public void theOracleGivesTheSameTradesAndBook() {
+        for (long seed = 1; seed <= 20; seed++) {
+            List<long[]> stream = genStream(seed, 500);
+            assertEquals("seed " + seed, replayAndCapture(oracle(), stream), replayAndCapture(array(), stream));
+        }
     }
 
     // ---- helpers ----
 
-    private static String replayAndCapture(List<long[]> stream) {
-        DirectMatchingEngine e = new DirectMatchingEngine(BASE_PRICE, MAX_PRICE, TICK_SIZE);
+    private static String replayAndCapture(MatchingEngine e, List<long[]> stream) {
         StringBuilder sb = new StringBuilder();
         long orderId = 1;
         for (long[] o : stream) {

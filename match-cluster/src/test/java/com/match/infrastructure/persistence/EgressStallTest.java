@@ -8,7 +8,6 @@ import io.aeron.cluster.service.ClientSession;
 import io.aeron.cluster.service.Cluster;
 import io.aeron.logbuffer.BufferClaim;
 import org.agrona.DirectBuffer;
-import org.agrona.concurrent.UnsafeBuffer;
 import org.junit.Before;
 import org.junit.Test;
 
@@ -17,14 +16,10 @@ import java.util.concurrent.TimeUnit;
 import static org.junit.Assert.*;
 
 /**
- * A client that keeps its session open but does not read its egress costs the leader a fixed number of offers per
- * flush, however many frames are queued, and the leader asks the cluster to close it once it accepted nothing for the
- * session timeout. The other sessions receive every frame. A shorter stall, a follower and a pause of the leader
- * itself close nothing.
+ * The leader asks the cluster to close a client that keeps its session open but accepted no egress for the session
+ * timeout. The others keep receiving. A shorter stall, a follower and a pause of the leader itself close nothing.
  */
 public class EgressStallTest {
-
-    private static final int FRAMES = 2_000;
 
     /** A session whose offers answer {@code result} (above 0: accepted). */
     private static final class ScriptedSession implements ClientSession {
@@ -80,16 +75,15 @@ public class EgressStallTest {
         }
     }
 
-    private void enqueue(final int frames) {
-        final UnsafeBuffer frame = new UnsafeBuffer(new byte[64]);
-        for (int i = 0; i < frames; i++) {
-            service.egressBroadcaster().broadcast(frame, 0, 64);
-        }
-    }
-
-    /** One fire of the flush timer with one frame queued. */
+    /** One fire of the flush timer with the heartbeat to every session due. */
     private void fire() {
-        enqueue(1);
+        try {
+            final java.lang.reflect.Field due = AppClusteredService.class.getDeclaredField("lastKeepWarmMs");
+            due.setAccessible(true);
+            due.setLong(service, 0);
+        } catch (final ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
         service.onTimerEvent(service.currentFlushTimerId(), cluster.time);
     }
 
@@ -100,44 +94,12 @@ public class EgressStallTest {
     }
 
     @Test
-    public void aSessionThatRefusesEveryOfferCostsAFixedNumberOfOffersPerFlush() {
-        silent.result = Publication.BACK_PRESSURED;
-        enqueue(FRAMES);
-        service.egressBroadcaster().flush();
-        assertEquals("the reading session receives every frame", FRAMES, reader.accepted);
-        assertTrue("offers to the refusing session in its first flush: " + silent.offers,
-                silent.offers <= EgressStalls.REFUSALS_PER_FLUSH);
-
-        silent.offers = 0;
-        enqueue(FRAMES);
-        service.egressBroadcaster().flush();
-        assertEquals(2 * FRAMES, reader.accepted);
-        assertEquals("one offer per flush while the stall lasts", 1, silent.offers);
-    }
-
-    @Test
-    public void bothDrainsOfAFlushShareTheOffersOfASession() {
-        silent.result = Publication.BACK_PRESSURED;
-        fire();
-        silent.offers = 0;
-        final UnsafeBuffer frame = new UnsafeBuffer(new byte[64]);
-        for (int i = 0; i < 100; i++) {
-            service.egressBroadcaster().broadcastReliable(frame, 0, 64);
-        }
-        enqueue(100);
-        service.egressBroadcaster().flush();
-        assertEquals("settlement and market data together", 1, silent.offers);
-    }
-
-    @Test
-    public void aSessionThatReadsAgainReceivesEveryFrameFromThen() {
+    public void aSessionThatReadsAgainStartsACountOfItsOwn() {
         silent.result = Publication.BACK_PRESSURED;
         fire(EgressStalls.CLOSE_AFTER_FIRES - 1);
         silent.result = 1;
-        silent.accepted = 0;
-        enqueue(FRAMES);
-        service.egressBroadcaster().flush();
-        assertEquals(FRAMES, silent.accepted);
+        fire();
+        assertEquals(1, silent.accepted);
 
         // the count starts again: a second stall of the same length closes nothing
         silent.result = Publication.BACK_PRESSURED;
@@ -160,8 +122,7 @@ public class EgressStallTest {
         fire(3);
         assertEquals(0, silent.offers);
         assertEquals(1, silent.closeRequests);
-        assertEquals("the reading session received every frame", EgressStalls.CLOSE_AFTER_FIRES + 3, reader.accepted
-                - (int) service.epochHelloSentCount());
+        assertEquals("the reading session received every frame", EgressStalls.CLOSE_AFTER_FIRES + 3, reader.accepted);
     }
 
     @Test

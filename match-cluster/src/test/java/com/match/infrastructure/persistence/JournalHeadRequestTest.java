@@ -24,7 +24,7 @@ import static com.match.infrastructure.persistence.MeSessionAuthorityTest.*;
 import static org.junit.Assert.*;
 
 /**
- * RequestJournalHead: a FORWARDER's question through the log. The leader answers the session that asked with the
+ * RequestJournalHead: a question of a FORWARDER or an ADMIN session through the log. The leader answers the session that asked with the
  * journal head at the question's own position; nothing else sees it and no state moves.
  */
 public class JournalHeadRequestTest {
@@ -43,7 +43,7 @@ public class JournalHeadRequestTest {
             final UnsafeBuffer b = new UnsafeBuffer(f);
             final MessageHeaderDecoder h = new MessageHeaderDecoder().wrap(b, 0);
             if (h.templateId() == JournalHeadDecoder.TEMPLATE_ID) {
-                assertEquals("order wire of behaviour 2", 14, h.version());
+                assertEquals("order wire of behaviour 2", 15, h.version());
                 assertEquals(MessageHeaderDecoder.ENCODED_LENGTH + JournalHeadDecoder.BLOCK_LENGTH, f.length);
                 final JournalHeadDecoder d = new JournalHeadDecoder().wrapAndApplyHeader(b, 0, h);
                 out.add(List.of(d.checkTerm(), d.checkTimeUs(), d.journalHead()));
@@ -55,20 +55,23 @@ public class JournalHeadRequestTest {
     // ---- the demuxer ----
 
     @Test
-    public void onlyAForwarderMayAsk() {
+    public void onlyAForwarderAndAnAdminMayAsk() {
         try (Replica r = new Replica()) {
             final List<List<Long>> asked = new ArrayList<>();
             r.demuxer.setJournalHeadRequestHandler((session, term, time) -> asked.add(List.of(session, term, time)));
-            applyAs(r, ADMIN, new Entry(engineConfig(1, 2, G, 14, 1_000), 64L, 1_000L));
+            applyAs(r, ADMIN, new Entry(engineConfig(1, 2, G, 15, 1_000), 64L, 1_000L));
             final byte[] before = r.snapshot();
             long p = 192;
-            for (final int other : new int[] {GATEWAY, ADMIN, REPLICA}) {
+            for (final int other : new int[] {0, GATEWAY, 3, 5, 6, REPLICA, 8}) {
                 assertTrue(applyAs(r, other, new Entry(headRequest(1, 2), p += 128, 1_000L)).isEmpty());
             }
             assertEquals(List.of(), asked);
-            assertEquals(3, r.demuxer.unauthorizedRejectCount());
+            assertEquals(7, r.demuxer.unauthorizedRejectCount());
             assertTrue(applyAs(r, FORWARDER, new Entry(headRequest(7, 8), p += 128, 1_000L)).isEmpty());
-            assertEquals("the asking session and its own words", List.of(List.of(9L, 7L, 8L)), asked);
+            assertTrue(applyAs(r, ADMIN, new Entry(headRequest(17, 18), p += 128, 1_000L)).isEmpty());
+            assertEquals("the asking session and its own words", List.of(List.of(9L, 7L, 8L), List.of(9L, 17L, 18L)),
+                    asked);
+            assertEquals("both were served", 7, r.demuxer.unauthorizedRejectCount());
             assertArrayEquals("no state moved", before, r.snapshot());
             assertEquals(0, r.demuxer.unknownTemplateDropCount());
         }
@@ -86,7 +89,7 @@ public class JournalHeadRequestTest {
             new UnsafeBuffer(block).putShort(0, (short) (RequestJournalHeadEncoder.BLOCK_LENGTH - 8));
             long p = 64;
             for (final byte[] bad : List.of(shorter, longer, block, withHeaderVersion(good, 13),
-                    withHeaderVersion(good, 15))) {
+                    withHeaderVersion(good, 16))) {
                 applyAs(r, FORWARDER, new Entry(bad, p += 128, 1_000L));
             }
             assertEquals(List.of(), asked);
@@ -97,21 +100,27 @@ public class JournalHeadRequestTest {
 
     // ---- the service ----
 
-    /** A FORWARDER session that takes every frame, but not the next {@code refuse} journal heads. */
+    /** A session, FORWARDER unless named, that takes every frame, but not the next {@code refuse} journal heads. */
     static final class Client implements io.aeron.cluster.service.ClientSession {
         final long id;
+        final com.openexchange.cluster.auth.ClusterSessionClass sessionClass;
         final List<byte[]> offered = new ArrayList<>();
         int refuse;
 
         Client(final long id) {
+            this(id, com.openexchange.cluster.auth.ClusterSessionClass.FORWARDER);
+        }
+
+        Client(final long id, final com.openexchange.cluster.auth.ClusterSessionClass sessionClass) {
             this.id = id;
+            this.sessionClass = sessionClass;
         }
 
         public long id() { return id; }
         public int responseStreamId() { return 0; }
         public String responseChannel() { return "aeron:ipc"; }
         public byte[] encodedPrincipal() {
-            return TestAuth.principal(com.openexchange.cluster.auth.ClusterSessionClass.FORWARDER);
+            return TestAuth.principal(sessionClass);
         }
         public void close() { }
         public boolean isClosing() { return false; }
@@ -169,7 +178,7 @@ public class JournalHeadRequestTest {
 
         void genesisAndOrders(final int orders) {
             send(TestAuth.session(5, com.openexchange.cluster.auth.ClusterSessionClass.ADMIN),
-                    engineConfig(1, 2, G, 14, 1_000));
+                    engineConfig(1, 2, G, 15, 1_000));
             for (int i = 0; i < orders; i++) {
                 send(asker, create(100 + i, 0, 100, 0, 59_000, 1));
             }
@@ -227,6 +236,30 @@ public class JournalHeadRequestTest {
         n.send(n.asker, headRequest(42, 5_000_002));
         assertEquals("the next question sees the new record", List.of(42L, 5_000_002L, head + 1),
                 heads(n.asker.offered).get(1));
+    }
+
+    /** The same log on a leader and on a follower, with an ADMIN's questions in it and without them: one state. */
+    @Test
+    public void anAdminIsAnsweredByTheLeaderAloneAndEveryMemberHoldsTheSameState() {
+        final List<byte[]> states = new ArrayList<>();
+        for (final Cluster.Role role : new Cluster.Role[] {Cluster.Role.LEADER, Cluster.Role.FOLLOWER}) {
+            final Node n = node(role);
+            final Client admin = new Client(23, com.openexchange.cluster.auth.ClusterSessionClass.ADMIN);
+            n.cluster.sessions.add(admin);
+            n.s.onSessionOpen(admin, n.cluster.time);
+            n.genesisAndOrders(3);
+            final long head = n.engine().meIdentity().journalHead();
+            final byte[] before = n.state();
+            n.send(admin, headRequest(51, 6_000_001));
+            assertArrayEquals(role + ": no state moved", before, n.state());
+            assertEquals("no journalSeq consumed", head, n.engine().meIdentity().journalHead());
+            assertEquals(role == Cluster.Role.LEADER ? List.of(List.of(51L, 6_000_001L, head)) : List.of(),
+                    heads(admin.offered));
+            assertEquals("nobody else", List.of(), heads(n.asker.offered));
+            n.send(n.asker, create(200, 0, 100, 0, 59_000, 1));
+            states.add(n.state());
+        }
+        assertArrayEquals("leader == follower", states.get(0), states.get(1));
     }
 
     @Test

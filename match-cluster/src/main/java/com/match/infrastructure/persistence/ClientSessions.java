@@ -26,30 +26,24 @@ import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
  * Manages client sessions within the cluster.
- * Thread-safe to allow MarketPublisher flush thread to check hasSubscribers().
+ * Thread-safe: the metrics endpoint reads the lists.
  *
- * <p>Every session receives the market data. The settlement egress (order status, trade executions with both
- * parties, open-orders snapshots) carries user and order ids and goes only to the sessions whose authenticated class
- * consumes it: FORWARDER (the durable lane) and ADMIN (the open-orders reconciliation it may request). A GATEWAY
- * session (market data on an internet-facing host) and any other class never receive it. The class is read once,
- * here, from the principal Aeron hands with the session: at session open on every member and, after a restart, from
- * the container's own session snapshot before onStart, so the split holds on whichever member leads. The egress
- * path then reads a precomputed list and does no per-message lookup.</p>
+ * <p>Market data goes to the sessions of the two classes that consume it, GATEWAY and FORWARDER, each on a stream of
+ * its own. The class is read once, here, from the principal Aeron hands with the session: at session open on every
+ * member and, after a restart, from the container's own session snapshot before onStart, so the same sessions are
+ * entitled on whichever member leads.</p>
  */
 public class ClientSessions
 {
     // CopyOnWriteArrayList is thread-safe for concurrent reads
     // Session add/remove is infrequent, so copy-on-write overhead is acceptable
     private final List<ClientSession> allSessions = new CopyOnWriteArrayList<>();
-    private final List<ClientSession> settlementSessions = new CopyOnWriteArrayList<>();
+    private final List<ClientSession> marketDataSessions = new CopyOnWriteArrayList<>();
 
-    /**
-     * Whether a session of {@code classCode} (a {@link ClusterSessionClass} code) receives the settlement egress.
-     * An unknown or absent class receives nothing.
-     */
-    static boolean receivesSettlement(final int classCode)
+    /** Whether a session of {@code classCode} gets a market data stream. Every other class gets none. */
+    static boolean receivesMarketData(final int classCode)
     {
-        return classCode == ClusterSessionClass.FORWARDER.code() || classCode == ClusterSessionClass.ADMIN.code();
+        return classCode == ClusterSessionClass.GATEWAY.code() || classCode == ClusterSessionClass.FORWARDER.code();
     }
 
     /**
@@ -59,9 +53,10 @@ public class ClientSessions
     public void addSession(final ClientSession session)
     {
         allSessions.add(session);
-        if (receivesSettlement(ClusterPrincipal.classCodeOf(session.encodedPrincipal())))
+        final int classCode = ClusterPrincipal.classCodeOf(session.encodedPrincipal());
+        if (receivesMarketData(classCode))
         {
-            settlementSessions.add(session);
+            marketDataSessions.add(session);
         }
     }
 
@@ -72,11 +67,11 @@ public class ClientSessions
     public void removeSession(final ClientSession session)
     {
         allSessions.remove(session);
-        settlementSessions.remove(session);
+        marketDataSessions.remove(session);
     }
 
     /**
-     * Gets all client sessions known: the market data audience.
+     * Gets all client sessions known.
      * @return the list of client sessions
      */
     public List<ClientSession> getAllSessions()
@@ -85,11 +80,11 @@ public class ClientSessions
     }
 
     /**
-     * The sessions entitled to the settlement egress (FORWARDER and ADMIN), a subset of {@link #getAllSessions()}.
-     * @return the list of settlement sessions
+     * The sessions entitled to a market data stream (GATEWAY and FORWARDER), in the order they opened.
+     * @return the list of market data sessions
      */
-    public List<ClientSession> getSettlementSessions()
+    public List<ClientSession> getMarketDataSessions()
     {
-        return settlementSessions;
+        return marketDataSessions;
     }
 }

@@ -175,7 +175,7 @@ public class SnapshotLedgerV2Test {
         final byte[] configured;
         try (Run r = reference(); Replica genesis = new Replica()) {
             good = r.r.snapshot();
-            genesis.apply(new Entry(engineConfig(1, 2, com.match.application.engine.BehaviourTwoHarness.G, 14, C),
+            genesis.apply(new Entry(engineConfig(1, 2, com.match.application.engine.BehaviourTwoHarness.G, 15, C),
                     64L, 1_000L));
             configured = body2(genesis.snapshot());
         }

@@ -26,25 +26,13 @@ import static org.junit.Assert.*;
 
 /**
  * Native IOC and FOK on behaviour-2 LIMIT creates and
- * the bounded market buy, on the array and the direct book. Every command is a v12 frame through
+ * the bounded market buy. Every command is a v12 frame through
  * the real {@link SbeDemuxer}; assertions read the journal, the books and the engine state.
  */
-@RunWith(Parameterized.class)
 public class TifNativeTest {
 
-    @Parameters(name = "{0}")
-    public static Collection<Object[]> impls() {
-        return Arrays.asList(new Object[]{"array"}, new Object[]{"direct"});
-    }
-
-    private final boolean direct;
-
-    public TifNativeTest(String impl) {
-        this.direct = "direct".equals(impl);
-    }
-
     private Run fresh(int cap) {
-        return freshWith(TifFrames.config(direct, cap, 8));
+        return freshWith(TifFrames.config(cap));
     }
 
     private static long rest(Run r, long h, long user, int side, double price, double qty) {
@@ -182,19 +170,17 @@ public class TifNativeTest {
         }
     }
 
-    /** A full direct level is walked to its last order; the array book gives the same journal. */
+    /** A FOK that needs the last order of a full level of the oracle's book; the array book gives the same journal. */
     @Test
     public void fokNeedsLastOrderOfFullDirectLevel() {
         final List<byte[]> fok;
         final List<byte[]> arrayFok;
-        try (Run d = freshWith(TifFrames.config(true, 10, 4));
-             Run a = freshWith(TifFrames.config(false, 10, 0))) {
+        try (Run d = oracleWith(TifFrames.config(10), 4);
+             Run a = freshWith(TifFrames.config(10))) {
             for (int j = 0; j < 4; j++) {
                 rest(d, 1 + j, 100 + j, ASK, 60_000, 1);
                 rest(a, 1 + j, 100 + j, ASK, 60_000, 1);
             }
-            assertEquals("the direct level is full: no slot left", 0,
-                    OrderBookProbe.TIF_APIS ? OrderBookProbe.directFreeSlots(book(d), true, fp(60_000)) : 0);
             assertTrue("pre-walk: the 4th order of a full level counts",
                     OrderBookProbe.canFillCompletely(book(d), true, fp(60_000), fp(4)));
             assertFalse("pre-walk: 5 is not there", OrderBookProbe.canFillCompletely(book(d), true, fp(60_000), fp(5)));
@@ -205,59 +191,6 @@ public class TifNativeTest {
         assertEquals(FILLED, o.status());
         assertEquals("four trades", 4, of(fok, 1).size());
         assertFramesEqual("direct full level == array", arrayFok, fok);
-    }
-
-    /** Head tombstones on direct; the pre-walk frees nothing and moves no head. */
-    @Test
-    public void fokPreWalkIsReadOnlyOnDirectTombstones() {
-        if (!direct) {
-            return;
-        }
-        final List<byte[]> followA = new java.util.ArrayList<>();
-        final List<byte[]> followB = new java.util.ArrayList<>();
-        try (Run a = freshWith(TifFrames.config(true, 100, 8));
-             Run b = freshWith(TifFrames.config(true, 100, 8))) {
-            for (Run r : new Run[]{a, b}) {
-                final long o1 = rest(r, 1, 100, ASK, 60_000, 1);
-                final long o2 = rest(r, 2, 101, ASK, 60_000, 1);
-                rest(r, 3, 102, ASK, 60_000, 1);
-                rest(r, 4, 103, ASK, 60_000, 1);
-                appliedOrderId(r.send(cancel(1, 1, 100, o1)));
-                appliedOrderId(r.send(cancel(2, 1, 101, o2)));
-            }
-            final MatchingEngine me = book(a);
-            final int free = OrderBookProbe.directFreeSlots(me, true, fp(60_000));
-            final int head = OrderBookProbe.directHeadSlot(me, true, fp(60_000));
-            if (OrderBookProbe.TIF_APIS) { // the precondition reads TIF test access (the base copy returns sentinels)
-                assertArrayEquals("two head tombstones", new int[]{2, 0}, OrderBookProbe.directTombstones(me, true, fp(60_000)));
-            }
-            final long[] asks = me.getAskOrders();
-            final long av = me.getAskVersion();
-            // A: the infeasible FOK. B (the twin that never saw it): an IOC at a non-crossing price,
-            // the same journal shape (one orderId, terminal CANCELLED + record 3).
-            final List<byte[]> fa = a.send(limit(9, 0, 200, BID, 60_000, 5, FOK));
-            b.send(limit(9, 0, 200, BID, 59_000, 5, IOC));
-            final CommandOutcomeDecoder o = outcome(fa);
-            assertEquals(0, of(fa, 1).size());
-            assertEquals(CANCELLED, o.status());
-            assertEquals(FOK_UNFILLABLE, o.reason());
-            assertEquals("free-slot stack unchanged", free, OrderBookProbe.directFreeSlots(me, true, fp(60_000)));
-            assertEquals("head slot unchanged", head, OrderBookProbe.directHeadSlot(me, true, fp(60_000)));
-            assertArrayEquals("head tombstones still there", new int[]{2, 0},
-                    OrderBookProbe.directTombstones(me, true, fp(60_000)));
-            assertArrayEquals(asks, me.getAskOrders());
-            assertEquals(av, me.getAskVersion());
-            // Follow-ups: refill the level to full (compaction), then sweep it.
-            for (Run r : new Run[]{a, b}) {
-                final List<byte[]> out = r == a ? followA : followB;
-                for (int j = 0; j < 6; j++) {
-                    out.addAll(r.send(limit(20 + j, 0, 300 + j, ASK, 60_000, 1, GTC)));
-                }
-                out.addAll(r.send(limit(30, 0, 400, BID, 60_000, 9, GTC)));
-                out.addAll(r.send(limit(31, 0, 401, BID, 60_000, 1, FOK)));
-            }
-        }
-        assertFramesEqual("follow-ups after the FOK == the twin", followB, followA);
     }
 
     // ==================== market buy bound ====================
@@ -341,8 +274,8 @@ public class TifNativeTest {
     // ==================== market worst price ====================
 
     /** The makers of the bound tests: asks 60000..60003 or bids 60003..60000, 1 each (best first). */
-    private static Run ladder(boolean direct, int cap, int takerSide) {
-        final Run r = freshWith(TifFrames.config(direct, cap, 16));
+    private static Run ladder(int cap, int takerSide) {
+        final Run r = freshWith(TifFrames.config(cap));
         for (int j = 0; j < 4; j++) {
             rest(r, 1 + j, 100 + j, 1 - takerSide, takerSide == BID ? 60_000 + j : 60_003 - j, 1);
         }
@@ -372,40 +305,36 @@ public class TifNativeTest {
 
     @Test
     public void marketOrderTakesNoLevelBeyondItsWorstPrice() {
-        for (boolean direct : new boolean[]{false, true}) {
-            for (int side : new int[]{BID, ASK}) {
-                final int dir = side == BID ? 1 : -1;
-                final long best = fp(side == BID ? 60_000 : 60_003);
-                final long tick = fp(1);
-                try (Run r = ladder(direct, 100, side)) {       // one raw unit better than the first level
-                    bounded(r, side, best - dir, 0, REJECTED, PROTECTION_PRICE);
-                }
-                try (Run r = ladder(direct, 100, side)) {       // at the first level
-                    bounded(r, side, best, 1, CANCELLED, PROTECTION_PRICE);
-                }
-                try (Run r = ladder(direct, 100, side)) {       // between the second and the third
-                    bounded(r, side, best + dir * (tick + tick / 2), 2, CANCELLED, PROTECTION_PRICE);
-                }
-                try (Run r = ladder(direct, 100, side)) {       // at the last: the book ends, not the bound
-                    bounded(r, side, best + dir * 3 * tick, 4, CANCELLED, IOC_REMAINDER);
-                }
-                try (Run r = ladder(direct, 2, side)) {         // the match cap fires inside the bound
-                    bounded(r, side, best + dir * 2 * tick, 2, CANCELLED, MATCH_LIMIT);
-                }
+        for (int side : new int[]{BID, ASK}) {
+            final int dir = side == BID ? 1 : -1;
+            final long best = fp(side == BID ? 60_000 : 60_003);
+            final long tick = fp(1);
+            try (Run r = ladder(100, side)) {       // one raw unit better than the first level
+                bounded(r, side, best - dir, 0, REJECTED, PROTECTION_PRICE);
+            }
+            try (Run r = ladder(100, side)) {       // at the first level
+                bounded(r, side, best, 1, CANCELLED, PROTECTION_PRICE);
+            }
+            try (Run r = ladder(100, side)) {       // between the second and the third
+                bounded(r, side, best + dir * (tick + tick / 2), 2, CANCELLED, PROTECTION_PRICE);
+            }
+            try (Run r = ladder(100, side)) {       // at the last: the book ends, not the bound
+                bounded(r, side, best + dir * 3 * tick, 4, CANCELLED, IOC_REMAINDER);
+            }
+            try (Run r = ladder(2, side)) {         // the match cap fires inside the bound
+                bounded(r, side, best + dir * 2 * tick, 2, CANCELLED, MATCH_LIMIT);
             }
         }
     }
 
     @Test
     public void marketQuantityFilledAtTheWorstPriceIsFilled() {
-        for (boolean direct : new boolean[]{false, true}) {
-            for (int side : new int[]{BID, ASK}) {
-                try (Run r = ladder(direct, 100, side)) {
-                    final CommandOutcomeDecoder o = outcome(r.send(marketAt(9, 0, 200, side,
-                            fp(side == BID ? 60_001 : 60_002), 2, side == BID ? 10_000_000 : 0, GTC)));
-                    assertEquals(FILLED, o.status());
-                    assertEquals(NONE, o.reason());
-                }
+        for (int side : new int[]{BID, ASK}) {
+            try (Run r = ladder(100, side)) {
+                final CommandOutcomeDecoder o = outcome(r.send(marketAt(9, 0, 200, side,
+                        fp(side == BID ? 60_001 : 60_002), 2, side == BID ? 10_000_000 : 0, GTC)));
+                assertEquals(FILLED, o.status());
+                assertEquals(NONE, o.reason());
             }
         }
     }
@@ -413,29 +342,27 @@ public class TifNativeTest {
     /** The bound is the reason only when it ended the sweep; a budget that ends inside it keeps its own. */
     @Test
     public void marketBuyBudgetAndWorstPrice() {
-        for (boolean direct : new boolean[]{false, true}) {
-            try (Run r = ladder(direct, 100, BID)) {            // both: the budget pays level 1 exactly, level 2 is beyond
-                final CommandOutcomeDecoder o = outcome(r.send(marketAt(9, 0, 200, BID, fp(60_000), 10, 60_000, GTC)));
-                assertEquals(CANCELLED, o.status());
-                assertEquals("the bound wins", PROTECTION_PRICE, o.reason());
-            }
-            try (Run r = ladder(direct, 100, BID)) {            // the budget ends inside level 1
-                final List<byte[]> f = r.send(marketAt(9, 0, 200, BID, fp(60_000), 10, 30_000, GTC));
-                assertEquals(fp(0.5), tradedQuantity(f));
-                assertEquals(BUDGET_EXHAUSTED, outcome(f).reason());
-            }
-            try (Run r = ladder(direct, 100, BID)) {            // the budget pays nothing and nothing is inside
-                final CommandOutcomeDecoder o = outcome(r.send(marketAt(9, 0, 200, BID, fp(59_999), 10, 0.0001, GTC)));
-                assertEquals(REJECTED, o.status());
-                assertEquals(PROTECTION_PRICE, o.reason());
-            }
+        try (Run r = ladder(100, BID)) {            // both: the budget pays level 1 exactly, level 2 is beyond
+            final CommandOutcomeDecoder o = outcome(r.send(marketAt(9, 0, 200, BID, fp(60_000), 10, 60_000, GTC)));
+            assertEquals(CANCELLED, o.status());
+            assertEquals("the bound wins", PROTECTION_PRICE, o.reason());
+        }
+        try (Run r = ladder(100, BID)) {            // the budget ends inside level 1
+            final List<byte[]> f = r.send(marketAt(9, 0, 200, BID, fp(60_000), 10, 30_000, GTC));
+            assertEquals(fp(0.5), tradedQuantity(f));
+            assertEquals(BUDGET_EXHAUSTED, outcome(f).reason());
+        }
+        try (Run r = ladder(100, BID)) {            // the budget pays nothing and nothing is inside
+            final CommandOutcomeDecoder o = outcome(r.send(marketAt(9, 0, 200, BID, fp(59_999), 10, 0.0001, GTC)));
+            assertEquals(REJECTED, o.status());
+            assertEquals(PROTECTION_PRICE, o.reason());
         }
     }
 
     /** There is no "any price" market order: a create without a worst price is journaled INVALID and applies nothing. */
     @Test
     public void marketWithoutAWorstPriceIsInvalid() {
-        try (Run r = ladder(false, 100, BID)) {
+        try (Run r = ladder(100, BID)) {
             final int ledger = DurableLedgerProbe.ledgerSize(r.engine());
             final long next = r.engine().getOrderIdGenerator();
             long h = 9;

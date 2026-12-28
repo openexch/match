@@ -98,6 +98,14 @@ public class ConfigStatusFileClusterTest {
                 + "\"engine\":\"match\",\"member\":" + m.id + ","));
         assertEquals("member " + m.id + " file = its replicated config",
                 expectedReplicated(m.engine().getEngineConfig()), replicated(json));
+        final String page = m.service.renderMetrics(); // from what the service thread published, not from the engine
+        final com.match.application.engine.EngineConfigState c = m.engine().getEngineConfig();
+        for (final String series : new String[] {"match_engine_effective_config_version " + c.configVersion,
+                "match_engine_behavior_version " + c.behaviorVersion, "match_engine_me_epoch " + c.genesisId,
+                "match_engine_effective_book_capacity " + c.bookCapacity,
+                "match_command_ledger_capacity " + m.engine().ledgerV2().capacity()}) {
+            assertTrue("member " + m.id + " shows " + series, page.contains("\n" + series + "\n"));
+        }
     }
 
     private static boolean awaitWrites(final MeClusterHarness h, final AeronCluster client, final long n,
@@ -162,7 +170,7 @@ public class ConfigStatusFileClusterTest {
                 }
 
                 // The genesis: every member writes the config it recorded, at the same entry.
-                assertTrue(MeClusterHarness.offer(admin, engineConfig(1, 2, G, 14, 1_000), 10_000) > 0);
+                assertTrue(MeClusterHarness.offer(admin, engineConfig(1, 2, G, 15, 1_000), 10_000) > 0);
                 assertTrue("every member handled the genesis", awaitWrites(h, admin, 1, h.members));
                 String genesisPosition = null;
                 String genesisTime = null;
@@ -207,7 +215,7 @@ public class ConfigStatusFileClusterTest {
                 assertEquals(genesisTime, field(afterReplay, "appliedAt"));
 
                 // A DUPLICATE of the genesis writes nothing.
-                assertTrue(MeClusterHarness.offer(admin, engineConfig(1, 2, G, 14, 1_000), 10_000) > 0);
+                assertTrue(MeClusterHarness.offer(admin, engineConfig(1, 2, G, 15, 1_000), 10_000) > 0);
                 awaitDecided(admin, h, "match_engine_config_duplicates_total 1\n");
                 assertNoNewWrite(admin, h, 1);
 
@@ -232,7 +240,7 @@ public class ConfigStatusFileClusterTest {
                 }
 
                 // A BUMP (configVersion 2) rewrites the file on every member.
-                assertTrue(MeClusterHarness.offer(admin, engineConfig(2, 2, G, 14, 1_000), 10_000) > 0);
+                assertTrue(MeClusterHarness.offer(admin, engineConfig(2, 2, G, 15, 1_000), 10_000) > 0);
                 assertTrue("every member handled the bump", awaitWrites(h, admin, 2, h.members));
                 String bumpPosition = null;
                 for (MeClusterHarness.Member m : h.members) {
@@ -249,9 +257,9 @@ public class ConfigStatusFileClusterTest {
                 assertTrue("a later entry", Long.parseLong(bumpPosition) > Long.parseLong(genesisPosition));
 
                 // A STALE config (cv 1 under the recorded 2) and a REJECTED one (another genesis id) write nothing.
-                assertTrue(MeClusterHarness.offer(admin, engineConfig(1, 2, G, 14, 1_000), 10_000) > 0);
+                assertTrue(MeClusterHarness.offer(admin, engineConfig(1, 2, G, 15, 1_000), 10_000) > 0);
                 awaitDecided(admin, h, "match_engine_config_stale_total 1\n");
-                assertTrue(MeClusterHarness.offer(admin, engineConfig(3, 2, G + 1, 14, 1_000), 10_000) > 0);
+                assertTrue(MeClusterHarness.offer(admin, engineConfig(3, 2, G + 1, 15, 1_000), 10_000) > 0);
                 awaitDecided(admin, h, "match_engine_config_rejects_total 1\n");
                 assertNoNewWrite(admin, h, 2);
 

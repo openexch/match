@@ -26,7 +26,7 @@ public class LedgerV2SpliceDeterminismTest {
     /** Orders 1 and 2 get orderIds 1 and 2 (the engine's first two ids). */
     static List<byte[]> log() {
         final List<byte[]> f = new ArrayList<>();
-        f.add(engineConfig(1, 2, G, 14, 8));                 // 0 FRESH, C = 8
+        f.add(engineConfig(1, 2, G, 15, 8));                 // 0 FRESH, C = 8
         f.add(create(1, 0, 100, 0, 59_000, 1));               // 1 leg 1 rests
         f.add(create(2, 0, 100, 0, 59_001, 1));               // 2 leg 2 rests
         f.add(cancel(2, 1, 100, 2));                          // 3 cancel leg 2
@@ -38,11 +38,13 @@ public class LedgerV2SpliceDeterminismTest {
         f.add(cancel(1, 1, 100, 1));                          // 9 owner cancel (ownership read from the book)
         f.add(releaseFrame(5, order(1)));                     // 10 ORDER(1) APPLIED
         for (long h = 3; h <= 11; h++) {
-            f.add(create(h, 0, 100, 0, 58_000 + h, 1));       // 11..18 recorded, 19 CAPACITY
+            // 11..18 recorded, 19 CAPACITY; the last ones do not rest, or the mix below would find no place
+            f.add(h < 8 ? create(h, 0, 100, 0, 58_000 + h, 1)
+                    : TifFrames.limit(h, 0, 100, 0, 58_000 + h, 1, TifFrames.IOC));
         }
         f.add(releaseFrame(6, upTo(3, 0)));                   // 20 room
-        f.add(create(11, 0, 100, 0, 58_011, 1));              // 21 APPLIED now
-        f.add(create(11, 0, 100, 0, 58_011, 1));              // 22 suppressed duplicate
+        f.add(TifFrames.limit(11, 0, 100, 0, 58_011, 1, TifFrames.IOC));   // 21 APPLIED now
+        f.add(TifFrames.limit(11, 0, 100, 0, 58_011, 1, TifFrames.IOC));   // 22 suppressed duplicate
         // ---- TIF / amend mix (orderIds continue at 12) ----
         f.add(releaseFrame(7, upTo(4, 0), upTo(5, 0), upTo(6, 0), upTo(7, 0), upTo(8, 0), upTo(9, 0), upTo(10, 0),
                 upTo(11, 0)));                                // 23 room: ledger 0

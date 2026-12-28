@@ -8,15 +8,11 @@ import com.match.infrastructure.mejournal.generated.CommandOutcomeDecoder;
 import com.match.infrastructure.mejournal.generated.TerminalDecoder;
 import com.openexchange.cluster.auth.ClusterSessionClass;
 import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.junit.runners.Parameterized;
-import org.junit.runners.Parameterized.Parameters;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -29,27 +25,15 @@ import static org.junit.Assert.*;
 
 /**
  * The time limit of an immediate order ({@code executeBeforeUs}): a MARKET, IOC or FOK create applied at a log time
- * above it is REJECTED TOO_LATE and touches no book. On the array and the direct book, every command a frame through
+ * above it is REJECTED TOO_LATE and touches no book. Every command a frame through
  * the real {@link SbeDemuxer}; assertions read the journal, the books and the replicated state. The clock tests run
  * the production service; its counters on /metrics are in {@link ImmediateOrderMetricsTest}.
  */
-@RunWith(Parameterized.class)
 public class ImmediateOrderTimeLimitTest {
 
     /** Independent of the generated codec: the 8-byte header, then the field at offset 80 of the root block. */
     private static final int LIMIT_AT = 8 + 80;
     private static final long T0 = 1_700_000_000_000_000L;
-
-    @Parameters(name = "{0}")
-    public static Collection<Object[]> impls() {
-        return Arrays.asList(new Object[]{"array"}, new Object[]{"direct"});
-    }
-
-    private final boolean direct;
-
-    public ImmediateOrderTimeLimitTest(String impl) {
-        this.direct = "direct".equals(impl);
-    }
 
     /** {@code frame} with the time limit {@code executeBeforeUs}. */
     static byte[] before(final byte[] frame, final long executeBeforeUs) {
@@ -71,7 +55,7 @@ public class ImmediateOrderTimeLimitTest {
     }
 
     private Run empty() {
-        final Run r = freshWith(config(direct, 100, 16));
+        final Run r = freshWith(config(100));
         r.timestamp = T0;
         return r;
     }
@@ -190,7 +174,7 @@ public class ImmediateOrderTimeLimitTest {
                 assertEquals(kind + " with a limit, in time and late", 1, withoutLimit(r));
             }
         }
-        try (Run r = freshWith(engineConfigWith(1, 2, G, 14, 3, direct, direct ? 0 : 4_096, 100, direct ? 16 : 0, 1))) {
+        try (Run r = freshWith(engineConfigWith(1, 2, G, 15, 3, false, 4_096, 100, 0, 1))) {
             assertEquals(DurableCommandOutcome.UNKNOWN_MARKET, outcome(r.send(durableRaw(11, 0, CREATE, 200, 11, 0, BID,
                     fp(60_000), fp(1), 0, LIMIT, IOC, 0, 77))).result());
             r.send(limit(1, 0, 100, ASK, 60_000, 5, GTC));
@@ -310,7 +294,7 @@ public class ImmediateOrderTimeLimitTest {
     public void aCreateThatWaitedForCapacityIsJudgedWhenItIsAdmitted() {
         final long limit = T0 + 1_000;
         for (final boolean inTime : new boolean[]{true, false}) {
-            try (Run r = freshWith(engineConfigWith(1, 2, G, 14, 2, direct, direct ? 0 : 4_096, 100, direct ? 16 : 0, 1))) {
+            try (Run r = freshWith(engineConfigWith(1, 2, G, 15, 2, false, 4_096, 100, 0, 1))) {
                 r.timestamp = T0;
                 appliedOrderId(r.send(limit(1, 0, 100, ASK, 60_000, 5, GTC)));
                 appliedOrderId(r.send(limit(2, 0, 101, BID, 59_000, 5, GTC)));
@@ -394,14 +378,14 @@ public class ImmediateOrderTimeLimitTest {
         ByteBuffer.wrap(shorter).order(ByteOrder.LITTLE_ENDIAN).putShort(0, (short) 80);
         try (Run r = seeded()) {
             assertTrue(r.send(shorter).isEmpty());
-            assertEquals("a block without the field at version 14", 1, r.r.demuxer.frameShapeRejectCount());
-            assertTrue(r.send(withHeaderVersion(shorter, 13)).isEmpty());
-            assertTrue(r.send(withHeaderVersion(frame, 13)).isEmpty());
+            assertEquals("a block without the field at version 15", 1, r.r.demuxer.frameShapeRejectCount());
+            assertTrue(r.send(withHeaderVersion(shorter, 14)).isEmpty());
+            assertTrue(r.send(withHeaderVersion(frame, 14)).isEmpty());
             assertEquals("an older header version", 2, r.r.demuxer.schemaRejectCount());
             assertEquals(0, OrderBookProbe.tooLate(r.engine()));
             assertEquals(0, OrderBookProbe.invalidExecuteBefore(r.engine()));
             assertEquals("above the ceiling: INVALID, the limit is not judged", INVALID,
-                    outcome(r.send(withHeaderVersion(frame, 15))).result());
+                    outcome(r.send(withHeaderVersion(frame, 16))).result());
             assertEquals(0, OrderBookProbe.tooLate(r.engine()));
         }
     }
@@ -414,7 +398,7 @@ public class ImmediateOrderTimeLimitTest {
         try (MatchLogTimeMonotoneTest.Member m = new MatchLogTimeMonotoneTest.Member(true)) {
             m.start();
             m.term(1, T0);
-            m.apply(ClusterSessionClass.ADMIN, T0 + 100, config(direct, 100, 16));
+            m.apply(ClusterSessionClass.ADMIN, T0 + 100, config(100));
             m.apply(ClusterSessionClass.FORWARDER, T0 + 500, limit(1, 0, 100, ASK, 60_000, 5, GTC));
             m.term(2, T0 + 300); // the new leader is 200 us behind
             m.frames.clear();

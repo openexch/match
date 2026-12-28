@@ -49,6 +49,7 @@ INTERFACES = frozenset((
     "money-read-db", "market-history-db", "projection-db", "gateway-api",
     "market-catalog", "reserved-position-limit", "nonzero-fill-quote", "ready-edge", "ready-edge-environment",
     "market-sim-catalog", "market-worst-price-sent", "market-worst-price-bound",
+    "client-session-limit",
 ))
 
 
@@ -174,8 +175,8 @@ def cmd_manifest(a):
         refuse(f"--built-at must be ISO-8601 UTC, got {a.built_at!r}")
     if not re.match(r"^[0-9]+$", a.run_id or ""):
         refuse(f"--run-id must be numeric, got {a.run_id!r}")
-    if not a.sha.startswith(a.short_sha or "-") or len(a.short_sha) < 7:
-        refuse(f"--short-sha {a.short_sha!r} is not a prefix of {a.sha}")
+    if a.short_sha != a.sha[:7]:  # exactly 7: the jar's Build-Sha is compared with it, git's own short form can be longer
+        refuse(f"--short-sha {a.short_sha!r} is not the first 7 characters of {a.sha}")
 
     entries_dir = os.path.join(a.pkg, "entries")
     files_dir = os.path.join(a.pkg, "files")

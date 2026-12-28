@@ -5,6 +5,8 @@ import com.match.infrastructure.mejournal.generated.CommandOutcomeEncoder;
 import com.match.infrastructure.mejournal.generated.CommandReleaseDecoder;
 import com.match.infrastructure.mejournal.generated.CommandReleaseEncoder;
 import com.match.infrastructure.mejournal.generated.EngineConfigEncoder;
+import com.match.infrastructure.mejournal.generated.MarketAddedDecoder;
+import com.match.infrastructure.mejournal.generated.MarketAddedEncoder;
 import com.match.infrastructure.mejournal.generated.MessageHeaderDecoder;
 import com.match.infrastructure.mejournal.generated.MessageHeaderEncoder;
 import com.match.infrastructure.mejournal.generated.TerminalEncoder;
@@ -29,9 +31,9 @@ public class MeJournalSchemaLayoutTest {
     @Test
     public void schemaIdentity() {
         assertEquals(4, MessageHeaderEncoder.SCHEMA_ID);
-        assertEquals(2, MessageHeaderEncoder.SCHEMA_VERSION);
+        assertEquals(3, MessageHeaderEncoder.SCHEMA_VERSION);
         assertEquals(4, MessageHeaderDecoder.SCHEMA_ID);
-        assertEquals(2, MessageHeaderDecoder.SCHEMA_VERSION);
+        assertEquals(3, MessageHeaderDecoder.SCHEMA_VERSION);
         assertEquals(8, MessageHeaderEncoder.ENCODED_LENGTH);
     }
 
@@ -42,11 +44,13 @@ public class MeJournalSchemaLayoutTest {
         assertEquals(3, CommandOutcomeEncoder.TEMPLATE_ID);
         assertEquals(4, CommandReleaseEncoder.TEMPLATE_ID);
         assertEquals(5, EngineConfigEncoder.TEMPLATE_ID);
+        assertEquals(6, MarketAddedEncoder.TEMPLATE_ID);
         assertEquals(SettlementJournal.MSG_TYPE_TRADE, TradeEncoder.TEMPLATE_ID);
         assertEquals(SettlementJournal.MSG_TYPE_TERMINAL, TerminalEncoder.TEMPLATE_ID);
         assertEquals(SettlementJournal.MSG_TYPE_OUTCOME, CommandOutcomeEncoder.TEMPLATE_ID);
         assertEquals(SettlementJournal.MSG_TYPE_RELEASE, CommandReleaseEncoder.TEMPLATE_ID);
         assertEquals(SettlementJournal.MSG_TYPE_CONFIG, EngineConfigEncoder.TEMPLATE_ID);
+        assertEquals(SettlementJournal.MSG_TYPE_MARKET, MarketAddedEncoder.TEMPLATE_ID);
     }
 
     @Test
@@ -57,6 +61,7 @@ public class MeJournalSchemaLayoutTest {
             {CommandOutcomeEncoder.journalSeqEncodingOffset(), CommandOutcomeEncoder.meEpochEncodingOffset(), CommandOutcomeEncoder.egressSeqEncodingOffset()},
             {CommandReleaseEncoder.journalSeqEncodingOffset(), CommandReleaseEncoder.meEpochEncodingOffset(), CommandReleaseEncoder.egressSeqEncodingOffset()},
             {EngineConfigEncoder.journalSeqEncodingOffset(), EngineConfigEncoder.meEpochEncodingOffset(), EngineConfigEncoder.egressSeqEncodingOffset()},
+            {MarketAddedEncoder.journalSeqEncodingOffset(), MarketAddedEncoder.meEpochEncodingOffset(), MarketAddedEncoder.egressSeqEncodingOffset()},
         };
         for (final int[] h : heads) {
             assertEquals(0, h[0]);
@@ -152,6 +157,39 @@ public class MeJournalSchemaLayoutTest {
     }
 
     @Test
+    public void marketAddedLayout() {
+        assertEquals(72, MarketAddedEncoder.BLOCK_LENGTH);
+        assertEquals(24, MarketAddedEncoder.configVersionEncodingOffset());
+        assertEquals(28, MarketAddedEncoder.marketIdEncodingOffset());
+        assertEquals(32, MarketAddedEncoder.symbolEncodingOffset());
+        assertEquals(16, MarketAddedEncoder.symbolLength());
+        assertEquals(48, MarketAddedEncoder.minPriceEncodingOffset());
+        assertEquals(56, MarketAddedEncoder.maxPriceEncodingOffset());
+        assertEquals(64, MarketAddedEncoder.tickSizeEncodingOffset());
+    }
+
+    @Test
+    public void marketAddedRoundTripsInAnEightyByteFrame() {
+        final UnsafeBuffer buf = new UnsafeBuffer(new byte[256]);
+        final MarketAddedEncoder e = new MarketAddedEncoder().wrapAndApplyHeader(buf, 0, new MessageHeaderEncoder())
+                .journalSeq(1L).meEpoch(2L).egressSeq(3L).configVersion(4L).marketId(5).symbol("SIXTEEN-CHARS-OK")
+                .minPrice(6L).maxPrice(7L).tickSize(8L);
+        assertEquals(80, MessageHeaderEncoder.ENCODED_LENGTH + e.encodedLength());
+        final MessageHeaderDecoder h = new MessageHeaderDecoder();
+        final MarketAddedDecoder d = new MarketAddedDecoder().wrapAndApplyHeader(buf, 0, h);
+        assertEquals(3, h.version());
+        assertEquals(1L, d.journalSeq());
+        assertEquals(2L, d.meEpoch());
+        assertEquals(3L, d.egressSeq());
+        assertEquals(4L, d.configVersion());
+        assertEquals(5, d.marketId());
+        assertEquals("SIXTEEN-CHARS-OK", d.symbol());
+        assertEquals(6L, d.minPrice());
+        assertEquals(7L, d.maxPrice());
+        assertEquals(8L, d.tickSize());
+    }
+
+    @Test
     public void maxFrameIs1112AndFitsOneIpcFrame() {
         assertEquals(1112, SettlementJournal.MAX_FRAME_LENGTH);
         assertTrue("1408 MTU - 32 B data header = 1376 B payload", SettlementJournal.MAX_FRAME_LENGTH <= 1408 - 32);
@@ -182,7 +220,7 @@ public class MeJournalSchemaLayoutTest {
             final UnsafeBuffer buf = new UnsafeBuffer(frames.get(k));
             final MessageHeaderDecoder h = new MessageHeaderDecoder().wrap(buf, 0);
             assertEquals(4, h.schemaId());
-            assertEquals(2, h.version());
+            assertEquals(3, h.version());
             assertEquals(k + 1, h.templateId());
             assertEquals(lengths[k], frames.get(k).length);
         }

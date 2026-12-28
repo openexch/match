@@ -24,7 +24,7 @@ import io.aeron.cluster.ConsensusModule;
 import io.aeron.cluster.service.ClusteredService;
 import io.aeron.cluster.service.ClusteredServiceContainer;
 import io.aeron.driver.MediaDriver;
-import io.aeron.driver.MinMulticastFlowControlSupplier;
+import io.aeron.driver.MaxMulticastFlowControlSupplier;
 import io.aeron.driver.ThreadingMode;
 import com.match.infrastructure.TransportConfig;
 
@@ -42,6 +42,22 @@ import java.util.List;
  */
 public final class ClusterConfig
 {
+    /**
+     * The channel between an archive of this node and its clients on the node. Two files of three terms for each
+     * client, written page by page and never given back while the client lives, so the term is what a client costs in
+     * the end: 768 KiB a file. Requests and answers of a few hundred bytes go over it; the longest message it takes
+     * is an eighth of the term, 32 KiB. A client that reads nothing has its session ended when half a term waits.
+     */
+    public static final String LOCAL_CONTROL_CHANNEL = "aeron:ipc?term-length=256k";
+
+    /**
+     * How often an archive of this node pings each of its control sessions (Aeron's default is 1 s). A ping takes 64
+     * bytes of the window: a client that is alive and never reads is ended after 2048 pings, 34 minutes at the default
+     * and 85 days at an hour. That is the second line; the first is that every client reads its answers or is closed. A
+     * client that is gone is noticed by its connection, without a ping.
+     */
+    public static final long SESSION_LIVENESS_CHECK_INTERVAL_NS = java.util.concurrent.TimeUnit.HOURS.toNanos(1);
+
     /**
      * Ports per node when several members share a host. Zero by default now:
      * see {@link com.openexchange.cluster.ClusterPorts}. Kept as a named
@@ -133,6 +149,51 @@ public final class ClusterConfig
     }
 
     /**
+     * Every setting of the embedded driver, but for the two timeouts an operator may set
+     * ({@link AeronCluster#embeddedDriverTimeouts}). An external driver reads
+     * {@code deploy/media-driver/driver.properties} instead; a test holds the two equal.
+     *
+     * <p>Threading and idle are configurable (TRANSPORT_DRIVER_THREADING / TRANSPORT_IDLE_MODE):
+     * DEDICATED + busy-spin (default) gives ultra-low latency on isolated cores but burns up
+     * to 3 cores per node; SHARED + sleep lets a constrained host run the same
+     * cluster on a fraction of a core when quiet.</p>
+     */
+    static MediaDriver.Context embeddedDriver(final String aeronDirName)
+    {
+        return new MediaDriver.Context()
+                .aeronDirectoryName(aeronDirName)
+                // This process owns the driver, and with it the directory
+                .dirDeleteOnStart(true)
+                .dirDeleteOnShutdown(true)
+                .threadingMode(driverThreadingMode(TransportConfig.driverThreadingMode()))
+                .conductorIdleStrategy(TransportConfig.idleStrategySupplier().get())
+                .senderIdleStrategy(TransportConfig.idleStrategySupplier().get())
+                .receiverIdleStrategy(TransportConfig.idleStrategySupplier().get())
+                .sharedIdleStrategy(TransportConfig.idleStrategySupplier().get())
+                // Memory: pre-allocated term buffers for consistent latency (no sparse file faults)
+                .termBufferSparseFile(false)
+                .publicationTermBufferLength(16 * 1024 * 1024)
+                .ipcTermBufferLength(16 * 1024 * 1024)
+                // 4 MB each, for bursts: needs a tuned OS (net.core.rmem_max / wmem_max)
+                .socketSndbufLength(4 * 1024 * 1024)
+                .socketRcvbufLength(4 * 1024 * 1024)
+                .initialWindowLength(4 * 1024 * 1024)
+                // Every channel that names no mtu of its own takes this one, the cluster log among them
+                .mtuLength(8192)
+                // The log does not wait for its slowest follower: one that falls behind catches up from the leader's archive
+                .multicastFlowControlSupplier(new MaxMulticastFlowControlSupplier())
+                // Timing
+                .timerIntervalNs(500_000)       // 500us
+                .driverTimeoutMs(500)           // how long a silent driver of the same directory counts as alive
+                .untetheredWindowLimitTimeoutNs(100_000_000)  // 100ms
+                .untetheredRestingTimeoutNs(100_000_000)      // 100ms
+                // Loss/NAK handling
+                .nakUnicastDelayNs(100_000)           // 100us
+                .nakMulticastMaxBackoffNs(1_000_000)  // 1ms
+                .retransmitUnicastDelayNs(100_000);   // 100us
+    }
+
+    /**
      * Create a new ClusterConfig. This call allows for 2 separate lists of hostnames, so that there can be 'external'
      * addresses for ingress requests and 'internal' addresses that will handle all the cluster replication and
      * control traffic.
@@ -179,6 +240,9 @@ public final class ClusterConfig
         // missing or misspelled value, or -Daeron.cluster.clock, refuses here (exit 78) before any Aeron component.
         final com.openexchange.cluster.time.ClusterTimeUnitSetting timeUnit =
                 com.openexchange.cluster.time.ClusterTimeUnitSetting.fromEnv();
+        // MATCH_MAX_CLIENT_SESSIONS, no default: a missing or out-of-range value refuses here (exit 78) as well.
+        final int maxClientSessions = maxClientSessions(System.getenv(MAX_CLIENT_SESSIONS_ENV),
+                System.getProperty(MAX_CLIENT_SESSIONS_PROP));
 
         final String clusterMembers = clusterMembers(startingMemberId, ingressHostnames, clusterHostnames, portBase);
 
@@ -188,38 +252,7 @@ public final class ClusterConfig
         final String ingressHostname = ingressHostnames.get(memberId - startingMemberId);
         final String hostname = clusterHostnames.get(memberId - startingMemberId);
 
-        // ==================== MEDIA DRIVER CONFIG ====================
-        // Threading + idle are configurable (TRANSPORT_DRIVER_THREADING / TRANSPORT_IDLE_MODE):
-        // DEDICATED + busy-spin (default) gives ultra-low latency on isolated cores but burns up
-        // to 3 cores per node; SHARED + sleep lets a constrained host (cloud demo) run the same
-        // cluster on a fraction of a core when quiet. termBufferSparseFile stays dense either way
-        // for consistent latency.
-        final ThreadingMode driverThreading = driverThreadingMode(TransportConfig.driverThreadingMode());
-        final MediaDriver.Context mediaDriverContext = new MediaDriver.Context()
-                .aeronDirectoryName(aeronDirName)
-                .threadingMode(driverThreading)
-                // Memory: Pre-allocate term buffers for consistent latency (no sparse file faults)
-                .termBufferSparseFile(false)
-                // Idle strategies per TRANSPORT_IDLE_MODE (busy_spin default = lowest latency).
-                .conductorIdleStrategy(TransportConfig.idleStrategySupplier().get())
-                .senderIdleStrategy(TransportConfig.idleStrategySupplier().get())
-                .receiverIdleStrategy(TransportConfig.idleStrategySupplier().get())
-                .sharedIdleStrategy(TransportConfig.idleStrategySupplier().get())
-                // Flow control
-                .multicastFlowControlSupplier(new MinMulticastFlowControlSupplier())
-                // Buffer sizes for high throughput
-                .publicationTermBufferLength(16 * 1024 * 1024)  // 16MB publication term buffer
-                .ipcTermBufferLength(16 * 1024 * 1024)          // 16MB IPC term buffer
-                // Socket buffers - 4MB for high throughput (requires tuned OS)
-                .socketSndbufLength(4 * 1024 * 1024)
-                .socketRcvbufLength(4 * 1024 * 1024)
-                // Timing
-                .timerIntervalNs(1_000_000)  // 1ms timer resolution
-                .clientLivenessTimeoutNs(10_000_000_000L)  // 10s client timeout
-                // Loss/NAK handling
-                .nakUnicastDelayNs(100_000)      // 100us NAK delay
-                .nakMulticastMaxBackoffNs(1_000_000)  // 1ms max NAK backoff
-                .retransmitUnicastDelayNs(100_000);   // 100us retransmit delay
+        final MediaDriver.Context mediaDriverContext = embeddedDriver(aeronDirName);
 
         // The node-local key table (ME_AUTH_KEYS from env only), loaded once: the consensus module judges every
         // cluster session by it, and both archives judge their remote readers by it. A malformed table throws here; a
@@ -258,7 +291,8 @@ public final class ClusterConfig
                 .archiveDir(new File(baseDir, ARCHIVE_SUB_DIR))
                 .controlChannel(udpChannel(memberId, hostname, portBase))
                 .archiveClientContext(replicationArchiveContext)
-                .localControlChannel("aeron:ipc?term-length=16m")  // 16MB for high throughput
+                .localControlChannel(LOCAL_CONTROL_CHANNEL)
+                .sessionLivenessCheckIntervalNs(SESSION_LIVENESS_CHECK_INTERVAL_NS)
                 .replicationChannel("aeron:udp?endpoint=" + hostname + ":0|term-length="
                         + TransportConfig.logTermLength())
                 // Disable events for lower latency
@@ -320,9 +354,7 @@ public final class ClusterConfig
                 // Wheel timer tick resolution
                 .wheelTickResolutionNs(1_000_000)  // 1ms tick resolution
                 .ticksPerWheel(1024)  // More ticks for finer granularity
-                // Allow more concurrent sessions (default is 10)
-                // Prevents session exhaustion during load tests + gateway reconnections
-                .maxConcurrentSessions(50)
+                .maxConcurrentSessions(maxClientSessions)
                 // The clock of the configured unit; the engine binds the unit the log reports and cross-checks it.
                 .clusterClock(timeUnit.newClock());
 
@@ -395,6 +427,7 @@ public final class ClusterConfig
         if (clusteredService instanceof AppClusteredService engineService)
         {
             config.engineService = engineService;
+            engineService.memberArchiveId(archiveContext::archiveId);
             // the follower retention floor reads the leader's log start from the leader's member archive as a REPLICA
             // reader: the same credential this member's archive presents for replication. It stays in this closure;
             // the service gets the wiring, never the credential.
@@ -402,6 +435,8 @@ public final class ClusterConfig
             engineService.retentionFloor((pruner, cluster, isLeader) -> pruner.reportWatermark(
                     com.openexchange.cluster.ClusterMemberPositions.from(cluster.aeron(), cluster.context()),
                     isLeader, floorCredentials));
+            // the images of the other followers, read with the same credential
+            engineService.peerArchives(peerArchives(floorCredentials));
         }
         config.keys = keys;
         config.peerCredentials = peerCredentials;
@@ -409,6 +444,43 @@ public final class ClusterConfig
         config.archiveAuthMetrics = archiveAuthMetrics;
         config.applyMemberCompat();
         return config;
+    }
+
+    /** The readers of a peer's images, each presenting {@code credentials} (this member's REPLICA credential). */
+    static MatchShadowMode.PeerArchives peerArchives(final io.aeron.security.CredentialsSupplier credentials)
+    {
+        java.util.Objects.requireNonNull(credentials, "credentials");
+        return new MatchShadowMode.PeerArchives()
+        {
+            @Override
+            public com.openexchange.cluster.member.MemberShadowHousekeeping housekeeping(
+                    final MatchMemberShadowEngine engine, final File clusterDir,
+                    final AeronArchive.Context archiveContext, final int clusterId,
+                    final com.openexchange.cluster.member.SnapshotModeSettings settings,
+                    final com.openexchange.cluster.member.SnapshotModeCounters snapshotCounters,
+                    final com.openexchange.cluster.shadow.ShadowCounters shadowCounters,
+                    final com.openexchange.cluster.shadow.ShadowVerdicts verdicts,
+                    final java.util.function.LongSupplier genesisId, final org.agrona.ErrorHandler fatalErrors,
+                    final com.openexchange.cluster.shadow.ShadowPullSettings pullSettings, final String responseHost,
+                    final java.util.function.BooleanSupplier leaderNow, final String pullerThreadName)
+            {
+                return new com.openexchange.cluster.member.MemberShadowHousekeeping(engine, clusterDir, archiveContext,
+                        clusterId, settings, snapshotCounters, shadowCounters, verdicts,
+                        new com.openexchange.cluster.shadow.ShadowHousekeeping.Counters(), genesisId, fatalErrors,
+                        pullSettings, responseHost, credentials, leaderNow, pullerThreadName);
+            }
+
+            @Override
+            public com.openexchange.cluster.member.ShadowRestore.StartupPull startupPull(
+                    final com.openexchange.cluster.shadow.ShadowPullSettings pullSettings, final String responseHost,
+                    final java.util.function.BooleanSupplier leaderNow,
+                    final java.util.function.Consumer<String> status,
+                    final java.util.function.Consumer<com.openexchange.cluster.shadow.ShadowPuller> created)
+            {
+                return new com.openexchange.cluster.member.ShadowRestore.StartupPull(pullSettings, responseHost,
+                        credentials, leaderNow, status, created);
+            }
+        };
     }
 
     /** The node-local key table the consensus module and both archives judge sessions by. */
@@ -423,13 +495,13 @@ public final class ClusterConfig
         return peerCredentials;
     }
 
-    /** The member archive's authenticator and authorisation service, and its owner credential. */
     /** The archives' authority counters as /metrics text; the journal runtime adds its archive's authority. */
     public com.match.infrastructure.auth.ArchiveAuthMetrics archiveAuthMetrics()
     {
         return archiveAuthMetrics;
     }
 
+    /** The member archive's authenticator and authorisation service, and its owner credential. */
     public com.match.infrastructure.auth.ArchiveAuthority archiveAuthority()
     {
         return archiveAuthority;
@@ -442,6 +514,18 @@ public final class ClusterConfig
     public static final String BOOK_CAPACITY_ENV = "MATCH_ENGINE_BOOK_CAPACITY";
     public static final String BOOK_CAPACITY_PROP = "match.engine.book.capacity";
     /** The send address of the member's channels, once a setting (see {@link #removedSettingsRefusal}). */
+    /**
+     * How many client sessions the consensus module holds at once, the ones still connecting included; the leader
+     * refuses the next one. Every bridge, market data reader and operator tool holds one. A process that died without
+     * a close keeps its session until the session timeout ({@code InfrastructureConstants.SESSION_TIMEOUT_NS}, 10 s),
+     * so a restart of everything needs twice that number for a moment. Only a connect is judged by it: a member
+     * restores a snapshot with more open sessions than this and keeps them.
+     */
+    public static final String MAX_CLIENT_SESSIONS_ENV = "MATCH_MAX_CLIENT_SESSIONS";
+    public static final String MAX_CLIENT_SESSIONS_PROP = "match.max.client.sessions";
+    static final int MIN_CLIENT_SESSIONS = 16;
+    static final int MAX_CLIENT_SESSIONS = 1024;
+
     static final String SEND_INTERFACE_ENV = "TRANSPORT_INTERFACE";
     static final String SEND_INTERFACE_PROP = "transport.interface";
 
@@ -535,6 +619,29 @@ public final class ClusterConfig
         {
             throw new SettingRefusedException(refusal);
         }
+    }
+
+    /** The {@link #MAX_CLIENT_SESSIONS_ENV} value, the environment before the property; there is no default. */
+    static int maxClientSessions(final String env, final String property)
+    {
+        final String range = " (" + MIN_CLIENT_SESSIONS + ".." + MAX_CLIENT_SESSIONS + ")";
+        final String raw = env == null || env.isBlank() ? property : env;
+        if (raw == null || raw.isBlank())
+        {
+            throw new SettingRefusedException("setting refused: " + MAX_CLIENT_SESSIONS_ENV + " is required" + range);
+        }
+        if (!raw.matches("[0-9]{1,9}"))
+        {
+            throw new SettingRefusedException("setting refused: " + MAX_CLIENT_SESSIONS_ENV + "=" + raw
+                    + ": not a whole number" + range);
+        }
+        final int n = Integer.parseInt(raw);
+        if (n < MIN_CLIENT_SESSIONS || n > MAX_CLIENT_SESSIONS)
+        {
+            throw new SettingRefusedException("setting refused: " + MAX_CLIENT_SESSIONS_ENV + "=" + raw
+                    + ": out of range" + range);
+        }
+        return n;
     }
 
     static void refuseWildcardBind(final String setting, final String value)
@@ -915,10 +1022,10 @@ public final class ClusterConfig
      * {@link ClusterConfig#ARCHIVE_CONTROL_PORT_OFFSET} or with custom offsets. For custom offsets select a value
      * larger than the largest predefined offset, and smaller than the configured stride when there is one.
      *
-     * <p>The arithmetic lives in {@link com.openexchange.cluster.ClusterPorts} because OMS, the
-     * settlement bridge, the load generators and the backup agent all derive these same numbers
-     * independently. By default every member listens on the SAME ports, one member per address;
-     * {@code CLUSTER_PORT_STRIDE=100} restores the layout where several members share a host.
+     * <p>The arithmetic lives in {@link com.openexchange.cluster.ClusterPorts} because every client
+     * of the cluster derives these same numbers independently. By default every member listens on the SAME
+     * ports, one member per address; {@code CLUSTER_PORT_STRIDE=100} restores the layout where several members
+     * share a host.
      *
      * @param nodeId   The id for the member of the cluster.
      * @param portBase The port base to be used.

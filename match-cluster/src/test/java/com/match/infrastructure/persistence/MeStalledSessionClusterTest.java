@@ -21,8 +21,6 @@ import static org.junit.Assert.*;
  */
 public class MeStalledSessionClusterTest {
 
-    private static final int FRAME = 1_024;
-
     private static long metric(final MeClusterHarness.Member m, final String name) {
         final Matcher at = Pattern.compile("(?m)^" + name + " (-?\\d+)").matcher(m.metrics());
         assertTrue("no series " + name, at.find());
@@ -45,15 +43,19 @@ public class MeStalledSessionClusterTest {
             h.beforeLaunch = (m, s) -> s.marketDataFlushIntervalMs = 50;
             h.startAll();
             final MeClusterHarness.Member leader = h.awaitLeader(null, 30_000);
+            // A member can be ahead of the client by half a term of the answers' stream. The answers are small, so the
+            // term is too: with the default 16 MB they would take half a minute to fill it.
             try (AeronCluster reading = h.connect(ClusterSessionClass.ADMIN);
-                 AeronCluster silent = h.connect(ClusterSessionClass.FORWARDER)) {
-                assertTrue(MeClusterHarness.offer(reading, engineConfig(1, 2, G, 14, 1_000), 10_000) > 0);
+                 AeronCluster silent = h.connect(TestAuth.credentials(ClusterSessionClass.FORWARDER),
+                         (session, time, buffer, offset, length, header) -> { }, 60_000,
+                         "aeron:udp?endpoint=localhost:0|term-length=64k")) {
+                assertTrue(MeClusterHarness.offer(reading, engineConfig(1, 2, G, 15, 1_000), 10_000) > 0);
                 assertTrue(MeClusterHarness.await(reading,
                         () -> h.engineConfigRecords.get() >= MeClusterHarness.MEMBERS, 20_000));
                 assertTrue(MeClusterHarness.await(reading, () -> everyMemberHolds(h, 2), 20_000));
 
-                // egress enough to fill the silent client's window; it sends keep-alives and never polls
-                final UnsafeBuffer frame = new UnsafeBuffer(new byte[FRAME]);
+                // it asks and never reads: the answers fill its window; it sends keep-alives and never polls
+                final UnsafeBuffer question = new UnsafeBuffer(JournalHeadRequestTest.headRequest(1, 2));
                 final long[] next = {0};
                 assertTrue("the silent session is still open", MeClusterHarness.await(reading, () -> {
                     final long now = System.currentTimeMillis();
@@ -61,7 +63,7 @@ public class MeStalledSessionClusterTest {
                         next[0] = now + 20;
                         silent.sendKeepAlive();
                         for (int i = 0; i < 50; i++) {
-                            leader.service.egressBroadcaster().broadcast(frame, 0, FRAME);
+                            silent.offer(question, 0, question.capacity());
                         }
                     }
                     return everyMemberHolds(h, 1);

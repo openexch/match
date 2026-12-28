@@ -2,13 +2,13 @@
 package com.match.infrastructure.persistence;
 
 import com.match.application.engine.Engine;
+import com.match.application.index.SteadyLongMap;
 import com.match.domain.FixedPoint;
 import com.match.domain.commands.CreateOrderCommand;
 import com.match.domain.enums.OrderSide;
 import com.match.domain.enums.OrderType;
 import org.agrona.ExpandableArrayBuffer;
 import org.agrona.collections.Int2ObjectHashMap;
-import org.agrona.collections.Long2LongHashMap;
 import org.junit.Test;
 
 import java.util.Arrays;
@@ -147,7 +147,7 @@ public class SnapshotCodecTest {
         Engine restored = Engine.deferredUntilConfig();
         SnapshotCodec.deserialize(buf, 0, len, restored);
 
-        Long2LongHashMap rm = restored.getOrderIdToOmsOrderId();
+        SteadyLongMap rm = restored.getOrderIdToOmsOrderId();
         assertEquals("oms map size restored", orig.getOrderIdToOmsOrderId().size(), rm.size());
         for (long[] p : pairs) {
             assertEquals("omsOrderId restored for orderId " + p[0], p[1], rm.get(p[0]));
@@ -162,7 +162,7 @@ public class SnapshotCodecTest {
 
     /**
      * Determinism: the oms map is written ASCENDING by orderId, independent of insertion order.
-     * {@link Long2LongHashMap} iterates in slot order (hash-derived), not sorted, so without the sort
+     * {@link SteadyLongMap} holds its rows in the order of their history, not sorted, so without the sort
      * the serialized orderIds would follow that scrambled order and this fails — which is exactly the
      * cross-replica snapshot fork the sort prevents.
      */

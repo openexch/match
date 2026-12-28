@@ -22,7 +22,7 @@ import static com.match.infrastructure.persistence.BehaviourTwoLog.*;
 import static org.junit.Assert.*;
 
 /**
- * A journal-on, a journal-off and a ring-less replica of
+ * A journal-on, a journal-off and a view-less replica of
  * one behaviour-2 log end with the same snapshot bytes (tradeId, identity block with
  * nextJournalSeq), and on the journal-on replica the sequence has no producer-side gap:
  * {@code nextJournalSeq - 1 == max journalSeq == number of frames}.
@@ -31,7 +31,7 @@ public class JournalDarkNodeParityTest {
 
     static List<Entry> log() {
         final List<byte[]> f = new ArrayList<>();
-        f.add(engineConfig(1, 2, G, 14, 50_000));                               // FRESH
+        f.add(engineConfig(1, 2, G, 15, 50_000));                               // FRESH
         f.add(durableCreate(1, 100, 9001, 0, 59_000, 2));                       // order 1 rests
         f.add(durableCreate(2, 200, 9002, 1, 59_000, 1));                       // trade
         f.add(durable(3, 2, 100, 9001, 1, 0, 58_500, 1, 0, com.match.domain.FixedPoint.fromDouble(1))); // replace 1 -> 3 (1 left)
@@ -41,8 +41,8 @@ public class JournalDarkNodeParityTest {
         f.add(retiredTemplate(2));                                              // retired template: counted drop
         f.add(durableCreate(2, 200, 9002, 1, 59_100, 1));                       // CONFLICT
         f.add(durableCreate(2, 200, 9002, 1, 59_000, 1));                       // suppressed duplicate
-        f.add(withHeaderVersion(durableCreate(7, 500, 9007, 1, 58_000, 1), 15)); // above ceiling: INVALID
-        f.add(engineConfig(2, 2, G, 14, 50_000));                               // BUMP, ceiling 14, cv + 1
+        f.add(withHeaderVersion(durableCreate(7, 500, 9007, 1, 58_000, 1), 16)); // above ceiling: INVALID
+        f.add(engineConfig(2, 2, G, 15, 50_000));                               // BUMP, ceiling 15, cv + 1
         f.add(durableCreate(8, 600, 9008, 1, 56_000, 1));                       // after the BUMP
         return positioned(f);
     }
@@ -61,14 +61,14 @@ public class JournalDarkNodeParityTest {
         final List<Entry> log = log();
         try (Replica on = new Replica(Engine.deferredUntilConfig(), Shape.JOURNALED);
              Replica dark = new Replica(Engine.deferredUntilConfig(), Shape.DARK);
-             Replica ringless = new Replica(Engine.deferredUntilConfig(), Shape.RINGLESS)) {
+             Replica viewless = new Replica(Engine.deferredUntilConfig(), Shape.VIEWLESS)) {
             final List<byte[]> frames = on.apply(log, 0, log.size());
             assertTrue("journal off: no frame", dark.apply(log, 0, log.size()).isEmpty());
-            final List<byte[]> ringlessFrames = ringless.apply(log, 0, log.size());
+            final List<byte[]> viewlessFrames = viewless.apply(log, 0, log.size());
 
             assertEquals(List.of(Decision.FRESH, Decision.BUMP), on.h.decisions);
             assertEquals(on.h.decisions, dark.h.decisions);
-            assertEquals(on.h.decisions, ringless.h.decisions);
+            assertEquals(on.h.decisions, viewless.h.decisions);
             assertEquals(0, on.h.failFast.get());
 
             // Non-vacuous: trades, terminals, a CONFLICT, an INVALID, two record 5, one suppression.
@@ -93,21 +93,21 @@ public class JournalDarkNodeParityTest {
             assertEquals("max journalSeq == number of frames", frames.size(), max);
             assertSeqEpochInvariant(frames);
             assertEquals(1L, on.h.engine.suppressedDuplicateCount());
-            assertFramesEqual("ring-less replica journal", frames, ringlessFrames);
+            assertFramesEqual("view-less replica journal", frames, viewlessFrames);
 
-            for (Replica other : List.of(dark, ringless)) {
+            for (Replica other : List.of(dark, viewless)) {
                 assertEquals(next, other.h.engine.meIdentity().nextJournalSeq());
                 assertEquals(on.h.engine.getTradeIdGenerator(), other.h.engine.getTradeIdGenerator());
                 assertEquals(on.h.engine.suppressedDuplicateCount(), other.h.engine.suppressedDuplicateCount());
             }
             final byte[] imageOn = on.snapshot();
             assertArrayEquals("dark replica snapshot bytes incl. the identity block", imageOn, dark.snapshot());
-            assertArrayEquals("ring-less replica snapshot bytes incl. the identity block", imageOn, ringless.snapshot());
+            assertArrayEquals("view-less replica snapshot bytes incl. the identity block", imageOn, viewless.snapshot());
 
             final long epoch = heartbeatEpoch(imageOn);
             assertEquals(G, epoch);
             assertEquals(epoch, heartbeatEpoch(dark.snapshot()));
-            assertEquals(epoch, heartbeatEpoch(ringless.snapshot()));
+            assertEquals(epoch, heartbeatEpoch(viewless.snapshot()));
         }
     }
 }

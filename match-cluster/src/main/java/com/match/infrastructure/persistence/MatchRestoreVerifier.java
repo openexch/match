@@ -30,6 +30,8 @@ public final class MatchRestoreVerifier implements ShadowEngine {
 
     MatchRestoreVerifier() {
         ingress.setEngineConfigHandler(config::onEngineConfig);
+        ingress.setAddMarketHandler(config::onAddMarket);
+        ingress.setPrepareMarketHandler(config::onPrepareMarket);
     }
 
     public static void main(String[] args) throws Exception {
@@ -45,7 +47,9 @@ public final class MatchRestoreVerifier implements ShadowEngine {
         try {
             var replay = OfflineReplay.verify(directory, reader, unit -> reader.clock = unit,
                     reader.engine::setCurrentLogPosition);
-            var orders = new TreeSet<Long>(reader.engine.getOrderIdToOmsOrderId().values());
+            var live = reader.engine.getOrderIdToOmsOrderId();
+            var orders = new TreeSet<Long>();
+            for (long orderId : live.sortedKeys()) orders.add(live.get(orderId));
             var digest = MessageDigest.getInstance("SHA-256");
             var bytes = ByteBuffer.allocate(Long.BYTES);
             for (long id : orders) {

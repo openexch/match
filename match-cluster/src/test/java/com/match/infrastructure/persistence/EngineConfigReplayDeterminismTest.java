@@ -64,7 +64,7 @@ public class EngineConfigReplayDeterminismTest {
                 .behaviorVersion(2)
                 .commandLedgerCapacity(1_000)
                 .genesisId(com.match.application.engine.BehaviourTwoHarness.G)
-                .maxWireVersion(14);
+                .maxWireVersion(15);
         EngineConfigEncoder.MarketsEncoder group = encoder.marketsCount(2);
         group.next().marketId(1)
                 .symbol("BTC-USD")

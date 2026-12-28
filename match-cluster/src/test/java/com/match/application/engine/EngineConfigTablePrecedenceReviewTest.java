@@ -2,8 +2,6 @@
 package com.match.application.engine;
 
 import com.match.application.orderbook.ArrayMatchingEngine;
-import com.match.application.orderbook.DirectIndexOrderBook;
-import com.match.application.orderbook.DirectMatchingEngine;
 import com.match.domain.FixedPoint;
 import org.junit.Test;
 
@@ -36,21 +34,21 @@ public class EngineConfigTablePrecedenceReviewTest {
                     100, 0, otherMarket, 1, 7, 0, 0), 128L));
             // A jump (t 4) with another genesis -> SWITCH.
             assertEquals(REJECTED_SWITCH, h.apply(EngineConfigState.of(2, EngineConfigState.IMPL_ARRAY, 8192,
-                    100, 0, otherMarket, 4, 7, G2, 14), 192L));
+                    100, 0, otherMarket, 4, 7, G2, 15), 192L));
             // One step up with another genesis -> GENESIS, before the build is asked whether it knows t 3.
             assertEquals(REJECTED_GENESIS, h.apply(EngineConfigState.of(2, EngineConfigState.IMPL_ARRAY, 8192,
-                    100, 0, otherMarket, 3, 7, G2, 14), 192L));
+                    100, 0, otherMarket, 3, 7, G2, 15), 192L));
             // Same t, another genesis, other market, other capacity -> GENESIS (row 12).
             assertEquals(REJECTED_GENESIS, h.apply(EngineConfigState.of(2, EngineConfigState.IMPL_ARRAY, 8192,
-                    100, 0, otherMarket, 2, 7, G2, 14), 256L));
+                    100, 0, otherMarket, 2, 7, G2, 15), 256L));
             // Same genesis, other market AND a lowered ceiling: raise R first, then: change + lowered ceiling -> CHANGE (row 13) before CEILING (row 14).
-            assertEquals(BUMP, h.apply(config(2, 2, G, 15, 50_000), 320L));
+            assertEquals(BUMP, h.apply(config(2, 2, G, 16, 50_000), 320L));
             assertEquals(0, h.failFast.get());
             h.drain();
-            assertEquals(REJECTED_CHANGE, h.apply(config(3, 2, G, 14, 60_000), 384L));
+            assertEquals(REJECTED_CHANGE, h.apply(config(3, 2, G, 15, 60_000), 384L));
             assertEquals("a step up under a lowered ceiling", REJECTED_CEILING_LOWERED,
-                    h.apply(config(3, 3, G, 14, 50_000), 448L));
-            assertEquals(15L, h.engine.getEngineConfig().maxWireVersion);
+                    h.apply(config(3, 3, G, 15, 50_000), 448L));
+            assertEquals(16L, h.engine.getEngineConfig().maxWireVersion);
             assertEquals(2L, h.engine.getEngineConfig().configVersion);
             assertEquals(G, h.engine.meIdentity().meEpoch());
             assertEquals(6, h.sm.rejectCount());

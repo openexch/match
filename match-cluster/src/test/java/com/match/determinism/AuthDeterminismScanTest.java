@@ -80,9 +80,6 @@ public class AuthDeterminismScanTest {
         CLUSTER_ALLOWLIST.put("com/match/infrastructure/persistence/ClusterConfig.java",
                 new Allowed(EnumSet.allOf(AuthRule.class),
                         "boot wiring before launch: installs the consensus authenticator"));
-        CLUSTER_ALLOWLIST.put("com/match/infrastructure/persistence/ClusterBackupApp.java",
-                new Allowed(EnumSet.allOf(AuthRule.class),
-                        "cluster backup process main: presents its REPLICA credential as a client"));
         CLUSTER_ALLOWLIST.put("com/match/infrastructure/auth/AuthMetrics.java",
                 new Allowed(EnumSet.of(AuthRule.AUTHENTICATOR),
                         "renders the authenticator's counters for /metrics, built by ClusterConfig; the service gets text"));

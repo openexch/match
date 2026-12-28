@@ -8,7 +8,9 @@ import io.aeron.archive.Archive;
 import io.aeron.cluster.ClusteredMediaDriver;
 import io.aeron.cluster.ConsensusModule;
 import io.aeron.cluster.service.ClusteredServiceContainer;
+import com.openexchange.cluster.AgentExit;
 import com.openexchange.cluster.EngineLifecycle;
+import com.openexchange.cluster.RepeatedErrorLog;
 import org.agrona.ErrorHandler;
 import org.agrona.concurrent.SystemEpochClock;
 
@@ -23,6 +25,8 @@ import static com.match.infrastructure.InfrastructureConstants.SESSION_TIMEOUT_N
 
 public class AeronCluster {
     private static final Logger log = Logger.getLogger(AeronCluster.class);
+    /** How long a follower hears nothing from the leader before it calls an election. */
+    private static final long LEADER_HEARTBEAT_TIMEOUT_MS = 1_000;
     /** Counts errors surfaced by the Aeron error handler. Exposed for monitoring. */
     public static final AtomicLong AERON_ERROR_COUNT = new AtomicLong();
     /** What clients sent and this member refused or could not read: never an error of the member. */
@@ -69,6 +73,10 @@ public class AeronCluster {
                 // reason and manual step. Nothing on disk was changed.
                 lifecycle.fatal(refused.exitCode(), refused.line());
             }
+            if (t instanceof com.match.infrastructure.journal.JournalPairing.Refused refused) {
+                // the settlement journal's folder is another state's or another member's: exit 78, nothing was launched
+                lifecycle.fatal(refused.exitCode(), refused.getMessage());
+            }
             if (t instanceof com.match.infrastructure.ClusterMembership.Refused refused) {
                 // CLUSTER_NODE / CLUSTER_ADDRESSES / CLUSTER_PORT_BASE / BASE_DIR missing, ambiguous or malformed:
                 // exit 78, never restarted
@@ -103,9 +111,19 @@ public class AeronCluster {
         final int portBase = membership.portBase();
         final int nodeId = membership.nodeId();
         final List<String> hostAddresses = membership.hosts();
-        final AppClusteredService appService = new AppClusteredService();
+        // The snapshot mode and the log channel, before anything is built: a refused setting exits 78, a host whose
+        // kernel cuts the log's socket buffers exits 1
+        final com.openexchange.cluster.member.SnapshotModeSettings snapshotMode = MatchBootGuard.snapshotMode(
+                com.openexchange.cluster.member.SnapshotModeSettings.Source.ENVIRONMENT,
+                com.openexchange.cluster.SnapshotCadence.booleanFromEnv("SNAPSHOT_PRUNE_ENABLED",
+                        "snapshot.prune.enabled", true), hostAddresses.size());
+        MatchBootGuard.rejoinPeerWindow(EngineLifecycle.rejoinPeerWindowMs(), LEADER_HEARTBEAT_TIMEOUT_MS);
+        final TransportConfig.LogTransport logTransport = MatchBootGuard.logTransport();
+        final AppClusteredService appService = new AppClusteredService(snapshotMode);
         final ClusterConfig clusterConfig = ClusterConfig.create(System::getenv, nodeId, hostAddresses, hostAddresses, portBase,
                 appService);
+        MatchBootGuard.pullSources(snapshotMode, clusterConfig.archiveContext().controlChannel(),
+                clusterConfig.consensusModuleContext().clusterMembers());
 
         // Settlement journal (dark unless SETTLEMENT_JOURNAL_ENABLED): the ring is armed on the
         // event publisher NOW so the service thread journals from the first command; the journal
@@ -115,6 +133,7 @@ public class AeronCluster {
                         clusterConfig.keys());
         if (journalRuntime != null) {
             appService.setSettlementJournal(journalRuntime.journal());
+            journalRuntime.journal().onStuck(reason -> lifecycle.fatal(EngineLifecycle.EXIT_FATAL, reason));
             appService.settlementJournalArchive(journalRuntime::archiveClientContext);
             clusterConfig.archiveAuthMetrics().journal(journalRuntime.authority());
         }
@@ -126,8 +145,9 @@ public class AeronCluster {
         clusterConfig.baseDir(membership.baseDir());
         // RETENTION_OFFBOX=off with an off-box watermark file in the cluster directory refuses the start (the
         // lifecycle prints the line and exits 1): a setting that was lost must not turn a bounded purge into an
-        // unbounded one.
-        com.openexchange.cluster.OffBoxWatermark.checkBoot(clusterConfig.consensusModuleContext().clusterDir());
+        // unbounded one. So does a limit of the hold below one segment of this archive.
+        com.openexchange.cluster.OffBoxWatermark.checkBoot(clusterConfig.consensusModuleContext().clusterDir(),
+                clusterConfig.archiveContext().segmentFileLength());
 
         // S4: the member version. The validator's refusal stops this node: exit 78 for its own log or snapshot, exit
         // 1 for what another member sends. Before any Aeron component, a build more than one level from the last one
@@ -160,8 +180,8 @@ public class AeronCluster {
         final TransportConfig.DriverTimeouts driverTimeouts = TransportConfig.DriverTimeouts.fromEnv();
 
         // Aeron writes each distinct error to a buffer of its own before it calls the handler below, and prints what no
-        // longer fits, with its stack trace: a client that varies its text could fill the log. The handler logs every
-        // error of the member itself, so what Aeron would print is said already.
+        // longer fits, with its stack trace: a client that varies its text could fill the log. The handler logs or
+        // counts every error of the member itself, so what Aeron would print is said already.
         System.setProperty(io.aeron.CommonContext.FALLBACK_LOGGER_PROP_NAME, "no_op");
         final AgentExit agentExit = new AgentExit("Match Engine node", lifecycle);
         clusterConfig.errorHandler(errorHandler(lifecycle, driverMode, agentExit));
@@ -176,31 +196,32 @@ public class AeronCluster {
         // WARNING: the default mtu=8192 requires path MTU >= 8192. Loopback (lo, 65536) and
         // jumbo-frame networks (MTU 9000) are fine. Standard Ethernet (MTU 1500) will
         // IP-fragment every packet > 1408 bytes, dramatically increasing loss and triggering
-        // NAK storms. Before moving cluster nodes off 127.0.0.1, either enable jumbo frames
-        // end-to-end or set TRANSPORT_MTU=1408 (Aeron default). Same warning applies to the
-        // MTU on the media driver (embedded below, driver.properties for external) and to
-        // the client ingress channels.
+        // NAK storms. TRANSPORT_MTU reaches the two client channels below and nothing else: the
+        // cluster log, the consensus, replication and archive channels name no mtu and take the
+        // driver's, 8192 in both modes (ClusterConfig.embeddedDriver, driver.properties). So a
+        // network without jumbo frames needs the driver changed too, not TRANSPORT_MTU alone.
         clusterConfig.consensusModuleContext().ingressChannel(TransportConfig.udpChannel("aeron:udp"));
         clusterConfig.consensusModuleContext().egressChannel(TransportConfig.udpChannel("aeron:udp"));
         // Cluster LOG channel (consensus log fan-out + follower catch-up replay). Without an
         // explicit override Aeron's LOG_CHANNEL_DEFAULT (term-length=64m) applies no matter
         // what TRANSPORT_TERM_LENGTH says; each catch-up replay then maps a fresh non-sparse
-        // 192MB (3x64m) buffer, starving small hosts during elections (oms#73).
-        clusterConfig.consensusModuleContext().logChannel(
-            "aeron:udp?term-length=" + TransportConfig.logTermLength());
+        // 192MB (3x64m) buffer, starving small hosts during elections (oms#73). The receive window is this channel's
+        // own too: it is what a follower that stands still while it writes an image can take. Beyond it the follower
+        // loses the log and catches up from the leader's archive.
+        clusterConfig.consensusModuleContext().logChannel(logTransport.uri());
 
         // ==================== FAST LEADER ELECTION CONFIG ====================
         // Single source of truth for cluster timing. Aeron defaults are: heartbeat-interval=200ms,
         // heartbeat-timeout=10s, election-timeout=1s, startup-canvass=60s, termination=10s.
         // We tighten heartbeat/canvass/termination for sub-second failover; election-timeout stays
         // at the default 1s. JVM uses ZGC so safepoint pauses fit well under the 1s heartbeat
-        // timeout. systemd force-kills at 5s, so termination must complete in <5s.
+        // timeout. Termination must complete well under the unit's TimeoutStopSec (30s).
         clusterConfig.consensusModuleContext()
             .leaderHeartbeatIntervalNs(TimeUnit.MILLISECONDS.toNanos(100))   // 100ms
-            .leaderHeartbeatTimeoutNs(TimeUnit.SECONDS.toNanos(1))           // 1s (10x interval)
+            .leaderHeartbeatTimeoutNs(TimeUnit.MILLISECONDS.toNanos(LEADER_HEARTBEAT_TIMEOUT_MS)) // 10x interval
             .electionTimeoutNs(TimeUnit.SECONDS.toNanos(1))                  // 1s (Aeron default)
             .startupCanvassTimeoutNs(TimeUnit.SECONDS.toNanos(2))            // 2s
-            .terminationTimeoutNs(TimeUnit.SECONDS.toNanos(2))               // 2s (systemd kills at 5s)
+            .terminationTimeoutNs(TimeUnit.SECONDS.toNanos(2))               // 2s
             .sessionTimeoutNs(SESSION_TIMEOUT_NS)                            // 10s
             ;
         //await DNS resolution of all the hostnames
@@ -208,10 +229,11 @@ public class AeronCluster {
 
         try {
             if (driverMode == DriverMode.EXTERNAL) {
-                launchWithExternalDriver(clusterConfig, nodeId, lifecycle, journalRuntime, archiveBoot, agentExit);
-            } else {
-                launchWithEmbeddedDriver(clusterConfig, lifecycle, journalRuntime, driverTimeouts, archiveBoot,
+                launchWithExternalDriver(clusterConfig, appService, nodeId, lifecycle, journalRuntime, archiveBoot,
                         agentExit);
+            } else {
+                launchWithEmbeddedDriver(clusterConfig, appService, lifecycle, journalRuntime, driverTimeouts,
+                        archiveBoot, agentExit);
             }
         } finally {
             // after every archive closed: the member archive's lock (the journal runtime releases its own)
@@ -219,20 +241,25 @@ public class AeronCluster {
         }
     }
 
-    /** The line of the member's {@code count}th Aeron error: at WARN when Aeron itself calls it a warning. */
-    static void logAeronError(final long count, final Throwable t) {
-        final String line = "Aeron error #" + count + ": " + ClientInputErrors.trace(t);
-        if (t instanceof io.aeron.exceptions.AeronException e
-                && e.category() == io.aeron.exceptions.AeronException.Category.WARN) {
-            log.alwaysWarn(line);
-        } else {
-            log.error(line);
-        }
+    /** The lines of the member's Aeron errors: at WARN when Aeron itself calls it a warning. */
+    static RepeatedErrorLog errorLog() {
+        return new RepeatedErrorLog(log::error, log::alwaysWarn);
+    }
+
+    /** The embedded driver's warning beside a log it did open; a log it has no space for is an error of another type. */
+    private static boolean isLowSpaceWarning(final Throwable t) {
+        final StackTraceElement[] trace = t.getStackTrace();
+        return t instanceof io.aeron.exceptions.AeronException e
+                && e.category() == io.aeron.exceptions.AeronException.Category.WARN && trace.length > 0
+                && trace[0].getClassName().equals("io.aeron.driver.buffer.FileStoreLogFactory")
+                && trace[0].getMethodName().equals("checkStorage");
     }
 
     /** What every Aeron component of this member reports its errors to. */
     static ErrorHandler errorHandler(final EngineLifecycle lifecycle, final DriverMode driverMode,
                                      final AgentExit agentExit) {
+        final RepeatedErrorLog errors = errorLog();
+        lifecycle.beforeLastLine(errors::printOpenCounts);
         return (Throwable t) -> {
             // before anything that needs heap: the agent that threw it is gone, whatever caused it
             if (t instanceof Error error) {
@@ -243,7 +270,12 @@ public class AeronCluster {
             if (CLIENT_INPUT_ERRORS.onError(t)) {
                 return;
             }
-            logAeronError(AERON_ERROR_COUNT.incrementAndGet(), t);
+            errors.onError(AERON_ERROR_COUNT.incrementAndGet(), t);
+            // The driver opened the log it was asked for and says that space is running low. It says so each time, so a
+            // client that keeps coming back would end a member that has all it needs.
+            if (isLowSpaceWarning(t)) {
+                return;
+            }
             // Hot-loop fail-fast (match#35): the signature is class + message —
             // exactly what stayed byte-identical across thousands of throws in the
             // replay-loop incidents. Any different error resets the streak.
@@ -253,12 +285,13 @@ public class AeronCluster {
                     : resetIdenticalErrorCount();
             if (streak >= IDENTICAL_ERROR_EXIT_THRESHOLD) {
                 lifecycle.fatal(EXIT_HOT_LOOP, "FAIL-FAST: " + streak + " consecutive identical Aeron errors "
-                        + "(hot-loop, match#35): " + ClientInputErrors.line(t) + "; local state likely needs reseed/recovery");
+                        + "(hot-loop, match#35): " + ClientInputErrors.line(t) + "; local state likely needs reseed/recovery"
+                        + " (a reseed sets the settlement journal's folder aside too)");
             }
             // In EXTERNAL mode a dead media driver surfaces as a FATAL AeronException (e.g.
             // DriverTimeoutException); an agent can also terminate unexpectedly. The lifecycle closes the
-            // components and then halts with 1, never 0: non-daemon application threads (market
-            // publishers, disruptors) cannot keep the JVM alive and the process manager restarts it.
+            // components and then halts with 1, never 0: non-daemon application threads
+            // cannot keep the JVM alive and the process manager restarts it.
             lifecycle.onError(t, driverMode == DriverMode.EXTERNAL);
         };
     }
@@ -276,16 +309,16 @@ public class AeronCluster {
     }
 
     /**
-     * EXTERNAL driver mode (prod): the media driver runs as a separate process (see
-     * deploy/media-driver/launch-driver.sh), optionally under Onload/VMA for kernel bypass.
+     * EXTERNAL driver mode (prod): the media driver runs as a separate process (the
+     * cluster-tools aeronmd@.service), optionally under Onload/VMA for kernel bypass.
      * This JVM launches only Archive + ConsensusModule + ClusteredServiceContainer, talking
-     * to the driver over shared-memory IPC. Driver tuning lives in
-     * deploy/media-driver/driver.properties (the external counterpart of the embedded
-     * overrides in {@link #launchWithEmbeddedDriver}); the driver process owns the aeron.dir
-     * lifecycle, so no dirDeleteOnStart/Shutdown here.
+     * to the driver over shared-memory IPC. The driver's settings live in
+     * deploy/media-driver/driver.properties (the external counterpart of
+     * {@link ClusterConfig#embeddedDriver}); the driver process owns the aeron.dir.
      */
     private static void launchWithExternalDriver(
-            final ClusterConfig clusterConfig, final int nodeId, final EngineLifecycle lifecycle,
+            final ClusterConfig clusterConfig, final AppClusteredService appService, final int nodeId,
+            final EngineLifecycle lifecycle,
             final com.match.infrastructure.journal.SettlementJournalRuntime journalRuntime,
             final MatchArchiveBoot archiveBoot, final AgentExit agentExit) {
         final String aeronDir = TransportConfig.aeronDir(nodeId);
@@ -311,7 +344,8 @@ public class AeronCluster {
                         ConsensusModule.launch(clusterConfig.consensusModuleContext()
                                 .terminationHook(lifecycle::onClusterTermination))), archiveBoot, clusterConfig);
                 ClusteredServiceContainer ignored2 = ClusteredServiceContainer.launch(
-                        clusterConfig.clusteredServiceContext().terminationHook(lifecycle::onClusterTermination)))
+                        clusterConfig.clusteredServiceContext().terminationHook(lifecycle::onClusterTermination));
+                LogRecordingWatchdog ignoredWatchdog = watchLogRecording(lifecycle, clusterConfig, appService))
         {
             lifecycle.awaitStop();
         }
@@ -319,11 +353,10 @@ public class AeronCluster {
 
     /**
      * EMBEDDED driver mode (dev default): media driver, archive and consensus module all
-     * run inside this JVM. Driver tuning below is the embedded counterpart of
-     * deploy/media-driver/driver.properties: keep the two in sync.
+     * run inside this JVM. The driver's settings are {@link ClusterConfig#embeddedDriver}.
      */
     private static void launchWithEmbeddedDriver(
-            final ClusterConfig clusterConfig, final EngineLifecycle lifecycle,
+            final ClusterConfig clusterConfig, final AppClusteredService appService, final EngineLifecycle lifecycle,
             final com.match.infrastructure.journal.SettlementJournalRuntime journalRuntime,
             final TransportConfig.DriverTimeouts driverTimeouts, final MatchArchiveBoot archiveBoot,
             final AgentExit agentExit) {
@@ -332,25 +365,7 @@ public class AeronCluster {
         try (
                 ClusteredMediaDriver ignored = watchQuorum(lifecycle, verified(archiveBoot, clusterConfig,
                         ClusteredMediaDriver.launch(
-                        embeddedDriverTimeouts(clusterConfig.mediaDriverContext(), driverTimeouts)
-                            // Directory management
-                            .dirDeleteOnStart(true)
-                            .dirDeleteOnShutdown(true)
-                            // Timeouts
-                            .driverTimeoutMs(500)
-                            .timerIntervalNs(TimeUnit.MICROSECONDS.toNanos(500))  // 500us for faster polling
-                            .untetheredWindowLimitTimeoutNs(TimeUnit.MILLISECONDS.toNanos(100))
-                            .untetheredRestingTimeoutNs(TimeUnit.MILLISECONDS.toNanos(100))
-                            // Socket buffers - 4MB for high throughput (requires tuned OS)
-                            .socketSndbufLength(4 * 1024 * 1024)
-                            .socketRcvbufLength(4 * 1024 * 1024)
-                            // Initial window - 4MB for high throughput
-                            .initialWindowLength(4 * 1024 * 1024)
-                            // IPC term buffer for inter-process communication
-                            .ipcTermBufferLength(16 * 1024 * 1024)  // 16MB IPC buffer
-                            .publicationTermBufferLength(16 * 1024 * 1024) // 16MB pub buffer
-                            // MTU for reduced system calls
-                            .mtuLength(8192),  // 8KB MTU
+                        embeddedDriverTimeouts(clusterConfig.mediaDriverContext(), driverTimeouts),
                         clusterConfig.archiveContext(),
                         clusterConfig.consensusModuleContext().terminationHook(lifecycle::onClusterTermination))),
                         archiveBoot, clusterConfig);
@@ -361,7 +376,8 @@ public class AeronCluster {
                                         clusterConfig.mediaDriverContext().aeronDirectoryName(),
                                         clusterConfig.archiveContext().errorHandler(), agentExit);
                 ClusteredServiceContainer ignored1 = ClusteredServiceContainer.launch(
-                        clusterConfig.clusteredServiceContext().terminationHook(lifecycle::onClusterTermination)))
+                        clusterConfig.clusteredServiceContext().terminationHook(lifecycle::onClusterTermination));
+                LogRecordingWatchdog ignoredWatchdog = watchLogRecording(lifecycle, clusterConfig, appService))
         {
             lifecycle.awaitStop();
         }
@@ -400,6 +416,22 @@ public class AeronCluster {
         lifecycle.watchQuorum(driver.consensusModule().context(), archiveBoot.archiveDir(),
                 clusterConfig.peerCredentials().archiveSupplier());
         return driver;
+    }
+
+    /**
+     * Over the member archive, which records the cluster log; the settlement journal's own archive has the journal's
+     * rules. Started last, so it is closed before anything it reads about.
+     */
+    private static LogRecordingWatchdog watchLogRecording(final EngineLifecycle lifecycle,
+                                                          final ClusterConfig clusterConfig,
+                                                          final AppClusteredService appService) {
+        final LogRecordingWatchdog watchdog = LogRecordingWatchdog.start(
+                clusterConfig.archiveContext().aeronDirectoryName(),
+                clusterConfig.consensusModuleContext().logStreamId(), clusterConfig.archiveContext().archiveId(),
+                appService::leaderCommitPosition,
+                reason -> lifecycle.fatal(EngineLifecycle.EXIT_FATAL, reason));
+        appService.logRecording(watchdog);
+        return watchdog;
     }
 
     /**
@@ -447,17 +479,13 @@ public class AeronCluster {
         }
     }
 
-    /**
-     * Sleeps for the given number of milliseconds, ignoring any interrupts.
-     *
-     * @param millis the number of milliseconds to sleep.
-     */
     /** New error signature seen: streak restarts at 1. */
     private static long resetIdenticalErrorCount() {
         IDENTICAL_ERROR_COUNT.set(1);
         return 1;
     }
 
+    /** Sleep {@code millis}; an interrupt ends it early and stays set. */
     private static void quietSleep(final long millis)
     {
         try

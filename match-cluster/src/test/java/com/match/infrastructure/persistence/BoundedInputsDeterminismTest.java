@@ -34,12 +34,12 @@ public class BoundedInputsDeterminismTest {
     private static final long BIG = Long.MAX_VALUE - 10;
     private static final int BID = 0, ASK = 1;
 
-    private static byte[] config(final boolean array) {
+    private static byte[] config() {
         final UnsafeBuffer buffer = new UnsafeBuffer(new byte[1024]);
         final EngineConfigEncoder e = new EngineConfigEncoder();
         e.wrapAndApplyHeader(buffer, 0, new MessageHeaderEncoder()).configVersion(1)
-                .impl(array ? EngineImpl.ARRAY : EngineImpl.DIRECT).bookCapacity(array ? 256 : 0).maxMatchesPerOrder(100)
-                .maxOrdersPerLevel(array ? 0 : 64).behaviorVersion(2).commandLedgerCapacity(64).genesisId(G).maxWireVersion(14);
+                .impl(EngineImpl.ARRAY).bookCapacity(256).maxMatchesPerOrder(100)
+                .maxOrdersPerLevel(0).behaviorVersion(2).commandLedgerCapacity(64).genesisId(G).maxWireVersion(15);
         e.marketsCount(1).next().marketId(MARKET).symbol("LOW-USD").minPrice(MIN).maxPrice(MIN + 100 * TICK).tickSize(TICK);
         return Arrays.copyOf(buffer.byteArray(), MessageHeaderEncoder.ENCODED_LENGTH + e.encodedLength());
     }
@@ -57,9 +57,9 @@ public class BoundedInputsDeterminismTest {
         return price;
     }
 
-    private static List<byte[]> log(final boolean array) {
+    private static List<byte[]> log() {
         final List<byte[]> f = new ArrayList<>();
-        f.add(config(array));
+        f.add(config());
         f.add(limit(1, BID, MIN, BIG));                       // order 1
         f.add(limit(2, ASK, farBelow(), 10_000_000L));        // order 2: refused, it must not reach the bid
         f.add(limit(3, ASK, Long.MIN_VALUE, 1_000_000_000L)); // order 3: refused
@@ -76,73 +76,69 @@ public class BoundedInputsDeterminismTest {
         if (me == null) {
             return new long[0];
         }
-        me.publishTopOfBook();
-        me.collectTopLevels(5);
-        return Arrays.copyOf(me.getTopBidQuantities(), me.getTopBidCount());
+        final com.match.application.orderbook.TopOfBook top = new com.match.application.orderbook.TopOfBook();
+        me.top(top);
+        return Arrays.copyOf(top.bids.quantities, top.bids.count);
     }
 
     @Test
     public void anOrderFarBelowTheBandIsRefusedAndTheTopNeverWraps() {
-        for (final boolean array : new boolean[] {true, false}) {
-            try (Replica r = new Replica()) {
-                final List<Entry> log = positioned(log(array));
-                final List<byte[]> frames = new ArrayList<>();
-                final List<long[]> tops = new ArrayList<>();
-                for (final Entry e : log) {
-                    frames.addAll(r.apply(e));
-                    tops.add(top(r));
-                }
-                final List<String> refused = new ArrayList<>();
-                for (final byte[] f : BehaviourTwoHarness.ofTemplate(frames, 3)) {
-                    if (record3(f).status() == 4) {
-                        refused.add(record3(f).commandIdHigh() + ":" + record3(f).reason());
-                    }
-                }
-                final int out = OrderRejectReason.PRICE_OUT_OF_RANGE;
-                assertEquals("array " + array, List.of("2:" + out, "3:" + out, "5:" + out), refused);
-                assertArrayEquals(new long[] {BIG}, tops.get(3));
-                assertArrayEquals(new long[] {Long.MAX_VALUE}, tops.get(4));
-                assertArrayEquals(new long[] {1_000_000_000L, Long.MAX_VALUE}, tops.get(6));
-                assertArrayEquals(new long[] {BIG - 2_000_000_000L}, tops.get(8));
-                assertEquals(0, r.demuxer.applyErrorCount());
+        try (Replica r = new Replica()) {
+            final List<Entry> log = positioned(log());
+            final List<byte[]> frames = new ArrayList<>();
+            final List<long[]> tops = new ArrayList<>();
+            for (final Entry e : log) {
+                frames.addAll(r.apply(e));
+                tops.add(top(r));
             }
+            final List<String> refused = new ArrayList<>();
+            for (final byte[] f : BehaviourTwoHarness.ofTemplate(frames, 3)) {
+                if (record3(f).status() == 4) {
+                    refused.add(record3(f).commandIdHigh() + ":" + record3(f).reason());
+                }
+            }
+            final int out = OrderRejectReason.PRICE_OUT_OF_RANGE;
+            assertEquals(List.of("2:" + out, "3:" + out, "5:" + out), refused);
+            assertArrayEquals(new long[] {BIG}, tops.get(3));
+            assertArrayEquals(new long[] {Long.MAX_VALUE}, tops.get(4));
+            assertArrayEquals(new long[] {1_000_000_000L, Long.MAX_VALUE}, tops.get(6));
+            assertArrayEquals(new long[] {BIG - 2_000_000_000L}, tops.get(8));
+            assertEquals(0, r.demuxer.applyErrorCount());
         }
     }
 
     @Test
     public void aReplayAndARestoreAtEveryEntryGiveTheSameJournalSnapshotAndTop() {
-        for (final boolean array : new boolean[] {true, false}) {
-            final List<Entry> log = positioned(log(array));
-            final List<byte[]> whole;
-            final byte[] image;
-            final long[] top;
+        final List<Entry> log = positioned(log());
+        final List<byte[]> whole;
+        final byte[] image;
+        final long[] top;
+        try (Replica a = new Replica()) {
+            whole = a.apply(log, 0, log.size());
+            image = a.snapshot();
+            top = top(a);
+        }
+        assertTrue("the log journals", whole.size() > log.size());
+        try (Replica again = new Replica()) {
+            assertFramesEqual("replay", whole, again.apply(log, 0, log.size()));
+            assertArrayEquals("replay", image, again.snapshot());
+        }
+        for (int cut = 1; cut < log.size(); cut++) {
+            final List<byte[]> spliced = new ArrayList<>();
+            final byte[] at;
+            final long[] topAt;
             try (Replica a = new Replica()) {
-                whole = a.apply(log, 0, log.size());
-                image = a.snapshot();
-                top = top(a);
+                spliced.addAll(a.apply(log, 0, cut));
+                at = a.snapshot();
+                topAt = top(a);
             }
-            assertTrue("the log journals", whole.size() > log.size());
-            try (Replica again = new Replica()) {
-                assertFramesEqual("replay", whole, again.apply(log, 0, log.size()));
-                assertArrayEquals("replay", image, again.snapshot());
+            try (Replica b = Replica.restoredFrom(at)) {
+                assertArrayEquals("cut " + cut + ": the restored top", topAt, top(b));
+                spliced.addAll(b.apply(log, cut, log.size()));
+                assertArrayEquals("cut " + cut, image, b.snapshot());
+                assertArrayEquals("cut " + cut, top, top(b));
             }
-            for (int cut = 1; cut < log.size(); cut++) {
-                final List<byte[]> spliced = new ArrayList<>();
-                final byte[] at;
-                final long[] topAt;
-                try (Replica a = new Replica()) {
-                    spliced.addAll(a.apply(log, 0, cut));
-                    at = a.snapshot();
-                    topAt = top(a);
-                }
-                try (Replica b = Replica.restoredFrom(at)) {
-                    assertArrayEquals("array " + array + " cut " + cut + ": the restored top", topAt, top(b));
-                    spliced.addAll(b.apply(log, cut, log.size()));
-                    assertArrayEquals("array " + array + " cut " + cut, image, b.snapshot());
-                    assertArrayEquals("array " + array + " cut " + cut, top, top(b));
-                }
-                assertFramesEqual("array " + array + " cut " + cut, whole, spliced);
-            }
+            assertFramesEqual("cut " + cut, whole, spliced);
         }
     }
 }

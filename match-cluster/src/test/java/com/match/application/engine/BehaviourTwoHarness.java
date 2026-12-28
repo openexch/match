@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 package com.match.application.engine;
 
-import com.match.application.publisher.MarketEventHandler;
+import com.match.application.orderbook.MatchingEngine;
+import com.match.application.publisher.MarketView;
 import com.match.application.publisher.MatchEventPublisher;
-import com.match.application.publisher.PublishEvent;
 import com.match.domain.FixedPoint;
 import com.match.infrastructure.journal.SettlementJournal;
 import org.agrona.concurrent.UnsafeBuffer;
@@ -33,6 +33,7 @@ public final class BehaviourTwoHarness implements AutoCloseable {
     public final AtomicInteger failFast = new AtomicInteger();
     public final EngineConfigStateMachine sm;
     public final List<EngineConfigStateMachine.Decision> decisions = new ArrayList<>();
+    public final List<EngineConfigStateMachine.Listing> listings = new ArrayList<>();
 
     /**
      * The replica shapes a member can have (they must allocate the
@@ -43,8 +44,8 @@ public final class BehaviourTwoHarness implements AutoCloseable {
         JOURNALED,
         /** Publisher with rings, journal off (SETTLEMENT_JOURNAL_ENABLED unset). */
         DARK,
-        /** Publisher with the journal armed and no egress ring (no initMarket). */
-        RINGLESS,
+        /** Publisher with the journal armed and no market data for any market. */
+        VIEWLESS,
         /** No sink attached to the engine at all (a sink-less replica); record 5 unjournaled. */
         SINKLESS
     }
@@ -59,26 +60,35 @@ public final class BehaviourTwoHarness implements AutoCloseable {
         this.engine = engine;
         this.shape = shape;
         journal.bindIdentity(engine.versions());
-        if (shape == Shape.JOURNALED || shape == Shape.RINGLESS) {
+        if (shape == Shape.JOURNALED || shape == Shape.VIEWLESS) {
             publisher.setSettlementJournal(journal);
         }
-        if (shape == Shape.JOURNALED || shape == Shape.DARK) {
-            for (int m = 1; m <= 5; m++) {
-                final int marketId = m;
-                publisher.initMarket(marketId, new MarketEventHandler() {
-                    public int getMarketId() { return marketId; }
-                    public void onEvent(PublishEvent e, long seq, boolean end) { }
-                });
-            }
-        }
-        publisher.start();
+        engine.getEngines().forEach(this::addView);
         if (shape != Shape.SINKLESS) {
             engine.setEventPublisher(publisher);
         }
         sm = shape == Shape.SINKLESS
                 ? new EngineConfigStateMachine(engine, failFast::incrementAndGet, null)
-                : new EngineConfigStateMachine(engine, failFast::incrementAndGet, null,
-                        publisher::publishEngineConfig);
+                : new EngineConfigStateMachine(engine, failFast::incrementAndGet,
+                        config -> engine.getEngines().forEach(this::addView),
+                        publisher::publishEngineConfig, new EngineConfigStateMachine.MarketAddedOutput() {
+                            @Override
+                            public void startPublisher(EngineConfigState.MarketDef market, PreparedMarket prepared) {
+                                addView(market.marketId, engine.getEngine(market.marketId));
+                            }
+
+                            @Override
+                            public void journalMarketAdded(long egressSeq, long journalSeq, long configVersion,
+                                                           EngineConfigState.MarketDef market) {
+                                publisher.publishMarketAdded(egressSeq, journalSeq, configVersion, market);
+                            }
+                        });
+    }
+
+    private void addView(int marketId, MatchingEngine book) {
+        if (shape == Shape.JOURNALED || shape == Shape.DARK) {
+            publisher.add(new MarketView(marketId, book));
+        }
     }
 
     /** A config-mode replica. */
@@ -107,7 +117,6 @@ public final class BehaviourTwoHarness implements AutoCloseable {
 
     @Override
     public void close() {
-        publisher.shutdown();
         engine.close();
     }
 
@@ -126,22 +135,19 @@ public final class BehaviourTwoHarness implements AutoCloseable {
     }
 
     /**
-     * {@link #config} with an explicit impl and match cap. Array: capacity 4096,
-     * {@code maxOrdersPerLevel} 0; direct: {@code bookCapacity} 0 and the given
-     * {@code maxOrdersPerLevel} (64 when 0 is passed).
+     * {@link #config} with an explicit match cap.
      */
     public static EngineConfigState config(long configVersion, long behaviorVersion, long genesisId,
-                                           long maxWireVersion, long commandLedgerCapacity, String impl,
-                                           long maxMatchesPerOrder, long maxOrdersPerLevel) {
-        final boolean direct = EngineConfigState.IMPL_DIRECT.equals(impl);
-        return EngineConfigState.of(configVersion, impl, direct ? 0 : 4096, maxMatchesPerOrder,
-                direct ? (maxOrdersPerLevel == 0 ? 64 : maxOrdersPerLevel) : 0, btcMarket(),
+                                           long maxWireVersion, long commandLedgerCapacity,
+                                           long maxMatchesPerOrder) {
+        return EngineConfigState.of(configVersion, EngineConfigState.IMPL_ARRAY, 4096, maxMatchesPerOrder, 0,
+                btcMarket(),
                 behaviorVersion, commandLedgerCapacity, genesisId, maxWireVersion);
     }
 
-    /** The standard behaviour-2 genesis config: cv 1, t 2, genesis G, ceiling 14, capacity 50000. */
+    /** The standard behaviour-2 genesis config: cv 1, t 2, genesis G, ceiling 15, capacity 50000. */
     public static EngineConfigState fresh2() {
-        return config(1, 2, G, 14, 50_000);
+        return config(1, 2, G, 15, 50_000);
     }
 
     // ---- journal frame helpers ----
@@ -160,7 +166,7 @@ public final class BehaviourTwoHarness implements AutoCloseable {
         return out;
     }
 
-    /** Every record's meEpoch sits at body offset 8 (journalSeq 0, meEpoch 8) on all five templates. */
+    /** Every record's meEpoch sits at body offset 8 (journalSeq 0, meEpoch 8) on all six templates. */
     public static long meEpochOf(byte[] frame) {
         return new UnsafeBuffer(frame).getLong(8 + 8, ByteOrder.LITTLE_ENDIAN);
     }
@@ -171,6 +177,11 @@ public final class BehaviourTwoHarness implements AutoCloseable {
 
     public static com.match.infrastructure.mejournal.generated.EngineConfigDecoder record5(byte[] frame) {
         return new com.match.infrastructure.mejournal.generated.EngineConfigDecoder().wrapAndApplyHeader(
+                new UnsafeBuffer(frame), 0, new com.match.infrastructure.mejournal.generated.MessageHeaderDecoder());
+    }
+
+    public static com.match.infrastructure.mejournal.generated.MarketAddedDecoder record6(byte[] frame) {
+        return new com.match.infrastructure.mejournal.generated.MarketAddedDecoder().wrapAndApplyHeader(
                 new UnsafeBuffer(frame), 0, new com.match.infrastructure.mejournal.generated.MessageHeaderDecoder());
     }
 

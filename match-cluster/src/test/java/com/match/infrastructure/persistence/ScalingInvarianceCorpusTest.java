@@ -36,7 +36,8 @@ import static org.junit.Assert.fail;
  *       timer 250 000 µs ahead; its control switches the production site back to the unconverted interval (250, a
  *       quarter millisecond) and the check fails by name;</li>
  *   <li>{@link #clusterTimeIsReadAtOneSiteAndTheEngineHasNoUnit}: a structural check that keeps that list complete:
- *       {@code cluster.time()} is read at one line of the main sources (that deadline) and the engine's package
+ *       {@code cluster.time()} is read at two lines of the main sources (that deadline, and the time stamped into the
+ *       header of a follower's image, from which nothing is counted) and the engine's package
  *       names no {@code TimeUnit} and no {@code ClusterTime}; a new duration site fails here until it is covered
  *       above;</li>
  *   <li>{@link #everyScenarioIsInvariantToTheScaleOfClusterTime}: every corpus scenario as written and with every
@@ -115,9 +116,12 @@ public class ScalingInvarianceCorpusTest {
                 }
             }
         }
-        assertEquals("cluster.time() is read at the flush deadline only; a new read is a new duration site to cover",
+        assertEquals("cluster.time() is read at the flush deadline and for an image's stamp only; a new read is a new"
+                        + " duration site to cover",
                 List.of("com/match/infrastructure/persistence/AppClusteredService.java: final long deadline ="
-                        + " clusterTime.plus(cluster.time(), marketDataFlushInterval);"), reads);
+                        + " clusterTime.plus(cluster.time(), marketDataFlushInterval);",
+                        "com/match/infrastructure/persistence/MatchShadowMode.java: final long stampedTime ="
+                                + " cluster.time();"), reads);
         assertEquals("the engine names no unit", List.of(), engineUnits);
     }
 

@@ -141,7 +141,7 @@ public class LaunchModeRemovedTest {
                 for (final MeClusterHarness.Member m : h.members) {
                     assertTrue("member " + m.id + " still has no engines", m.engine().getEngines().isEmpty());
                 }
-                assertTrue(MeClusterHarness.offer(admin, engineConfig(1, 2, G, 14, 1_000), 10_000) > 0);
+                assertTrue(MeClusterHarness.offer(admin, engineConfig(1, 2, G, 15, 1_000), 10_000) > 0);
                 assertTrue(MeClusterHarness.await(admin,
                         () -> h.engineConfigRecords.get() >= MeClusterHarness.MEMBERS, 20_000));
                 for (final MeClusterHarness.Member m : h.members) {
@@ -156,6 +156,6 @@ public class LaunchModeRemovedTest {
     /** The member version this test's members carry is the build's. */
     @Test
     public void theBuildsMemberVersionIsGenerationSevenLevelZero() {
-        assertEquals(MemberCompat.of(7, 0), MatchMemberCompat.MEMBER_COMPAT);
+        assertEquals(MemberCompat.of(8, 0), MatchMemberCompat.MEMBER_COMPAT);
     }
 }

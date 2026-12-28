@@ -28,8 +28,8 @@ import static org.junit.Assert.assertTrue;
  *
  * <p>The cap stays a hardcoded deterministic constant in production (10_000); these tests inject a
  * tiny cap (4) through the package-private constructor so the termination path is reachable with a
- * handful of orders. Every scenario is run against BOTH engine implementations (array-backed default
- * + preallocated direct fallback), and an A/B equivalence check proves they decide identically.
+ * handful of orders. Every scenario is run against the engine's array book and the test oracle
+ * ("direct"), and an A/B equivalence check proves they decide identically.
  */
 public class MatchLimitCapTest {
 

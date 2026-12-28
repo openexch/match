@@ -23,7 +23,7 @@ public class AeronErrorLevelTest {
         System.setOut(both);
         System.setErr(both);
         try {
-            AeronCluster.logAeronError(7, t);
+            AeronCluster.errorLog().onError(7, t);
         } finally {
             System.setOut(out);
             System.setErr(err);

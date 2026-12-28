@@ -102,6 +102,32 @@ public class MeStartupRefusalProcessTest {
         assertTrue(out, out.contains("this node will not serve an unverified state"));
     }
 
+    // ------------------------------------------------------------------------------------------------- refused settings
+
+    @Test
+    public void shadowModeOnAClusterOfOneIsRefusedBeforeItServes() throws Exception {
+        final String out = refusedStart(Map.of("SNAPSHOT_MODE", "shadow", "SNAPSHOT_PRUNE_ENABLED", "true",
+                "SHADOW_PRODUCER_BUFFER_MB", "16", "SHADOW_PRODUCER", "every-follower", "SHADOW_LEADER_REMOTE_HOLDERS", "2"));
+        assertTrue(out, out.contains("SNAPSHOT_MODE=shadow with 1 member(s): it needs 3"));
+    }
+
+    /** A window larger than the socket buffer behind it would lose frames at the first burst. */
+    @Test
+    public void aLogWindowAboveItsSocketBufferIsRefusedBeforeItServes() throws Exception {
+        final String out = refusedStart(Map.of("TRANSPORT_LOG_RCV_WINDOW", "2m", "TRANSPORT_LOG_SO_RCVBUF", "1m"));
+        assertTrue(out, out.contains("TRANSPORT_LOG_RCV_WINDOW"));
+    }
+
+    private String refusedStart(final Map<String, String> env) throws Exception {
+        final Path root = dir("match-refusal-setting-");
+        final Path log = root.resolve("run.out");
+        final Process p = engine(root, shmDir("match-refusal-setting-aeron-"), 0, "localhost", log, env);
+        final int code = awaitExitNeverReady(p, 0, log, 60_000);
+        final String out = Files.readString(log);
+        assertEquals("a setting nothing but its owner can correct: " + out, 78, code);
+        return out;
+    }
+
     // ------------------------------------------------------------------------------------------------- lone member
 
     @Test

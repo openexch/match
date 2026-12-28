@@ -26,8 +26,32 @@ public final class MeJournalArchiveReader {
     public record Frame(long recordingId, long journalSeq, long meEpoch, long egressSeq, byte[] bytes) {
     }
 
-    /** One journal recording, its frames in recording order. */
-    public record Recording(long recordingId, long startPosition, long endPosition, List<Frame> frames) {
+    /**
+     * One journal recording, its frames in recording order, and what its name says: the number of its first record and
+     * the genesis the member knew (0: none). Read only with a name that its first record keeps.
+     */
+    public record Recording(long recordingId, long startPosition, long endPosition, List<Frame> frames,
+                            long firstSeq, long genesisId) {
+        public Recording {
+            if (startPosition == 0 && !frames.isEmpty() && frames.get(0).journalSeq() != firstSeq
+                    || !frames.isEmpty() && frames.get(0).journalSeq() < firstSeq) {
+                throw new IllegalStateException("recording " + recordingId + " is named from " + firstSeq
+                        + " and starts at " + frames.get(0).journalSeq());
+            }
+        }
+    }
+
+    private static final java.util.regex.Pattern NAME =
+            java.util.regex.Pattern.compile("mej\\.v1\\.s([1-9][0-9]*)\\.g(0|[1-9][0-9]*)");
+
+    /** The first record's number and the genesis in the name a recording's channel carries. */
+    static long[] nameOf(final String originalChannel) {
+        final String alias = String.valueOf(io.aeron.ChannelUri.parse(originalChannel).get("alias"));
+        final java.util.regex.Matcher m = NAME.matcher(alias);
+        if (!m.matches()) {
+            throw new IllegalStateException("a journal recording without a name: " + originalChannel);
+        }
+        return new long[] {Long.parseLong(m.group(1)), Long.parseLong(m.group(2))};
     }
 
     private static final int REPLAY_STREAM_ID = 4_099;
@@ -51,12 +75,13 @@ public final class MeJournalArchiveReader {
                 .credentialsSupplier(com.match.infrastructure.persistence.TestAuth.credentialsOf(
                         com.match.infrastructure.auth.ArchiveAuthority.JOURNAL_READER).archiveSupplier())
                 .messageTimeoutNs(TimeUnit.SECONDS.toNanos(10)))) {
-            final List<long[]> descriptors = new ArrayList<>(); // {recordingId, start, stop}
+            final List<long[]> descriptors = new ArrayList<>(); // {recordingId, start, stop, first number, genesis}
             archive.listRecordingsForUri(0, 1_000, "aeron:ipc", InfrastructureConstants.SETTLEMENT_JOURNAL_STREAM_ID,
                     (controlSessionId, correlationId, recordingId, startTimestamp, stopTimestamp, startPosition,
                      stopPosition, initialTermId, segmentFileLength, termBufferLength, mtuLength, sessionId,
                      streamId, strippedChannel, originalChannel, sourceIdentity) ->
-                            descriptors.add(new long[] {recordingId, startPosition, stopPosition}));
+                            descriptors.add(new long[] {recordingId, startPosition, stopPosition,
+                                nameOf(originalChannel)[0], nameOf(originalChannel)[1]}));
             descriptors.sort((x, y) -> Long.compare(x[0], y[0]));
             final List<Recording> out = new ArrayList<>();
             for (final long[] d : descriptors) {
@@ -67,7 +92,7 @@ public final class MeJournalArchiveReader {
                         end = archive.getStopPosition(d[0]);
                     }
                 }
-                out.add(new Recording(d[0], d[1], end, replay(archive, d[0], d[1], end)));
+                out.add(new Recording(d[0], d[1], end, replay(archive, d[0], d[1], end), d[3], d[4]));
             }
             return out;
         }
@@ -110,8 +135,8 @@ public final class MeJournalArchiveReader {
     static Frame frame(final long recordingId, final byte[] bytes) {
         final UnsafeBuffer b = new UnsafeBuffer(bytes);
         final MessageHeaderDecoder h = new MessageHeaderDecoder().wrap(b, 0);
-        if (h.schemaId() != 4 || h.version() != 2) {
-            throw new IllegalStateException("journal frame is not schema 4 v2: schemaId=" + h.schemaId()
+        if (h.schemaId() != 4 || h.version() != 3) {
+            throw new IllegalStateException("journal frame is not schema 4 v3: schemaId=" + h.schemaId()
                     + " version=" + h.version());
         }
         final int head = MessageHeaderDecoder.ENCODED_LENGTH;

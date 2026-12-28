@@ -29,15 +29,15 @@ import java.nio.ByteOrder;
  *
  * <p>The ingress gate runs on log apply, on every member and on every replay (Aeron appends ingress without reading
  * it), so every member must judge a frame alike: a change to what it accepts is a member compatibility generation
- * change ({@link MatchMemberCompat}, g3.0 for the exact layout, g7.0 for order schema 14 only), never a level within
+ * change ({@link MatchMemberCompat}, g3.0 for the exact layout, g8.0 for order schema 15 only), never a level within
  * one, and a new generation starts from a clean genesis.</p>
  *
  * <p><b>A header version is judged by the recorded wire ceiling first, not by the jar.</b> Before a genesis nothing is
  * recorded, and every build takes the lowest order wire of the member generation
- * ({@link com.match.application.engine.EngineConfigState#MIN_MAX_WIRE_VERSION}, 14) as the ceiling, for every template.
+ * ({@link com.match.application.engine.EngineConfigState#MIN_MAX_WIRE_VERSION}, 15) as the ceiling, for every template.
  * Judged by the jar's range, an older member would drop the genesis that a newer one applies. A sender therefore never
- * stamps its own newest version: it stamps the version of the frames it receives from the engine, and 14 until the
- * first one. 14 is accepted in every state.</p>
+ * stamps its own newest version: it stamps the version of the frames it receives from the engine, and 15 until the
+ * first one. 15 is accepted in every state.</p>
  */
 public class SbeDemuxer {
     private final Engine engine;
@@ -68,7 +68,7 @@ public class SbeDemuxer {
     // Frames whose root block, group entries or total length are not exactly the layout of the header's version
     // (counted in decodeRejectCount as well). Same discipline.
     private long frameShapeRejectCount;
-    // Frames refused by the session-class rows R1-R4. Same discipline.
+    // Frames refused because the class of their session may not send them. Same discipline.
     private long unauthorizedRejectCount;
 
     // Pooled template-9 and template-10 decoders, the reusable intent view and
@@ -96,14 +96,14 @@ public class SbeDemuxer {
     // upgrade instead of forcing a lockstep multi-repo deploy.
     private static final int EXPECTED_SCHEMA_ID = MessageHeaderDecoder.SCHEMA_ID;
 
-    // Floor of the supported ingress version range: 14, the order schema of this clean genesis. A log of
-    // this genesis holds no earlier frame and no earlier producer speaks to it, so a pre-14 frame is dropped by the
+    // Floor of the supported ingress version range: 15, the order schema of this clean genesis. A log of
+    // this genesis holds no earlier frame and no earlier producer speaks to it, so a pre-15 frame is dropped by the
     // header gate before any body decode. Package-private so the gate tests track the real constant.
-    static final int MIN_SUPPORTED_SCHEMA_VERSION = 14;
+    static final int MIN_SUPPORTED_SCHEMA_VERSION = 15;
 
     /**
      * The root block of {@code templateId} at header {@code version}, -1 for a template this build does not serve
-     * on ingress. Every version of the supported range (14 up) has the generated BLOCK_LENGTH, so the version does
+     * on ingress. Every version of the supported range (15 up) has the generated BLOCK_LENGTH, so the version does
      * not change it today; a frame of an in-range version is held to exactly it. An above-ceiling template 9 is held
      * to it as a minimum: SBE is append-only, so its first root bytes keep their meaning in every later version.
      */
@@ -113,10 +113,12 @@ public class SbeDemuxer {
                 return com.match.infrastructure.generated.DurableOrderCommandDecoder.BLOCK_LENGTH;
             case com.match.infrastructure.generated.EngineConfigDecoder.TEMPLATE_ID:
                 return com.match.infrastructure.generated.EngineConfigDecoder.BLOCK_LENGTH;
+            case com.match.infrastructure.generated.AddMarketDecoder.TEMPLATE_ID:
+                return com.match.infrastructure.generated.AddMarketDecoder.BLOCK_LENGTH;
+            case com.match.infrastructure.generated.PrepareMarketDecoder.TEMPLATE_ID:
+                return com.match.infrastructure.generated.PrepareMarketDecoder.BLOCK_LENGTH;
             case com.match.infrastructure.generated.ReleaseCommandIdsDecoder.TEMPLATE_ID:
                 return com.match.infrastructure.generated.ReleaseCommandIdsDecoder.BLOCK_LENGTH;
-            case com.match.infrastructure.generated.RequestOpenOrdersSnapshotDecoder.TEMPLATE_ID:
-                return com.match.infrastructure.generated.RequestOpenOrdersSnapshotDecoder.BLOCK_LENGTH;
             case com.match.infrastructure.generated.RequestJournalHeadDecoder.TEMPLATE_ID:
                 return com.match.infrastructure.generated.RequestJournalHeadDecoder.BLOCK_LENGTH;
             default:
@@ -136,25 +138,20 @@ public class SbeDemuxer {
         }
     }
 
-    // Loud-log the first reject of each kind, then one in every REJECT_LOG_INTERVAL, so a
-    // storm of poison frames cannot flood the log. Mirrors EgressSessionMetrics.shouldLog.
+    // Loud-log the first reject of each kind, then one in every REJECT_LOG_INTERVAL and no more than the budget
+    // of all kinds together, so a storm of poison frames cannot flood the log. Every line carries the count.
     private static final long REJECT_LOG_INTERVAL = 1000L;
+    private final LineBudget rejectLines = new LineBudget();
+    private long rejectLineWindow = java.util.concurrent.TimeUnit.MILLISECONDS.toMicros(LineBudget.WINDOW_MS);
 
-    private static boolean shouldLogReject(final long tally) {
-        return tally == 1 || tally % REJECT_LOG_INTERVAL == 0;
+    /** {@link LineBudget#WINDOW_MS} in the unit of the cluster time. */
+    void rejectLineWindow(final long window) {
+        rejectLineWindow = window;
     }
 
-    /** P1.2 (match#31): receives logged RequestOpenOrdersSnapshot commands. */
-    public interface OpenOrdersSnapshotRequestHandler {
-        void onOpenOrdersSnapshotRequest(long requestId);
-    }
-
-    private final com.match.infrastructure.generated.RequestOpenOrdersSnapshotDecoder
-            requestOpenOrdersDecoder = new com.match.infrastructure.generated.RequestOpenOrdersSnapshotDecoder();
-    private OpenOrdersSnapshotRequestHandler openOrdersSnapshotRequestHandler;
-
-    public void setOpenOrdersSnapshotRequestHandler(OpenOrdersSnapshotRequestHandler handler) {
-        this.openOrdersSnapshotRequestHandler = handler;
+    private boolean shouldLogReject(final long tally) {
+        return tally == 1
+                || tally % REJECT_LOG_INTERVAL == 0 && rejectLines.take(engine.logTime(), rejectLineWindow);
     }
 
     /** Receives logged RequestJournalHead questions with the session that asked. */
@@ -181,6 +178,30 @@ public class SbeDemuxer {
             new com.match.infrastructure.generated.EngineConfigDecoder();
     private EngineConfigHandler engineConfigHandler;
 
+    /**
+     * Receives logged AddMarket commands, and through a second instance PrepareMarket's, before a genesis too (the
+     * state machine refuses those).
+     */
+    public interface AddMarketHandler {
+        void onAddMarket(long genesisId, long expectedConfigVersion,
+                         com.match.application.engine.EngineConfigState.MarketDef market);
+    }
+
+    private final com.match.infrastructure.generated.AddMarketDecoder addMarketDecoder =
+            new com.match.infrastructure.generated.AddMarketDecoder();
+    private AddMarketHandler addMarketHandler;
+    private final com.match.infrastructure.generated.PrepareMarketDecoder prepareMarketDecoder =
+            new com.match.infrastructure.generated.PrepareMarketDecoder();
+    private AddMarketHandler prepareMarketHandler;
+
+    public void setPrepareMarketHandler(AddMarketHandler handler) {
+        this.prepareMarketHandler = handler;
+    }
+
+    public void setAddMarketHandler(AddMarketHandler handler) {
+        this.addMarketHandler = handler;
+    }
+
     // Order and release commands refused before the genesis (no config recorded, no engines).
     // Deterministic: every replica sees the same empty engine set at the same log position.
     private long preConfigOrderRejectCount;
@@ -205,14 +226,14 @@ public class SbeDemuxer {
     }
 
     /**
-     * The session-class code of a trusted in-process caller. Passes every class row
-     * (R1-R4); never a wire class. For in-process tests and tools only, as the core's {@code dispatchTrusted}.
+     * The session-class code of a trusted in-process caller. Passes every class
+     * check; never a wire class. For in-process tests and tools only, as the core's {@code dispatchTrusted}.
      */
     static final int TRUSTED = -1;
 
     /**
      * Dispatch a frame from a session of class {@code classCode} (a {@code ClusterSessionClass} code read from
-     * the session's replicated principal). The service halts on class 0 before it calls this (R0);
+     * the session's replicated principal). The service halts on class 0 before it calls this;
      * a class-0 frame that reaches the demuxer anyway is refused like an unauthorized one.
      */
     public void dispatch(final int classCode, final DirectBuffer buffer, final int offset, final int length,
@@ -233,7 +254,7 @@ public class SbeDemuxer {
     }
 
     /**
-     * In-process dispatch that bypasses the class rows R1-R4 (every other gate unchanged). For tests and tools
+     * In-process dispatch that bypasses the session-class checks (every other gate unchanged). For tests and tools
      * that hold no ClientSession; never reached from the log.
      */
     public void dispatchTrusted(final DirectBuffer buffer, final int offset, final int length, final long timestamp) {
@@ -309,7 +330,7 @@ public class SbeDemuxer {
         }
 
         // A template this build does not serve on ingress (retired, egress-only, unknown): refused before any length
-        // rule (it has no layout here), on every member and for every class alike (R6).
+        // rule (it has no layout here), on every member and for every class alike.
         final int templateId = headerDecoder.templateId();
         final int root = blockLength(templateId, version);
         if (root < 0) {
@@ -399,17 +420,6 @@ public class SbeDemuxer {
                     }
                     dispatchDurable(d, version, timeInForce, expectedOldRemaining, aboveCeiling, timestamp);
                     break;
-                case com.match.infrastructure.generated.RequestOpenOrdersSnapshotDecoder.TEMPLATE_ID:
-                    // P1.2 (match#31): logged command; deterministic across replicas
-                    // (no state mutation — only the leader emits the egress reply).
-                    requestOpenOrdersDecoder.wrapAndApplyHeader(frame, 0, headerDecoder);
-                    if (openOrdersSnapshotRequestHandler != null) {
-                        final long requestId = requestOpenOrdersDecoder.requestId();
-                        applying = true;
-                        openOrdersSnapshotRequestHandler.onOpenOrdersSnapshotRequest(requestId);
-                    }
-                    break;
-
                 case com.match.infrastructure.generated.RequestJournalHeadDecoder.TEMPLATE_ID:
                     // A question that goes through the log: every member applies it, nothing changes, and only the
                     // leader answers. Served before the genesis too (head 0).
@@ -428,6 +438,14 @@ public class SbeDemuxer {
                     // into the SAME non-throwing catch blocks below as every other template
                     // (the #202 pattern): counted, loud-logged, dropped — never rethrown.
                     handleEngineConfig(frame, 0);
+                    break;
+
+                case com.match.infrastructure.generated.AddMarketDecoder.TEMPLATE_ID:
+                    handleAddMarket();
+                    break;
+
+                case com.match.infrastructure.generated.PrepareMarketDecoder.TEMPLATE_ID:
+                    handlePrepareMarket();
                     break;
 
                 case com.match.infrastructure.generated.ReleaseCommandIdsDecoder.TEMPLATE_ID:
@@ -515,8 +533,8 @@ public class SbeDemuxer {
             createOrderCount++;
         }
         // The time limit goes beside the view: it is no part of the command's identity. Its rule is the engine's
-        // (INVALID), not a decode drop. Always inside the frame: the header gate refuses versions below 14 (the
-        // field's first) and the length gate a block shorter than this build's.
+        // (INVALID), not a decode drop. Always inside the frame: the header gate refuses versions below 15 (the
+        // field came with 14) and the length gate a block shorter than this build's.
         engine.acceptDurableV2(durableView, d.executeBeforeUs(), timestamp);
     }
 
@@ -559,29 +577,28 @@ public class SbeDemuxer {
     }
 
     /**
-     * Session-class rows R1-R4 (R0 is the service's halt; R5 and R7 fall through to the existing paths;
-     * R6, any other template id, falls to the counted unknown-template drop). Codes are {@code ClusterSessionClass}
+     * What each session class may send (class 0 is the service's halt, before this; any other template id
+     * falls through to the counted unknown-template drop). Codes are {@code ClusterSessionClass}
      * values: 1 GATEWAY, 2 FORWARDER, 4 ADMIN, 7 REPLICA; 3, 5 and 6 are never minted by the ME key table and
-     * authorise nothing under R2-R4. Allocation-free.
+     * authorise nothing. Allocation-free.
      */
     private boolean authorised(final int classCode, final int templateId) {
         switch (templateId) {
             case com.match.infrastructure.generated.EngineConfigDecoder.TEMPLATE_ID:
-                return classCode == CLASS_ADMIN; // R1, R2: every state
+            case com.match.infrastructure.generated.AddMarketDecoder.TEMPLATE_ID:
+            case com.match.infrastructure.generated.PrepareMarketDecoder.TEMPLATE_ID:
+                return classCode == CLASS_ADMIN; // ADMIN alone, in every state
             case com.match.infrastructure.generated.DurableOrderCommandDecoder.TEMPLATE_ID:
             case com.match.infrastructure.generated.ReleaseCommandIdsDecoder.TEMPLATE_ID:
+                if (classCode <= 0 || classCode == CLASS_REPLICA) {
+                    return false; // no class, or a replica
+                }
+                return classCode == CLASS_FORWARDER; // FORWARDER alone
             case com.match.infrastructure.generated.RequestJournalHeadDecoder.TEMPLATE_ID:
-                if (classCode <= 0 || classCode == CLASS_REPLICA) {
-                    return false; // R1
-                }
-                return classCode == CLASS_FORWARDER; // R3
-            case com.match.infrastructure.generated.RequestOpenOrdersSnapshotDecoder.TEMPLATE_ID:
-                if (classCode <= 0 || classCode == CLASS_REPLICA) {
-                    return false; // R1
-                }
-                return classCode == CLASS_FORWARDER || classCode == CLASS_ADMIN; // R4
+                // A read: a core's start check asks it, and a tool before it adds a market. No other right with it.
+                return classCode == CLASS_FORWARDER || classCode == CLASS_ADMIN;
             default:
-                return true; // R6: not served, the switch's counted unknown-template drop, every class
+                return true; // not served, the switch's counted unknown-template drop, every class
         }
     }
 
@@ -747,15 +764,38 @@ public class SbeDemuxer {
         }
     }
 
-    /** SBE EngineImpl -> the engine's impl vocabulary; null for NULL_VAL (validation rejects it). */
-    private static String toEngineImplName(com.match.infrastructure.generated.EngineImpl impl) {
-        switch (impl) {
-            case ARRAY:
-                return com.match.application.engine.EngineConfigState.IMPL_ARRAY;
-            case DIRECT:
-                return com.match.application.engine.EngineConfigState.IMPL_DIRECT;
-            default:
-                return null;
+    /** Cold path. A replica without the handler would leave the others at this entry, so its absence is a failure. */
+    private void handleAddMarket() {
+        addMarketDecoder.wrapAndApplyHeader(frame, 0, headerDecoder);
+        final long genesisId = addMarketDecoder.genesisId();
+        final long expectedConfigVersion = addMarketDecoder.expectedConfigVersion();
+        final var market = new com.match.application.engine.EngineConfigState.MarketDef(addMarketDecoder.marketId(),
+                addMarketDecoder.symbol(), addMarketDecoder.minPrice(), addMarketDecoder.maxPrice(),
+                addMarketDecoder.tickSize());
+        applying = true;
+        if (addMarketHandler == null) {
+            throw new IllegalStateException("AddMarket without a handler");
         }
+        addMarketHandler.onAddMarket(genesisId, expectedConfigVersion, market);
+    }
+
+    /** Cold path. Without a handler nothing is prepared: the command has no replicated effect to miss. */
+    private void handlePrepareMarket() {
+        prepareMarketDecoder.wrapAndApplyHeader(frame, 0, headerDecoder);
+        final long genesisId = prepareMarketDecoder.genesisId();
+        final long expectedConfigVersion = prepareMarketDecoder.expectedConfigVersion();
+        final var market = new com.match.application.engine.EngineConfigState.MarketDef(prepareMarketDecoder.marketId(),
+                prepareMarketDecoder.symbol(), prepareMarketDecoder.minPrice(), prepareMarketDecoder.maxPrice(),
+                prepareMarketDecoder.tickSize());
+        applying = true;
+        if (prepareMarketHandler != null) {
+            prepareMarketHandler.onAddMarket(genesisId, expectedConfigVersion, market);
+        }
+    }
+
+    /** SBE EngineImpl -> the config's impl name; null for NULL_VAL (validation rejects it). */
+    private static String toEngineImplName(com.match.infrastructure.generated.EngineImpl impl) {
+        return impl == com.match.infrastructure.generated.EngineImpl.ARRAY
+                ? com.match.application.engine.EngineConfigState.IMPL_ARRAY : null;
     }
 }

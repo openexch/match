@@ -30,24 +30,12 @@ import static org.junit.Assert.*;
 /**
  * The behaviour-2 amend correction. The ME subtracts
  * the in-window fills {@code expectedOldRemaining - actual} from the replacement, so a minted amend
- * can be replayed byte for byte and never overfills. Array and direct.
+ * can be replayed byte for byte and never overfills.
  */
-@RunWith(Parameterized.class)
 public class AmendCorrectionTest {
 
-    @Parameters(name = "{0}")
-    public static Collection<Object[]> impls() {
-        return Arrays.asList(new Object[]{"array"}, new Object[]{"direct"});
-    }
-
-    private final boolean direct;
-
-    public AmendCorrectionTest(String impl) {
-        this.direct = "direct".equals(impl);
-    }
-
     private Run fresh() {
-        return freshWith(TifFrames.config(direct, 100, 16));
+        return freshWith(TifFrames.config(100));
     }
 
     private static long fp(double v) {
@@ -253,19 +241,16 @@ public class AmendCorrectionTest {
      * Seeded core model: the core mints {@code legQty = newQty - F0} and {@code expected = Q - F0}
      * from a LAGGED view of the fills ({@code F0 <= F}), takers from other users interleave, minted
      * frames are replayed. After every command, per order: resting <= max(0, target - filled), i.e.
-     * filled + resting never exceeds the latest target the ME applied. Array and direct journals are
-     * byte-equal.
+     * filled + resting never exceeds the latest target the ME applied. The journal of the test oracle's
+     * books is byte-equal.
      */
     @Test
     public void amendNeverOverfillsFuzz() {
-        if (direct) {
-            return; // one run drives both implementations side by side
-        }
         int reducedSeen = 0, noRemainderSeen = 0;
         for (long seed = 1; seed <= 40; seed++) {
             final Random rnd = new Random(seed);
-            try (Run a = freshWith(TifFrames.config(false, 100, 0));
-                 Run d = freshWith(TifFrames.config(true, 100, 32))) {
+            try (Run a = freshWith(TifFrames.config(100));
+                 Run d = oracleWith(TifFrames.config(100), 32)) {
                 final Map<Long, CoreOrder> orders = new HashMap<>();
                 final Map<Long, Long> filled = new HashMap<>();
                 final List<byte[]> sent = new ArrayList<>();

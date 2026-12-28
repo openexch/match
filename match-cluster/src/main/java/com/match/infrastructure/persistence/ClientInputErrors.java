@@ -102,7 +102,6 @@ final class ClientInputErrors {
 
     private static final int MAX_CLIENT_CHARS = 300;
     private static final int MAX_OWN_CHARS = 4_000;
-    private static final int MAX_CAUSES = 8;
 
     /** The frames between this class and the reporter: the handler and Aeron's wrappers. */
     private static final int MAX_HANDLER_FRAMES = 12;
@@ -211,28 +210,5 @@ final class ClientInputErrors {
     /** What {@code t} says, on one line: the message of an error of the member's own can quote a client too. */
     static String line(final Throwable t) {
         return oneLine(String.valueOf(t), MAX_OWN_CHARS);
-    }
-
-    /** {@code t} with its causes and stack traces, where no message can start a line of its own. */
-    static String trace(final Throwable t) {
-        final StringBuilder out = new StringBuilder();
-        trace(out, "", t, 0);
-        return out.toString();
-    }
-
-    private static void trace(final StringBuilder out, final String caption, final Throwable t, final int depth) {
-        out.append(caption).append(line(t)).append('\n');
-        if (depth == MAX_CAUSES) {
-            return;
-        }
-        for (final StackTraceElement frame : t.getStackTrace()) {
-            out.append("\tat ").append(frame).append('\n');
-        }
-        for (final Throwable suppressed : t.getSuppressed()) {
-            trace(out, "Suppressed: ", suppressed, depth + 1);
-        }
-        if (t.getCause() != null) {
-            trace(out, "Caused by: ", t.getCause(), depth + 1);
-        }
     }
 }

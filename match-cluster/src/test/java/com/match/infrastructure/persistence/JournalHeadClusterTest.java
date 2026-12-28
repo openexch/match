@@ -46,7 +46,7 @@ public class JournalHeadClusterTest {
             h.startAll();
             final MeClusterHarness.Member leader = h.awaitLeader(null, 30_000);
             try (AeronCluster admin = h.connect(ClusterSessionClass.ADMIN)) {
-                send(admin, engineConfig(1, 2, G, 14, 1_000));
+                send(admin, engineConfig(1, 2, G, 15, 1_000));
                 assertTrue(MeClusterHarness.await(admin,
                         () -> h.engineConfigRecords.get() >= MeClusterHarness.MEMBERS, 20_000));
             }
@@ -64,6 +64,18 @@ public class JournalHeadClusterTest {
                 assertTrue(h.awaitQuiescence(forwarder, 20_000));
                 final long first = head(1);
                 assertEquals("every record before the question", (long) h.union.lastKey(), first);
+
+                // an ADMIN asks over the wire and gets the same head; its question writes no record
+                try (AeronCluster admin = h.connect(TestAuth.credentials(ClusterSessionClass.ADMIN),
+                        (session, ts, buffer, offset, length, header) -> {
+                            final byte[] f = new byte[length];
+                            buffer.getBytes(offset, f);
+                            answers.addAll(JournalHeadRequestTest.heads(List.of(f)));
+                        }, 60_000)) {
+                    send(admin, headRequest(10, 1_010));
+                    assertTrue("an ADMIN is answered", MeClusterHarness.await(admin, () -> answered(10), 20_000));
+                    assertEquals(first, head(10));
+                }
 
                 // Cut the log to both followers: the leader keeps its role and appends, no majority holds the entries.
                 for (final MeClusterHarness.Member m : h.members) {
