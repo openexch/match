@@ -309,7 +309,7 @@ public class MeFlushTimerSurvivesFailoverTest {
                                     + " heartbeats " + hb0 + "->" + heartbeats.get());
                             assertEquals("round " + round + ": the armed id is base + T * 1e6",
                                     BASE + term * 1_000_000L, x.service.lastArmedFlushTimerId());
-                            assertEquals("round " + round + ": match_flush_timer_term", term, x.service.flushTimerTerm());
+                            assertEquals("round " + round + ": the term the flush timer is armed for", term, x.service.flushTimerTerm());
                             assertTrue("round " + round + ": fires grow and keep-warm reaches the client", armed);
                             assertSingleChain(h, "round " + round, x, client);
                         }

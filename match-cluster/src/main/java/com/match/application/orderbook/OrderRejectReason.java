@@ -16,7 +16,8 @@ public final class OrderRejectReason {
     /**
      * The book's shared order pool is exhausted (array-backed book). This is the
      * array-backed equivalent of {@link #LEVEL_FULL}: a single, book-wide, runtime-
-     * adjustable capacity bound rather than a per-level 64-order cap.
+     * adjustable capacity bound rather than a per-level 64-order cap. Also the answer when all books together hold
+     * as many orders as the engine lets rest ({@code match_resting_orders_limit}).
      */
     public static final int BOOK_FULL = 4;
     /**

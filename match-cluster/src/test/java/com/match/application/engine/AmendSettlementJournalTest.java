@@ -25,7 +25,7 @@ import java.util.concurrent.locks.LockSupport;
 
 import static org.junit.Assert.*;
 
-/** Exercises Engine -> real publisher -> settlement journal and the separate OMS wire lane. */
+/** Exercises Engine -> real publisher -> settlement journal and the statuses the engine decides. */
 public class AmendSettlementJournalTest {
     private static final int MARKET = Engine.MARKET_BTC_USD;
     private static final long OMS = 9001;
@@ -34,30 +34,20 @@ public class AmendSettlementJournalTest {
     private Engine engine;
     private MatchEventPublisher publisher;
     private SettlementJournal journal;
-    private final List<Status> wire = new CopyOnWriteArrayList<>();
+    private EngineEventTap tap;
     private record Status(long order, long oms, int status, int reason) {}
     private record Entry(int template, long order, long oms, int status) {}
 
     @Before public void setUp() {
-        engine = com.match.application.engine.TestEngines.withCompiledMarkets("direct");
+        engine = com.match.application.engine.TestEngines.withCompiledMarkets();
         journal = new SettlementJournal(1 << 16);
         publisher = new MatchEventPublisher();
         publisher.setSettlementJournal(journal);
-        publisher.initMarket(MARKET, new MarketEventHandler() {
-            @Override public int getMarketId() { return MARKET; }
-            @Override public void onEvent(PublishEvent event, long seq, boolean end) {
-                if (event.getEventType() == PublishEventType.ORDER_STATUS_UPDATE) {
-                    wire.add(new Status(event.getOrderId(), event.getOmsOrderId(),
-                        event.getOrderStatus(), event.getRejectReason()));
-                }
-            }
-        });
-        engine.setEventPublisher(publisher);
-        publisher.start();
+        tap = new EngineEventTap(publisher);
+        engine.setEventPublisher(tap);
     }
 
     @After public void tearDown() {
-        if (publisher != null && publisher.isRunning()) publisher.shutdown();
         if (engine != null) engine.close();
     }
 
@@ -97,17 +87,18 @@ public class AmendSettlementJournalTest {
         return result;
     }
 
-    private void awaitWire(Status expected) {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
-        while (!wire.contains(expected) && System.nanoTime() < deadline) {
-            LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1));
-        }
-        assertTrue("missing wire response " + expected + " in " + wire, wire.contains(expected));
+    private List<Status> statuses() {
+        return tap.statuses().stream()
+                .map(e -> new Status(e.orderId(), e.omsOrderId(), e.status(), e.rejectReason())).toList();
+    }
+
+    private void assertStatus(Status expected) {
+        assertTrue("missing status " + expected + " in " + statuses(), statuses().contains(expected));
     }
 
     /**
-     * @param reason the wire REJECTED reason the amend gets, or -1 when the durable lane refuses the amend before
-     *               it reaches the book (its outcome then carries {@code result}, no wire status)
+     * @param reason the REJECTED reason the amend gets, or -1 when the durable lane refuses the amend before
+     *               it reaches the book (its outcome then carries {@code result}, no status)
      */
     private void rejectedAmendKeepsLiveOrder(long newPrice, long newQty, OrderSide side, int reason) {
         rejectedAmendKeepsLiveOrder(newPrice, newQty, side, reason, com.match.domain.commands.DurableCommandOutcome.REJECTED);
@@ -123,13 +114,11 @@ public class AmendSettlementJournalTest {
         sell.setUserId(9002); sell.setOmsOrderId(9002); sell.setOrderSide(OrderSide.ASK);
         sell.setOrderType(OrderType.MARKET); sell.setQuantity(QTY);
         com.match.application.engine.TestEngines.accept(engine, MARKET, Engine.CMD_CREATE, sell, 3000);
-        // Production shutdown halts rather than drains; await the actual delivery explicitly.
         if (reason >= 0) {
-            awaitWire(new Status(old, OMS, OrderStatusType.REJECTED, reason));
+            assertStatus(new Status(old, OMS, OrderStatusType.REJECTED, reason));
         } else {
-            // the FILLED of the old leg, the last status of this script, arrives after any amend response would
-            awaitWire(new Status(old, OMS, OrderStatusType.FILLED, OrderRejectReason.NONE));
-            assertFalse("a refused amend sends no REJECTED", wire.stream().anyMatch(
+            assertStatus(new Status(old, OMS, OrderStatusType.FILLED, OrderRejectReason.NONE));
+            assertFalse("a refused amend sends no REJECTED", statuses().stream().anyMatch(
                     w -> w.order() == old && w.status() == OrderStatusType.REJECTED));
         }
         assertTrue(engine.getEngine(MARKET).isBidEmpty());
@@ -163,7 +152,7 @@ public class AmendSettlementJournalTest {
         assertEquals(com.match.domain.commands.DurableCommandOutcome.UNKNOWN_LEG,
                 amend(999999, OrderSide.BID, PRICE, QTY));
         assertTrue("unknown amend must not invent a terminal", drain().isEmpty());
-        assertFalse("nor a wire status", wire.stream().anyMatch(w -> w.order() == 999999));
+        assertFalse("nor a status", statuses().stream().anyMatch(w -> w.order() == 999999));
     }
     @Test public void successfulReplaceReleasesOnlyOnActualCancel() {
         long old = create(OrderSide.BID, PRICE, QTY, OMS);
@@ -177,6 +166,7 @@ public class AmendSettlementJournalTest {
             replacement, OMS, OrderStatusType.CANCELLED)), drain());
     }
     @Test public void failedReplacementAfterOldCancelStillJournalsTerminal() {
+        com.match.application.orderbook.OracleBooks.install(engine, 64); // only that book has a full level
         for (int i = 0; i < 64; i++) create(OrderSide.BID, PRICE, QTY, 10000 + i);
         long old = create(OrderSide.BID, PRICE - FixedPoint.fromDouble(1000), QTY, OMS);
         long replacement = engine.getOrderIdGenerator();

@@ -15,12 +15,12 @@ public class BehaviorVersionsTest {
 
     /** Two builds on: behaviour 4 at member level 2. */
     private static final BehaviorVersions BUILD_AFTER_NEXT = new BehaviorVersions(2,
-            NextBuild.TABLE.row(2), NextBuild.TABLE.row(3), new Row(4, 16, 3, 2));
+            NextBuild.TABLE.row(2), NextBuild.TABLE.row(3), new Row(4, 17, 4, 2));
 
     @Test
     public void thisBuildHasOneRowWithTheVersionsOfItsOneEncoderSet() {
         assertArrayEquals(new int[] {2}, BehaviorVersions.PRODUCTION.behaviors());
-        assertEquals(new Row(2, 14, 2, 0), BehaviorVersions.PRODUCTION.newest());
+        assertEquals(new Row(2, 15, 3, 0), BehaviorVersions.PRODUCTION.newest());
         assertEquals("the order-schema encoders write the row's version",
                 com.match.infrastructure.generated.MessageHeaderEncoder.SCHEMA_VERSION,
                 BehaviorVersions.PRODUCTION.newest().orderWire());
@@ -34,12 +34,12 @@ public class BehaviorVersionsTest {
     @Test
     public void theRowOfTheRecordedBehaviourDecidesAndTheFirstBeforeAConfig() {
         assertEquals(BehaviorVersions.PRODUCTION.row(0), NextBuild.TABLE.row(0));
-        assertEquals(14, NextBuild.TABLE.row(0).orderWire());
-        assertEquals(2, NextBuild.TABLE.row(0).meJournal());
-        assertEquals(14, NextBuild.TABLE.row(2).orderWire());
-        assertEquals(2, NextBuild.TABLE.row(2).meJournal());
-        assertEquals(15, NextBuild.TABLE.row(3).orderWire());
-        assertEquals(3, NextBuild.TABLE.row(3).meJournal());
+        assertEquals(15, NextBuild.TABLE.row(0).orderWire());
+        assertEquals(3, NextBuild.TABLE.row(0).meJournal());
+        assertEquals(15, NextBuild.TABLE.row(2).orderWire());
+        assertEquals(3, NextBuild.TABLE.row(2).meJournal());
+        assertEquals(16, NextBuild.TABLE.row(3).orderWire());
+        assertEquals(4, NextBuild.TABLE.row(3).meJournal());
         assertThrows(IllegalStateException.class, () -> BehaviorVersions.PRODUCTION.row(3));
     }
 
@@ -49,8 +49,8 @@ public class BehaviorVersionsTest {
         assertEquals(Verdict.REFUSE, NextBuild.TABLE.judgeBehavior(3, 0));
         assertEquals(Verdict.ACCEPT, NextBuild.TABLE.judgeBehavior(3, 1));
         assertEquals(Verdict.ACCEPT, NextBuild.TABLE.judgeBehavior(3, 2));
-        assertEquals(Verdict.REFUSE, NextBuild.TABLE.judgeOrderWire(15, 0));
-        assertEquals(Verdict.ACCEPT, NextBuild.TABLE.judgeOrderWire(15, 1));
+        assertEquals(Verdict.REFUSE, NextBuild.TABLE.judgeOrderWire(16, 0));
+        assertEquals(Verdict.ACCEPT, NextBuild.TABLE.judgeOrderWire(16, 1));
     }
 
     @Test
@@ -58,8 +58,8 @@ public class BehaviorVersionsTest {
         assertEquals(Verdict.REFUSE, BehaviorVersions.PRODUCTION.judgeBehavior(3, -1));
         assertEquals(Verdict.REFUSE, BehaviorVersions.PRODUCTION.judgeBehavior(3, 0));
         assertEquals(Verdict.STOP, BehaviorVersions.PRODUCTION.judgeBehavior(3, 1));
-        assertEquals(Verdict.REFUSE, BehaviorVersions.PRODUCTION.judgeOrderWire(15, 0));
-        assertEquals(Verdict.STOP, BehaviorVersions.PRODUCTION.judgeOrderWire(15, 1));
+        assertEquals(Verdict.REFUSE, BehaviorVersions.PRODUCTION.judgeOrderWire(16, 0));
+        assertEquals(Verdict.STOP, BehaviorVersions.PRODUCTION.judgeOrderWire(16, 1));
     }
 
     /** The rule itself: at any leader level no two builds that go on answer differently. */
@@ -84,9 +84,9 @@ public class BehaviorVersionsTest {
 
     @Test
     public void aTableThatSkipsOrFallsIsRefused() {
-        final Row two = new Row(2, 14, 2, 0);
-        for (final Row next : new Row[] {new Row(4, 15, 3, 1), new Row(2, 14, 2, 0), new Row(3, 13, 2, 1),
-                new Row(3, 14, 1, 1), new Row(3, 15, 3, 2)}) {
+        final Row two = new Row(2, 15, 3, 0);
+        for (final Row next : new Row[] {new Row(4, 16, 4, 1), new Row(2, 15, 3, 0), new Row(3, 14, 3, 1),
+                new Row(3, 15, 2, 1), new Row(3, 16, 4, 2)}) {
             assertThrows(next.toString(), IllegalArgumentException.class, () -> new BehaviorVersions(1, two, next));
         }
         assertThrows(IllegalArgumentException.class, () -> new BehaviorVersions(0));

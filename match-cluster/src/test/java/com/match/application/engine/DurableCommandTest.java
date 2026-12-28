@@ -18,20 +18,17 @@ public class DurableCommandTest {
     private static final long PRICE = FixedPoint.fromDouble(59000);
     private static final long QTY = FixedPoint.fromDouble(1);
     @Before public void setup() {
-        engine = com.match.application.engine.TestEngines.withCompiledMarkets("direct");
+        engine = com.match.application.engine.TestEngines.withCompiledMarkets();
         journal = new SettlementJournal(1 << 16);
         publisher = new MatchEventPublisher();
         publisher.setSettlementJournal(journal);
-        publisher.initMarket(1, new MarketEventHandler() {
-            public int getMarketId() { return 1; }
-            public void onEvent(PublishEvent e, long s, boolean end) {}
-        });
-        publisher.start(); engine.setEventPublisher(publisher); demux = new SbeDemuxer(engine);
+        publisher.add(new com.match.application.publisher.MarketView(1, engine.getEngine(1)));
+        engine.setEventPublisher(publisher); demux = new SbeDemuxer(engine);
     }
-    @After public void close() { publisher.shutdown(); engine.close(); }
+    @After public void close() { engine.close(); }
     // Core-shaped ids: idHigh = omsOrderId = OMS, idLow = id << 2 | kind.
     private static final long OMS = 9001;
-    // Independent wire fixture: schema 1/v14, durable command template 9, fixed block 88.
+    // Independent wire fixture: schema 1/v15, durable command template 9, fixed block 88.
     private void send(long id, int kind, long old, long price) {
         sendWire(id, kind, old, price, 0, kind == 2 ? QTY : 0);
     }
@@ -69,14 +66,14 @@ public class DurableCommandTest {
         journal.ringBuffer().read((t,b,i,n)->{ byte[] v=new byte[n]; b.getBytes(i,v); result.add(v); },1024);
         return result;
     }
-    // Independent wire fixture: schema 1/v14, template 9, block 88 (timeInForce @71, expectedOldRemaining @72,
+    // Independent wire fixture: schema 1/v15, template 9, block 88 (timeInForce @71, expectedOldRemaining @72,
     // executeBeforeUs @80, 0 = no limit).
     private void sendWire(long id, int kind, long old, long price, int tif, long expectedOldRemaining) {
         var b = new ExpandableArrayBuffer();
         b.putShort(0, (short)88, ByteOrder.LITTLE_ENDIAN);
         b.putShort(2, (short)9, ByteOrder.LITTLE_ENDIAN);
         b.putShort(4, (short)1, ByteOrder.LITTLE_ENDIAN);
-        b.putShort(6, (short)14, ByteOrder.LITTLE_ENDIAN);
+        b.putShort(6, (short)15, ByteOrder.LITTLE_ENDIAN);
         long[] values = {OMS, (id<<2)|kind, 100, OMS, old, price, QTY};
         for (int i=0; i<7; i++) b.putLong(8+i*8, values[i], ByteOrder.LITTLE_ENDIAN);
         b.putLong(64, 0, ByteOrder.LITTLE_ENDIAN);
@@ -168,13 +165,9 @@ public class DurableCommandTest {
 
     /** Journal presence is node env, not replicated state: it must not change what the log applies. */
     @Test public void journalDarkNodeAppliesAndDedupesWithoutHalting() {
-        publisher.shutdown();
         publisher = new MatchEventPublisher(); // SETTLEMENT_JOURNAL_ENABLED unset on this node
-        publisher.initMarket(1, new MarketEventHandler() {
-            public int getMarketId() { return 1; }
-            public void onEvent(PublishEvent e, long s, boolean end) {}
-        });
-        publisher.start(); engine.setEventPublisher(publisher);
+        publisher.add(new com.match.application.publisher.MarketView(1, engine.getEngine(1)));
+        engine.setEventPublisher(publisher);
         long before=engine.getOrderIdGenerator();
         send(1,0,0,PRICE); send(1,0,0,PRICE);
         assertEquals(before+1, engine.getOrderIdGenerator());
@@ -185,13 +178,10 @@ public class DurableCommandTest {
     }
 
     @Test public void journalDarkAndJournaledReplicasReachTheSameState() {
-        var dark = com.match.application.engine.TestEngines.withCompiledMarkets("direct");
+        var dark = com.match.application.engine.TestEngines.withCompiledMarkets();
         var darkPublisher = new MatchEventPublisher();
-        darkPublisher.initMarket(1, new MarketEventHandler() {
-            public int getMarketId() { return 1; }
-            public void onEvent(PublishEvent e, long s, boolean end) {}
-        });
-        darkPublisher.start(); dark.setEventPublisher(darkPublisher);
+        darkPublisher.add(new com.match.application.publisher.MarketView(1, dark.getEngine(1)));
+        dark.setEventPublisher(darkPublisher);
         try {
             var c = intent(1,0,0,PRICE,0);
             engine.setCurrentLogPosition(128); dark.setCurrentLogPosition(128);
@@ -205,6 +195,6 @@ public class DurableCommandTest {
             assertEquals(n, m);
             byte[] x = new byte[n], y = new byte[m]; a.getBytes(0,x); b.getBytes(0,y);
             assertArrayEquals(x, y);
-        } finally { darkPublisher.shutdown(); dark.close(); }
+        } finally { dark.close(); }
     }
 }

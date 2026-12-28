@@ -35,15 +35,16 @@ public class MeJournalFixtureDumpTest {
     }
 
     @Test
-    public void dumpHasTheSixRecordsAtTheirFrameLengths() {
+    public void dumpHasTheSevenRecordsAtTheirFrameLengths() {
         final Map<String, byte[]> f = MeJournalFixtureDump.fixtures();
-        assertEquals(6, f.size());
+        assertEquals(7, f.size());
         assertFrame(f.get(TRADE), 1, 117);
         assertFrame(f.get(TERMINAL), 2, 70);
         assertFrame(f.get(COMMAND_FIRST), 3, 161);
         assertFrame(f.get(COMMAND_CONFLICT), 3, 161);
         assertFrame(f.get(RELEASE), 4, 56 + 22 * 2);
         assertFrame(f.get(CONFIG), 5, 47);
+        assertFrame(f.get(MARKET), 6, 80);
     }
 
     // The fixture names, as string literals so a stale dump fails by value.
@@ -53,6 +54,7 @@ public class MeJournalFixtureDumpTest {
     private static final String COMMAND_CONFLICT = "java-command.conflict.bin";
     private static final String RELEASE = "java-release.bin";
     private static final String CONFIG = "java-config.bin";
+    private static final String MARKET = "java-market.bin";
 
     /** The positive genesis nonce every fixture is stamped with (BehaviourTwoHarness.G). */
     private static final long G = 0x1234_5678_9ABC_DEF1L;
@@ -66,7 +68,7 @@ public class MeJournalFixtureDumpTest {
      * One
      * identity-bound producer sequence: journalSeq 1..6 in the order config, trade, terminal,
      * command.first, command.conflict, release; meEpoch G on every frame; egressSeq
-     * non-decreasing in seq order; behaviour 2 on records 3 and 5; ceiling 14; the conflict in
+     * non-decreasing in seq order; behaviour 2 on records 3 and 5; ceiling 15; the conflict in
      * the commandRejection shape.
      */
     @Test
@@ -85,7 +87,7 @@ public class MeJournalFixtureDumpTest {
         final var config = new com.match.infrastructure.mejournal.generated.EngineConfigDecoder()
                 .wrapAndApplyHeader(new UnsafeBuffer(f.get(CONFIG)), 0, h);
         assertEquals(2L, config.behaviorVersion());
-        assertEquals(14, config.maxWireVersion());
+        assertEquals(15, config.maxWireVersion());
         assertEquals(com.match.infrastructure.mejournal.generated.ConfigDecision.FRESH, config.decision());
         final var first = new com.match.infrastructure.mejournal.generated.CommandOutcomeDecoder()
                 .wrapAndApplyHeader(new UnsafeBuffer(f.get(COMMAND_FIRST)), 0, h);
@@ -125,7 +127,7 @@ public class MeJournalFixtureDumpTest {
         assertEquals(length, frame.length);
         final MessageHeaderDecoder h = new MessageHeaderDecoder().wrap(new UnsafeBuffer(frame), 0);
         assertEquals(4, h.schemaId());
-        assertEquals(2, h.version());
+        assertEquals(3, h.version());
         assertEquals(templateId, h.templateId());
     }
 

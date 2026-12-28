@@ -41,12 +41,6 @@
             <artifactId>aeron-all</artifactId>
         </dependency>
 
-        <!-- LMAX Disruptor for lock-free event processing -->
-        <dependency>
-            <groupId>com.lmax</groupId>
-            <artifactId>disruptor</artifactId>
-        </dependency>
-
         <!-- Testing -->
         <dependency>
             <groupId>junit</groupId>

@@ -215,6 +215,8 @@ final class MeClusterHarness implements AutoCloseable {
             };
             cfg.errorHandler(onError);
             cfg.archiveContext().segmentFileLength(segmentFileLength);
+            // one JVM holds every member here, and an archive has one purge owner per process: an id of its own for each
+            cfg.archiveContext().archiveId(7_000 + id);
             cfg.consensusModuleContext()
                     .ingressChannel(INGRESS)
                     .logChannel("aeron:udp?term-length=" + logTermLength)
@@ -270,6 +272,13 @@ final class MeClusterHarness implements AutoCloseable {
                 stopped.journalRetention().stop();
             }
             CloseHelper.quietClose(container);
+            if (stopped != null) {
+                try {
+                    stopped.shadow().awaitClosed(10_000); // so do the threads of its images
+                } catch (final InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+            }
             CloseHelper.quietClose(journalRuntime);
             journalRuntime = null;
             CloseHelper.quietClose(driver);
@@ -367,6 +376,11 @@ final class MeClusterHarness implements AutoCloseable {
             } catch (ReflectiveOperationException e) {
                 throw new AssertionError(e);
             }
+        }
+
+        /** The detail line of this member's {@code /health}. */
+        String probeDetail() {
+            return service.probe().detail();
         }
 
         /** This member's {@code /metrics} text, rendered by its own registry (the HTTP port is not needed). */
@@ -670,6 +684,13 @@ final class MeClusterHarness implements AutoCloseable {
     AeronCluster connect(final io.aeron.security.CredentialsSupplier credentials,
                          final io.aeron.cluster.client.EgressListener listener,
                          final long timeoutMs) throws InterruptedException {
+        return connect(credentials, listener, timeoutMs, "aeron:udp?endpoint=localhost:0");
+    }
+
+    /** As above, with the egress channel of a {@link MarketDataReader}. */
+    AeronCluster connect(final io.aeron.security.CredentialsSupplier credentials,
+                         final io.aeron.cluster.client.EgressListener listener,
+                         final long timeoutMs, final String egressChannel) throws InterruptedException {
         final long deadline = System.currentTimeMillis() + timeoutMs;
         RuntimeException last = null;
         while (System.currentTimeMillis() < deadline) {
@@ -677,7 +698,7 @@ final class MeClusterHarness implements AutoCloseable {
                 return AeronCluster.connect(new AeronCluster.Context()
                         .credentialsSupplier(credentials)
                         .egressListener(listener)
-                        .egressChannel("aeron:udp?endpoint=localhost:0")
+                        .egressChannel(egressChannel)
                         .ingressChannel(INGRESS)
                         .aeronDirectoryName(clientDriver.aeronDirectoryName())
                         .ingressEndpoints(liveIngressEndpoints())

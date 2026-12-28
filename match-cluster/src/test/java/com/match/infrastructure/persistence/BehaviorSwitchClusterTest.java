@@ -29,7 +29,7 @@ public class BehaviorSwitchClusterTest {
 
     /** The genesis on every member: orders come from another session, so nothing else puts them behind it in the log. */
     private static void genesis(final MeClusterHarness h, final AeronCluster admin) {
-        send(admin, engineConfig(1, 2, G, 14, 1_000));
+        send(admin, engineConfig(1, 2, G, 15, 1_000));
         assertTrue("record 5 of the genesis on every member", MeClusterHarness.await(admin,
                 () -> h.engineConfigRecords.get() >= MeClusterHarness.MEMBERS, 20_000));
     }
@@ -75,16 +75,16 @@ public class BehaviorSwitchClusterTest {
                  AeronCluster forwarder = h.connect(ClusterSessionClass.FORWARDER)) {
                 genesis(h, admin);
                 orders(h, forwarder, 1, 6);
-                h.union.values().forEach(f -> assertEquals("before the switch", 2, version(f)));
+                h.union.values().forEach(f -> assertEquals("before the switch", 3, version(f)));
 
-                send(admin, engineConfig(2, 3, G, 15, 1_000));
+                send(admin, engineConfig(2, 3, G, 16, 1_000));
                 assertTrue("record 5 of the switch on every member", MeClusterHarness.await(admin,
                         () -> h.engineConfigRecords.get() >= 2 * MeClusterHarness.MEMBERS, 20_000));
                 final long at = h.union.lastKey();
                 assertEquals(EngineConfigStateMachine.JOURNAL_DECISION_SWITCH,
                         record5(h.union.get(at)).decisionRaw());
                 orders(h, forwarder, 11, 6);
-                h.union.tailMap(at).values().forEach(f -> assertEquals("from the switch on", 3, version(f)));
+                h.union.tailMap(at).values().forEach(f -> assertEquals("from the switch on", 4, version(f)));
 
                 h.snapshot(leader, admin);
                 final long[][] series = h.awaitSnapshotSeries(admin, -1, 30_000);
@@ -111,7 +111,7 @@ public class BehaviorSwitchClusterTest {
                 assertTrue("the client follows", MeClusterHarness.await(forwarder,
                         () -> forwarder.leaderMemberId() == next.id, 60_000));
                 orders(h, forwarder, 31, 4);
-                h.union.tailMap(at).values().forEach(f -> assertEquals("still behaviour 3", 3, version(f)));
+                h.union.tailMap(at).values().forEach(f -> assertEquals("still behaviour 3", 4, version(f)));
                 assertEquals("every member journaled the same bytes", 0, h.unionMismatches.get());
                 for (final MeClusterHarness.Member m : h.members) {
                     assertEquals("member " + m.id, 0, m.failFast.get());
@@ -136,7 +136,7 @@ public class BehaviorSwitchClusterTest {
                 final long before = older.lastJournalSeq.get();
                 assertEquals("the three agree up to here", 0, h.unionMismatches.get());
 
-                send(admin, engineConfig(2, 3, G, 15, 1_000));
+                send(admin, engineConfig(2, 3, G, 16, 1_000));
                 assertTrue("the older member stops", MeClusterHarness.await(admin, () -> older.failFast.get() > 0,
                         20_000));
                 assertEquals(1, older.failFast.get());
@@ -165,7 +165,7 @@ public class BehaviorSwitchClusterTest {
             final MeClusterHarness.Member older = h.members[2];
             try (AeronCluster admin = h.connect(ClusterSessionClass.ADMIN);
                  AeronCluster forwarder = h.connect(ClusterSessionClass.FORWARDER)) {
-                send(admin, engineConfig(1, 3, G, 15, 1_000));
+                send(admin, engineConfig(1, 3, G, 16, 1_000));
                 assertTrue("the older member stops", MeClusterHarness.await(admin, () -> older.failFast.get() > 0,
                         20_000));
                 assertEquals(1, older.failFast.get());

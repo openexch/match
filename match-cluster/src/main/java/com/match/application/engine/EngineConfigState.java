@@ -26,19 +26,18 @@ import java.util.Comparator;
  */
 public final class EngineConfigState {
 
-    /** Engine implementation names — the exact vocabulary {@link Engine} already selects by. */
+    /** The one book implementation: the {@code impl} of every valid config. */
     public static final String IMPL_ARRAY = "array";
-    public static final String IMPL_DIRECT = "direct";
 
     /** Max symbol length: the wire's char[16] Symbol type (order-schema.xml). */
     public static final int MAX_SYMBOL_LENGTH = 16;
 
     public final long configVersion;      // uint32 on the wire
-    /** {@link #IMPL_ARRAY} or {@link #IMPL_DIRECT}; null when the wire carried no valid impl. */
+    /** {@link #IMPL_ARRAY}; null when the wire carried no valid impl. */
     public final String impl;
-    public final long bookCapacity;       // uint32 on the wire; array-impl only (0 for direct)
+    public final long bookCapacity;       // uint32 on the wire; orders one side of a book holds
     public final long maxMatchesPerOrder; // uint32 on the wire
-    public final long maxOrdersPerLevel;  // uint32 on the wire; direct-impl only (0 for array)
+    public final long maxOrdersPerLevel;  // uint32 on the wire; always 0, the book has no per-level cap
     /** Sorted ascending by marketId (normalized in {@link #of}). Never null; may be empty (invalid). */
     public final MarketDef[] markets;
 
@@ -60,11 +59,11 @@ public final class EngineConfigState {
     /** Largest legal uint32 value (4294967295 is the SBE uint32 null). */
     public static final long UINT32_MAX_VALUE = 4_294_967_294L;
     /**
-     * Smallest recordable wire ceiling: order schema 14, the wire floor of this genesis (SbeDemuxer drops every
+     * Smallest recordable wire ceiling: order schema 15, the wire floor of this genesis (SbeDemuxer drops every
      * earlier header), so a lower ceiling would leave no frame to accept. It is also the ceiling every build applies
      * to a frame's header before a genesis. A constant of the member generation: it changes only with a new one.
      */
-    public static final long MIN_MAX_WIRE_VERSION = 14L;
+    public static final long MIN_MAX_WIRE_VERSION = 15L;
     /** Largest legal uint16 value (65535 is the SBE uint16 null). */
     public static final long UINT16_MAX_VALUE = 65_534L;
 
@@ -84,7 +83,7 @@ public final class EngineConfigState {
             this.tickSize = tickSize;
         }
 
-        boolean sameAs(MarketDef o) {
+        public boolean sameAs(MarketDef o) {
             return marketId == o.marketId
                     && java.util.Objects.equals(symbol, o.symbol)
                     && minPrice == o.minPrice
@@ -142,30 +141,19 @@ public final class EngineConfigState {
      *         in the state machine; they are never recorded and never half-applied.
      */
     public String invalidReason() {
-        if (!IMPL_ARRAY.equals(impl) && !IMPL_DIRECT.equals(impl)) {
-            return "impl is missing or unknown (wire byte did not decode to ARRAY or DIRECT)";
+        if (!IMPL_ARRAY.equals(impl)) {
+            return "impl is missing or unknown (wire byte did not decode to ARRAY)";
         }
         if (maxMatchesPerOrder < 1 || maxMatchesPerOrder > Integer.MAX_VALUE) {
             return "maxMatchesPerOrder=" + maxMatchesPerOrder + " must be in [1, " + Integer.MAX_VALUE + "]";
         }
-        if (IMPL_ARRAY.equals(impl)) {
-            if (bookCapacity < 1 || bookCapacity > Integer.MAX_VALUE) {
-                return "bookCapacity=" + bookCapacity + " must be in [1, " + Integer.MAX_VALUE
-                        + "] for impl=array (its single capacity bound)";
-            }
-            if (maxOrdersPerLevel != 0) {
-                return "maxOrdersPerLevel=" + maxOrdersPerLevel
-                        + " must be 0 for impl=array (the array book has no per-level cap)";
-            }
-        } else { // direct
-            if (bookCapacity != 0) {
-                return "bookCapacity=" + bookCapacity
-                        + " must be 0 for impl=direct (the direct book has no book-wide capacity knob)";
-            }
-            if (maxOrdersPerLevel < 1 || maxOrdersPerLevel > Integer.MAX_VALUE) {
-                return "maxOrdersPerLevel=" + maxOrdersPerLevel + " must be in [1, " + Integer.MAX_VALUE
-                        + "] for impl=direct";
-            }
+        if (bookCapacity < 1 || bookCapacity > Integer.MAX_VALUE) {
+            return "bookCapacity=" + bookCapacity + " must be in [1, " + Integer.MAX_VALUE
+                    + "] for impl=array (its single capacity bound)";
+        }
+        if (maxOrdersPerLevel != 0) {
+            return "maxOrdersPerLevel=" + maxOrdersPerLevel
+                    + " must be 0 for impl=array (the array book has no per-level cap)";
         }
         // 0 is a producer that did not set the field; 4294967295 the null; 1 is the retired behaviour.
         if (behaviorVersion < MIN_BEHAVIOR_VERSION || behaviorVersion > UINT32_MAX_VALUE) {
@@ -281,6 +269,60 @@ public final class EngineConfigState {
                 newMaxWireVersion);
     }
 
+    /** The most markets a listing may bring an engine to. */
+    public static final int MAX_LISTED_MARKETS = 64;
+
+    /**
+     * May {@code m} be the next market of this recorded config? A pure function of the two: no allocation of a book,
+     * no side effect, the same answer on every member. A sender that applies the same rule never has a row refused
+     * here. First match wins:
+     * <ol>
+     *   <li>this config holds {@link #MAX_LISTED_MARKETS} markets or more;</li>
+     *   <li>{@code marketId} is not the number of markets + 1, or is not above the highest recorded id (a genesis may
+     *       leave holes in the ids; such a config takes no listing);</li>
+     *   <li>the symbol is recorded already (compared as it is written, case included);</li>
+     *   <li>this config with the row and {@code configVersion} + 1 breaks a rule of the genesis
+     *       ({@link #invalidReason()}).</li>
+     * </ol>
+     * Price bounds off the tick grid are legal here as they are in a genesis. Memory is not judged: what a member's
+     * heap can hold is not in the log.
+     *
+     * @return why the row is refused, or null when it may be listed
+     */
+    public String listingRefusal(MarketDef m) {
+        if (markets.length >= MAX_LISTED_MARKETS) {
+            return "the engine holds " + markets.length + " markets (the limit is " + MAX_LISTED_MARKETS + ")";
+        }
+        if (m.marketId != markets.length + 1 || m.marketId <= markets[markets.length - 1].marketId) {
+            return "marketId=" + m.marketId + " is not the next one (" + markets.length + " markets, highest id "
+                    + markets[markets.length - 1].marketId + ")";
+        }
+        for (final MarketDef live : markets) {
+            if (live.symbol.equals(m.symbol)) {
+                return "symbol " + m.symbol + " is market " + live.marketId;
+            }
+        }
+        return withMarket(m).invalidReason();
+    }
+
+    /** The recorded market {@code marketId}, or null. */
+    public MarketDef market(int marketId) {
+        for (final MarketDef m : markets) {
+            if (m.marketId == marketId) {
+                return m;
+            }
+        }
+        return null;
+    }
+
+    /** This config with {@code m} appended and {@code configVersion} + 1; every other field is kept. */
+    EngineConfigState withMarket(MarketDef m) {
+        final MarketDef[] appended = Arrays.copyOf(markets, markets.length + 1);
+        appended[markets.length] = m;
+        return of(configVersion + 1, impl, bookCapacity, maxMatchesPerOrder, maxOrdersPerLevel, appended,
+                behaviorVersion, commandLedgerCapacity, genesisId, maxWireVersion);
+    }
+
     /** {@link #toString} plus the four v12 values, for decision log lines. */
     public String describe() {
         return toString() + "{behaviorVersion=" + behaviorVersion
@@ -299,17 +341,11 @@ public final class EngineConfigState {
     // ---- #224: canonical hash — the declared-vs-effective precheck fingerprint ----
 
     /**
-     * The impl as the SBE {@code EngineImpl} wire value: 0 = array, 1 = direct, -1 = unknown/null
+     * The impl as the SBE {@code EngineImpl} wire value: 0 = array, -1 = unknown/null
      * (unreachable for a validated config). Exported as {@code match_engine_effective_impl}.
      */
     public int implWireValue() {
-        if (IMPL_ARRAY.equals(impl)) {
-            return 0;
-        }
-        if (IMPL_DIRECT.equals(impl)) {
-            return 1;
-        }
-        return -1;
+        return IMPL_ARRAY.equals(impl) ? 0 : -1;
     }
 
     /**
@@ -328,7 +364,7 @@ public final class EngineConfigState {
      *   <li>{@code configVersion} is EXCLUDED — the precheck compares VALUES, exactly like the
      *       adopt cross-check ({@link #equalsIgnoringVersion}); a node's effective values have no
      *       local config generation.</li>
-     *   <li>{@code impl} is the literal string {@code array} or {@code direct}.</li>
+     *   <li>{@code impl} is the literal string {@code array}.</li>
      *   <li>Every number is base-10 ASCII, no sign prefix, no leading zeros (Java
      *       {@code Long.toString} / Go {@code strconv.FormatInt}); the uint32-ranged fields and
      *       the fixed-point-8dp prices are printed as their integer values.</li>

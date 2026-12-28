@@ -6,8 +6,6 @@ public enum EngineImpl
 {
     ARRAY((short)0),
 
-    DIRECT((short)1),
-
     /**
      * To be used to represent not present or null.
      */
@@ -41,7 +39,6 @@ public enum EngineImpl
         switch (value)
         {
             case 0: return ARRAY;
-            case 1: return DIRECT;
             case 255: return NULL_VAL;
         }
 

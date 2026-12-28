@@ -5,6 +5,7 @@ import com.openexchange.cluster.auth.ClassAuthorisationService;
 import com.openexchange.cluster.auth.ClusterCredentials;
 import com.openexchange.cluster.auth.ClusterSessionClass;
 import io.aeron.archive.Archive;
+import io.aeron.archive.ArchiveThreadingMode;
 import io.aeron.archive.client.AeronArchive;
 import io.aeron.cluster.ClusterBackup;
 import io.aeron.cluster.ClusterBackupEventsListener;
@@ -31,8 +32,7 @@ import static com.match.infrastructure.persistence.DurableLedgerV2Test.releaseFr
 import static org.junit.Assert.*;
 
 /**
- * The ME backup authenticates as REPLICA, and REPLICA may do BackupQuery
- * and nothing else. Three members plus an in-JVM {@link ClusterBackup} built by {@link ClusterBackupApp#backupContext}:
+ * REPLICA may do BackupQuery and nothing else. Three members plus an in-JVM {@link ClusterBackup}:
  * (a) no credential, then a REPLICA key id with
  * another secret: no response, rejected at the authenticator; (b) FORWARDER: authenticated, BackupQuery denied;
  * (c) REPLICA: responses and live-log progress; (d) an ingress client holding the REPLICA key sends templates
@@ -44,7 +44,7 @@ public class MeBackupAuthorityClusterTest {
     /** Session timeout 4 s + the kit's 1 s margin + 1 s slack. */
     private static final long WINDOW_GAP_MS = 6_000;
 
-    /** Counts what the backup agent saw. */
+    /** Counts what the backup saw. */
     private static final class Events implements ClusterBackupEventsListener {
         final AtomicInteger queries = new AtomicInteger();
         final AtomicInteger responses = new AtomicInteger();
@@ -70,7 +70,7 @@ public class MeBackupAuthorityClusterTest {
         }
     }
 
-    /** A backup process in this JVM, wired as ClusterBackupApp wires it; null credentials send none at all. */
+    /** A cluster backup in this JVM; null credentials send none at all. */
     private static final class Backup implements AutoCloseable {
         final Events events = new Events();
         final MediaDriver driver;
@@ -84,7 +84,7 @@ public class MeBackupAuthorityClusterTest {
 
         Backup(final MeClusterHarness h, final String name, final ClusterCredentials given, final int consensusPort,
                final long intervalNs) {
-            // ClusterBackupApp builds nothing without a key, so the credential-less case is made on the wire below
+            // without a credential: the contexts take one, and the query is sent with none below
             final ClusterCredentials credentials = given == null
                     ? TestAuth.credentialsOf(ClusterSessionClass.REPLICA) : given;
             dir = new File(h.root, "backup-" + name);
@@ -93,9 +93,18 @@ public class MeBackupAuthorityClusterTest {
             driver = MediaDriver.launch(new MediaDriver.Context().aeronDirectoryName(aeronDir)
                     .threadingMode(ThreadingMode.SHARED).dirDeleteOnStart(true).dirDeleteOnShutdown(true)
                     .mtuLength(8192)); // the harness members publish with an 8 KiB MTU
-            // the backup's own archive exactly as main builds it: control over IPC only
-            final Archive.Context archiveContext = ClusterBackupApp.backupArchiveContext(aeronDir,
-                    new File(dir, ClusterConfig.ARCHIVE_SUB_DIR), "localhost", credentials);
+            // the backup's own archive: control over IPC only, and it replicates from the member's as a REPLICA reader
+            final Archive.Context archiveContext = new Archive.Context()
+                    .aeronDirectoryName(aeronDir)
+                    .archiveDir(new File(dir, ClusterConfig.ARCHIVE_SUB_DIR))
+                    .controlChannelEnabled(false)
+                    .localControlChannel("aeron:ipc?term-length=1m")
+                    .replicationChannel("aeron:udp?endpoint=localhost:0")
+                    .archiveClientContext(new AeronArchive.Context()
+                            .credentialsSupplier(credentials.archiveSupplier())
+                            .controlResponseChannel("aeron:udp?endpoint=localhost:0"))
+                    .recordingEventsEnabled(false)
+                    .threadingMode(ArchiveThreadingMode.SHARED);
             archive = Archive.launch(archiveContext);
             final AeronArchive.Context local = new AeronArchive.Context()
                     .controlRequestChannel(archiveContext.localControlChannel())
@@ -111,9 +120,20 @@ public class MeBackupAuthorityClusterTest {
                 consensus.append(i == 0 ? "" : ",").append("localhost:")
                         .append(ClusterConfig.calculatePort(i, h.portBase, ClusterConfig.MEMBER_FACING_PORT_OFFSET));
             }
-            final ClusterBackup.Context ctx = ClusterBackupApp.backupContext(aeronDir, dir, local, clusterArchive,
-                    intervalNs, consensus.toString(), "aeron:udp?endpoint=localhost:" + consensusPort,
-                    "localhost", "aeron:udp?endpoint=localhost:0", events, credentials);
+            final ClusterBackup.Context ctx = new ClusterBackup.Context()
+                    .aeronDirectoryName(aeronDir)
+                    .clusterDirectoryName(new File(dir, ClusterConfig.CLUSTER_SUB_DIR).getAbsolutePath())
+                    .archiveContext(local)
+                    .clusterArchiveContext(clusterArchive.credentialsSupplier(credentials.archiveSupplier()))
+                    .clusterBackupIntervalNs(intervalNs)
+                    .clusterConsensusEndpoints(consensus.toString())
+                    .consensusChannel("aeron:udp?endpoint=localhost:" + consensusPort)
+                    .catchupEndpoint("localhost:0")
+                    .catchupChannel("aeron:udp?endpoint=localhost:0")
+                    .sourceType(ClusterBackup.SourceType.LEADER)
+                    .eventsListener(events)
+                    .credentialsSupplier(credentials.backupSupplier())
+                    .deleteDirOnStart(true);
             // A query answered by a follower resets the backup (SourceType.LEADER) for the cool-down, 30 s by
             // default; 1 s keeps the test inside its windows without changing what is judged.
             ctx.clusterBackupCoolDownIntervalNs(TimeUnit.SECONDS.toNanos(1));
@@ -220,18 +240,18 @@ public class MeBackupAuthorityClusterTest {
             // (d) an ingress client holding the REPLICA key: pre-config 8; then at behaviour 2
             try (AeronCluster replica = h.connect(ClusterSessionClass.REPLICA);
                  AeronCluster admin = h.connect(ClusterSessionClass.ADMIN)) {
-                assertTrue(MeClusterHarness.offer(replica, engineConfig(1, 2, G, 14, 1_000), 10_000) > 0);
+                assertTrue(MeClusterHarness.offer(replica, engineConfig(1, 2, G, 15, 1_000), 10_000) > 0);
                 assertTrue("(d) pre-config template 8 refused on every member", awaitRefusedOnAll(h, replica, 1));
                 assertEquals("(d) no config recorded", 0, h.engineConfigRecords.get());
 
-                assertTrue(MeClusterHarness.offer(admin, engineConfig(1, 2, G, 14, 1_000), 10_000) > 0);
+                assertTrue(MeClusterHarness.offer(admin, engineConfig(1, 2, G, 15, 1_000), 10_000) > 0);
                 assertTrue(MeClusterHarness.await(admin, () -> h.engineConfigRecords.get() >= MeClusterHarness.MEMBERS, 20_000));
                 final int records = h.union.size();
-                for (byte[] f : List.of(MeSessionAuthorityTest.openOrdersRequest(3), engineConfig(2, 2, G, 14, 2_000),
+                for (byte[] f : List.of(JournalHeadRequestTest.headRequest(3, 4), engineConfig(2, 2, G, 15, 2_000),
                         create(961, 0, 100, 0, 59_000, 1), releaseFrame(1, order(961)))) {
                     assertTrue(MeClusterHarness.offer(replica, f, 10_000) > 0);
                 }
-                assertTrue("(d) behaviour 2: templates 7, 8, 9, 10 refused on every member",
+                assertTrue("(d) behaviour 2: templates 11, 8, 9, 10 refused on every member",
                         awaitRefusedOnAll(h, replica, 5));
                 assertTrue(h.awaitQuiescence(admin, 10_000));
                 assertEquals("(d) journals unchanged", records, h.union.size());

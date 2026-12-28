@@ -74,7 +74,7 @@ public class DurableLedgerV2Test {
 
     static Run fresh(long capacity, Shape shape) {
         final Replica r = new Replica(Engine.deferredUntilConfig(), shape);
-        r.apply(new Entry(engineConfig(1, 2, G, 14, capacity), 64L, 1_000L));
+        r.apply(new Entry(engineConfig(1, 2, G, 15, capacity), 64L, 1_000L));
         return new Run(r);
     }
 
@@ -82,6 +82,13 @@ public class DurableLedgerV2Test {
         final Replica r = new Replica();
         r.apply(new Entry(config, 64L, 1_000L));
         return new Run(r);
+    }
+
+    /** {@link #freshWith} on the books of the test oracle, with {@code maxOrdersPerLevel} orders a level. */
+    static Run oracleWith(byte[] config, int maxOrdersPerLevel) {
+        final Run r = freshWith(config);
+        com.match.application.orderbook.OracleBooks.install(r.engine(), maxOrdersPerLevel);
+        return r;
     }
 
     static long fp(double v) {
@@ -354,8 +361,8 @@ public class DurableLedgerV2Test {
             appliedOrderId(r.send(cancel(h, 2, 100, replacement)));
             assertArrayEquals(new int[]{R_APPLIED, 3}, entries(only4(r.send(releaseFrame(2, order(h))))).get(0));
         }
-        // LIMIT_MAKER amend whose replacement can not rest (direct book, level of 2 already full).
-        try (Run r = freshWith(engineConfigWith(1, 2, G, 14, 1_000, true, 0, 100, 2, 1))) {
+        // LIMIT_MAKER amend whose replacement can not rest (only the oracle's book can refuse it: a level of 2, already full).
+        try (Run r = oracleWith(engineConfigWith(1, 2, G, 15, 1_000, false, 4096, 100, 0, 1), 2)) {
             appliedOrderId(r.send(create(601, 0, 300, 0, 58_000, 1)));
             appliedOrderId(r.send(create(602, 0, 300, 0, 58_000, 1)));
             final long h = 603;
@@ -435,7 +442,7 @@ public class DurableLedgerV2Test {
 
     @Test
     public void ownershipSplitMatchesBehaviourOne() {
-        try (Run r = freshWith(engineConfigWith(1, 2, G, 14, 1_000, false, 4096, 100, 0, 1, 2))) {
+        try (Run r = freshWith(engineConfigWith(1, 2, G, 15, 1_000, false, 4096, 100, 0, 1, 2))) {
             final long a = appliedOrderId(r.send(create(801, 0, 100, 0, 59_000, 1)));
             appliedOrderId(r.send(create(802, 0, 200, 0, 59_001, 1)));
             assertEquals("wrong user", DurableCommandOutcome.WRONG_OWNER, only3(r.send(cancel(801, 1, 200, a))).result());
@@ -496,7 +503,7 @@ public class DurableLedgerV2Test {
                 durableRaw(h, 3, 3, 100, h, 1, 0, fp(59_000), fp(1), 0, LIMIT, 0, 0),          // kind 3
                 durableRaw(h, 0, CREATE, 100, h, 0, 0, fp(59_000), fp(1), 0, LIMIT, 3, 0),     // tif 3
                 durableRaw(h, 0, CREATE, 100, h, 0, 0, fp(59_000), fp(1), 0, LIMIT, 0, 5),     // UPDATE-only field on a CREATE
-                withHeaderVersion(durableRaw(h, 0, CREATE, 100, h, 0, 0, fp(59_000), fp(1), 0, LIMIT, 3, 0), 15),
+                withHeaderVersion(durableRaw(h, 0, CREATE, 100, h, 0, 0, fp(59_000), fp(1), 0, LIMIT, 3, 0), 16),
         };
         try (Run r = fresh(1_000)) {
             for (int i = 0; i < frames.length; i++) {
@@ -610,7 +617,9 @@ public class DurableLedgerV2Test {
 
             final CommandReleaseDecoder room = only4(r.send(releaseFrame(2, upTo(1, 0))));
             assertEquals(2, room.ledgerSize());
-            final CommandOutcomeDecoder again = only3(r.send(create(4, 0, 100, 0, 59_010, 1)));
+            // IOC: the three orders still rest, and no more than the capacity may.
+            final CommandOutcomeDecoder again = only3(r.send(
+                    TifFrames.limit(4, 0, 100, 0, 59_010, 1, TifFrames.IOC)));
             assertEquals("room after UP_TO", DurableCommandOutcome.APPLIED, again.result());
             assertEquals(3, again.ledgerSize());
             assertEquals(1, DurableLedgerProbe.capacity(r.engine()));
@@ -826,7 +835,7 @@ public class DurableLedgerV2Test {
     public void capacityIsABoundNotAnAllocation() {
         final com.sun.management.ThreadMXBean mx =
                 (com.sun.management.ThreadMXBean) java.lang.management.ManagementFactory.getThreadMXBean();
-        try (Run r = freshWith(engineConfigWith(1, 2, G, 14, Integer.MAX_VALUE, false, 1_024, 100, 0, 1))) {
+        try (Run r = freshWith(engineConfigWith(1, 2, G, 15, Integer.MAX_VALUE, false, 1_024, 100, 0, 1))) {
             assertEquals(1, r.r.h.decisions.size());
             final UnsafeBuffer[] frames = new UnsafeBuffer[1_000];
             for (int i = 0; i < frames.length; i++) {

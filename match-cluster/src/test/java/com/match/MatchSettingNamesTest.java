@@ -91,7 +91,7 @@ public class MatchSettingNamesTest {
                 MatchSettingNames.PROPERTY_PREFIXES, MatchSettingNames.accepted(),
                 List.of("ME_AUTH_KEYS", "ME_AUTH_CREDENTIAL", "CLUSTER_NODE", "BASE_DIR",
                         "SETTLEMENT_JOURNAL_ENABLED"),
-                List.of("match.auth.keys", "match.egress.buffer.max", "aeron.dir")));
+                List.of("match.auth.keys", "aeron.dir")));
     }
 
     @Test

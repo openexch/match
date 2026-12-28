@@ -246,4 +246,23 @@ public class ClusterConfigTest {
         assertEquals("archive", ClusterConfig.ARCHIVE_SUB_DIR);
         assertEquals("cluster", ClusterConfig.CLUSTER_SUB_DIR);
     }
+
+    /** What a client of an archive on this node costs in shared memory once its files are written through. */
+    @Test
+    public void theControlChannelOfEachArchiveClientIsShort() throws Exception {
+        final java.io.File dir = java.nio.file.Files.createTempDirectory("control-channel").toFile();
+        try {
+            final ClusterConfig cfg = ClusterConfig.create(TestAuth.memberEnv(), 0, 0, List.of("localhost"),
+                    List.of("localhost"), 27_000, dir, new AppClusteredService());
+            for (final String channel : List.of(cfg.archiveContext().localControlChannel(),
+                    cfg.consensusModuleContext().archiveContext().controlRequestChannel(),
+                    cfg.consensusModuleContext().archiveContext().controlResponseChannel(),
+                    com.match.infrastructure.journal.SettlementJournalRuntime.OWNER_CONTROL_CHANNEL)) {
+                final String term = io.aeron.ChannelUri.parse(channel).get("term-length");
+                assertEquals(channel, 256 * 1024, org.agrona.SystemUtil.parseSize("term-length", term));
+            }
+        } finally {
+            org.agrona.IoUtil.delete(dir, true);
+        }
+    }
 }

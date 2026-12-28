@@ -99,7 +99,6 @@ public class SnapshotUnitByteTest {
     private static LaunchModeServices.Service restoring() {
         final LaunchModeServices.Service svc = new LaunchModeServices.Service(true);
         svc.service.clusterTimeUnit(configuredUs());
-        svc.service.restoreRepublish = false;
         return svc;
     }
 

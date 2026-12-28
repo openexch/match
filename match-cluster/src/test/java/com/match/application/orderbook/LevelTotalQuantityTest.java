@@ -158,11 +158,11 @@ public class LevelTotalQuantityTest {
                 new DirectMatchingEngine(P, 4 * P, P, 10, 8))) {
             assertEquals(OrderRejectReason.NONE, me.addOrderNoMatch(1, 1, true, P, BIG));
             assertEquals(OrderRejectReason.NONE, me.addOrderNoMatch(2, 1, true, P, BIG));
-            me.publishTopOfBook();
-            me.collectTopLevels(5);
-            assertEquals(1, me.getTopBidCount());
-            assertEquals(Long.MAX_VALUE, me.getTopBidQuantities()[0]);
-            assertEquals(2, me.getTopBidOrderCounts()[0]);
+            final TopOfBook top = new TopOfBook();
+            me.top(top);
+            assertEquals(1, top.bids.count);
+            assertEquals(Long.MAX_VALUE, top.bids.quantities[0]);
+            assertEquals(2, top.bids.orders[0]);
         }
     }
 }

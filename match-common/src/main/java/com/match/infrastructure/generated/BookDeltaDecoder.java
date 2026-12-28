@@ -13,7 +13,7 @@ public final class BookDeltaDecoder
     public static final int BLOCK_LENGTH = 52;
     public static final int TEMPLATE_ID = 25;
     public static final int SCHEMA_ID = 1;
-    public static final int SCHEMA_VERSION = 14;
+    public static final int SCHEMA_VERSION = 15;
     public static final String SEMANTIC_VERSION = "5.5";
     public static final java.nio.ByteOrder BYTE_ORDER = java.nio.ByteOrder.LITTLE_ENDIAN;
 
@@ -132,6 +132,108 @@ public final class BookDeltaDecoder
         this.limit = limit;
     }
 
+    public static int leadershipTermIdId()
+    {
+        return 8;
+    }
+
+    public static int leadershipTermIdSinceVersion()
+    {
+        return 0;
+    }
+
+    public static int leadershipTermIdEncodingOffset()
+    {
+        return 0;
+    }
+
+    public static int leadershipTermIdEncodingLength()
+    {
+        return 8;
+    }
+
+    public static String leadershipTermIdMetaAttribute(final MetaAttribute metaAttribute)
+    {
+        if (MetaAttribute.PRESENCE == metaAttribute)
+        {
+            return "required";
+        }
+
+        return "";
+    }
+
+    public static long leadershipTermIdNullValue()
+    {
+        return -9223372036854775808L;
+    }
+
+    public static long leadershipTermIdMinValue()
+    {
+        return -9223372036854775807L;
+    }
+
+    public static long leadershipTermIdMaxValue()
+    {
+        return 9223372036854775807L;
+    }
+
+    public long leadershipTermId()
+    {
+        return buffer.getLong(offset + 0, BYTE_ORDER);
+    }
+
+
+    public static int meEpochId()
+    {
+        return 9;
+    }
+
+    public static int meEpochSinceVersion()
+    {
+        return 0;
+    }
+
+    public static int meEpochEncodingOffset()
+    {
+        return 8;
+    }
+
+    public static int meEpochEncodingLength()
+    {
+        return 8;
+    }
+
+    public static String meEpochMetaAttribute(final MetaAttribute metaAttribute)
+    {
+        if (MetaAttribute.PRESENCE == metaAttribute)
+        {
+            return "required";
+        }
+
+        return "";
+    }
+
+    public static long meEpochNullValue()
+    {
+        return -9223372036854775808L;
+    }
+
+    public static long meEpochMinValue()
+    {
+        return -9223372036854775807L;
+    }
+
+    public static long meEpochMaxValue()
+    {
+        return 9223372036854775807L;
+    }
+
+    public long meEpoch()
+    {
+        return buffer.getLong(offset + 8, BYTE_ORDER);
+    }
+
+
     public static int marketIdId()
     {
         return 1;
@@ -144,7 +246,7 @@ public final class BookDeltaDecoder
 
     public static int marketIdEncodingOffset()
     {
-        return 0;
+        return 16;
     }
 
     public static int marketIdEncodingLength()
@@ -179,7 +281,7 @@ public final class BookDeltaDecoder
 
     public int marketId()
     {
-        return buffer.getInt(offset + 0, BYTE_ORDER);
+        return buffer.getInt(offset + 16, BYTE_ORDER);
     }
 
 
@@ -195,7 +297,7 @@ public final class BookDeltaDecoder
 
     public static int sentAtUsEncodingOffset()
     {
-        return 4;
+        return 20;
     }
 
     public static int sentAtUsEncodingLength()
@@ -230,108 +332,6 @@ public final class BookDeltaDecoder
 
     public long sentAtUs()
     {
-        return buffer.getLong(offset + 4, BYTE_ORDER);
-    }
-
-
-    public static int bidVersionId()
-    {
-        return 3;
-    }
-
-    public static int bidVersionSinceVersion()
-    {
-        return 0;
-    }
-
-    public static int bidVersionEncodingOffset()
-    {
-        return 12;
-    }
-
-    public static int bidVersionEncodingLength()
-    {
-        return 8;
-    }
-
-    public static String bidVersionMetaAttribute(final MetaAttribute metaAttribute)
-    {
-        if (MetaAttribute.PRESENCE == metaAttribute)
-        {
-            return "required";
-        }
-
-        return "";
-    }
-
-    public static long bidVersionNullValue()
-    {
-        return -9223372036854775808L;
-    }
-
-    public static long bidVersionMinValue()
-    {
-        return -9223372036854775807L;
-    }
-
-    public static long bidVersionMaxValue()
-    {
-        return 9223372036854775807L;
-    }
-
-    public long bidVersion()
-    {
-        return buffer.getLong(offset + 12, BYTE_ORDER);
-    }
-
-
-    public static int askVersionId()
-    {
-        return 4;
-    }
-
-    public static int askVersionSinceVersion()
-    {
-        return 0;
-    }
-
-    public static int askVersionEncodingOffset()
-    {
-        return 20;
-    }
-
-    public static int askVersionEncodingLength()
-    {
-        return 8;
-    }
-
-    public static String askVersionMetaAttribute(final MetaAttribute metaAttribute)
-    {
-        if (MetaAttribute.PRESENCE == metaAttribute)
-        {
-            return "required";
-        }
-
-        return "";
-    }
-
-    public static long askVersionNullValue()
-    {
-        return -9223372036854775808L;
-    }
-
-    public static long askVersionMinValue()
-    {
-        return -9223372036854775807L;
-    }
-
-    public static long askVersionMaxValue()
-    {
-        return 9223372036854775807L;
-    }
-
-    public long askVersion()
-    {
         return buffer.getLong(offset + 20, BYTE_ORDER);
     }
 
@@ -343,7 +343,7 @@ public final class BookDeltaDecoder
 
     public static int bookVersionSinceVersion()
     {
-        return 4;
+        return 0;
     }
 
     public static int bookVersionEncodingOffset()
@@ -383,11 +383,6 @@ public final class BookDeltaDecoder
 
     public long bookVersion()
     {
-        if (parentMessage.actingVersion < 4)
-        {
-            return -9223372036854775808L;
-        }
-
         return buffer.getLong(offset + 28, BYTE_ORDER);
     }
 
@@ -399,7 +394,7 @@ public final class BookDeltaDecoder
 
     public static int fromVersionSinceVersion()
     {
-        return 4;
+        return 0;
     }
 
     public static int fromVersionEncodingOffset()
@@ -439,11 +434,6 @@ public final class BookDeltaDecoder
 
     public long fromVersion()
     {
-        if (parentMessage.actingVersion < 4)
-        {
-            return -9223372036854775808L;
-        }
-
         return buffer.getLong(offset + 36, BYTE_ORDER);
     }
 
@@ -455,7 +445,7 @@ public final class BookDeltaDecoder
 
     public static int clusterTimeUsSinceVersion()
     {
-        return 13;
+        return 0;
     }
 
     public static int clusterTimeUsEncodingOffset()
@@ -495,11 +485,6 @@ public final class BookDeltaDecoder
 
     public long clusterTimeUs()
     {
-        if (parentMessage.actingVersion < 13)
-        {
-            return -9223372036854775808L;
-        }
-
         return buffer.getLong(offset + 44, BYTE_ORDER);
     }
 
@@ -926,17 +911,17 @@ public final class BookDeltaDecoder
         }
         builder.append(BLOCK_LENGTH);
         builder.append("):");
+        builder.append("leadershipTermId=");
+        builder.append(this.leadershipTermId());
+        builder.append('|');
+        builder.append("meEpoch=");
+        builder.append(this.meEpoch());
+        builder.append('|');
         builder.append("marketId=");
         builder.append(this.marketId());
         builder.append('|');
         builder.append("sentAtUs=");
         builder.append(this.sentAtUs());
-        builder.append('|');
-        builder.append("bidVersion=");
-        builder.append(this.bidVersion());
-        builder.append('|');
-        builder.append("askVersion=");
-        builder.append(this.askVersion());
         builder.append('|');
         builder.append("bookVersion=");
         builder.append(this.bookVersion());

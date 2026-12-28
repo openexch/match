@@ -37,7 +37,7 @@ public class SbeDemuxerEngineConfigTest {
                 .behaviorVersion(2)
                 .commandLedgerCapacity(100_000)
                 .genesisId(com.match.application.engine.BehaviourTwoHarness.G)
-                .maxWireVersion(14);
+                .maxWireVersion(15);
         EngineConfigEncoder.MarketsEncoder group = encoder.marketsCount(marketNums.length);
         for (int i = 0; i < marketNums.length; i++) {
             group.next()
@@ -103,13 +103,20 @@ public class SbeDemuxerEngineConfigTest {
         int len = encodeEngineConfig(1L, EngineImpl.ARRAY, 4096, 100, 0,
                 new long[][]{{7, 500_000_000L, 1_500_000_000L, 500_000L}}, new String[]{"AAA-USD"});
         // Poke an out-of-range EngineImpl byte at its absolute wire offset (header 8 + impl offset).
-        buffer.putByte(MessageHeaderEncoder.ENCODED_LENGTH + EngineConfigEncoder.implEncodingOffset(),
-                (byte) 9);
+        // 1 was a second book, removed: it is as unknown as 9.
+        int drops = 0;
+        for (final byte impl : new byte[]{1, 9}) {
+            buffer.putByte(MessageHeaderEncoder.ENCODED_LENGTH + EngineConfigEncoder.implEncodingOffset(), impl);
 
-        demuxer.dispatchTrusted(buffer, 0, len, 1000L);   // must not throw (the #202 pattern)
+            demuxer.dispatchTrusted(buffer, 0, len, 1000L);   // must not throw (the #202 pattern)
 
-        assertEquals("poison byte counted as a decode reject", 1, demuxer.decodeRejectCount());
-        assertTrue("handler never sees a frame that failed to decode", received.isEmpty());
+            assertEquals("poison byte counted as a decode reject", ++drops, demuxer.decodeRejectCount());
+            assertTrue("handler never sees a frame that failed to decode", received.isEmpty());
+            assertTrue("no engine was created", engine.isVirgin());
+        }
+        buffer.putByte(MessageHeaderEncoder.ENCODED_LENGTH + EngineConfigEncoder.implEncodingOffset(), (byte) 0);
+        demuxer.dispatchTrusted(buffer, 0, len, 1000L);
+        assertEquals("the control: 0 arrives", 1, received.size());
     }
 
     // ---- the refusal before the genesis ----
@@ -174,7 +181,7 @@ public class SbeDemuxerEngineConfigTest {
         return v11Group + group.length;
     }
 
-    /** A pre-14 EngineConfig (here v11, block 17) is below the wire floor: dropped by its header, never decoded. */
+    /** A pre-15 EngineConfig (here v11, block 17) is below the wire floor: dropped by its header, never decoded. */
     @Test
     public void v11EngineConfigFrameIsDroppedBelowTheFloor() {
         Engine engine = Engine.deferredUntilConfig();
@@ -201,7 +208,7 @@ public class SbeDemuxerEngineConfigTest {
         int len = encodeEngineConfig(4L, EngineImpl.ARRAY, 4096, 100, 0, ONE_MARKET, ONE_SYMBOL);
         new EngineConfigEncoder().wrap(buffer, MessageHeaderEncoder.ENCODED_LENGTH)
                 .behaviorVersion(2).commandLedgerCapacity(4_294_967_294L)
-                .genesisId(-0x1234_5678_9ABC_DEF0L).maxWireVersion(14);
+                .genesisId(-0x1234_5678_9ABC_DEF0L).maxWireVersion(15);
         demuxer.dispatchTrusted(buffer, 0, len, 1000L);
 
         assertEquals(0, demuxer.decodeRejectCount());
@@ -209,7 +216,7 @@ public class SbeDemuxerEngineConfigTest {
         assertEquals(2L, config.behaviorVersion);
         assertEquals(4_294_967_294L, config.commandLedgerCapacity);
         assertEquals(-0x1234_5678_9ABC_DEF0L, config.genesisId);
-        assertEquals(14L, config.maxWireVersion);
+        assertEquals(15L, config.maxWireVersion);
         assertEquals("group found at 8 + 35", 7, config.markets[0].marketId);
     }
 

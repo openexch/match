@@ -4,19 +4,12 @@ package com.match.application.orderbook;
 /**
  * Per-market limit-price rules, re-homed out of the (now geometry-free) {@link ArrayOrderBook}.
  *
- * <p>In the preallocated {@link DirectIndexOrderBook} these checks were storage-coupled: the price
- * range and tick were baked into the array geometry, so an out-of-range price was structurally
- * impossible and the ceiling could only change by reallocating the book. Here the array-backed book
- * accepts any price, and these rules become an explicit, adjustable policy layer consulted before
+ * <p>The book accepts any price, so these rules are an explicit policy layer consulted before
  * admission.
  *
  * <p><b>Tick size</b> stays a hard rule. The <b>range</b> ({@code minPrice}..{@code maxPrice}) is a
  * soft, runtime-adjustable bound — {@link #setMaxPrice} can widen or narrow it on the fly without
  * touching storage (the "adjust when the market runs past its limits" goal).
- *
- * <p>{@link #validate} reproduces {@code DirectIndexOrderBook.validatePrice} exactly (same checks,
- * same order, same reason codes) so existing rejection behavior — and the determinism goldens — are
- * preserved when matching moves to the array-backed book.
  */
 public final class PriceRules {
 

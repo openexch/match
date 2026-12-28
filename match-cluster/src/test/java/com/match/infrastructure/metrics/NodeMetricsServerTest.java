@@ -4,9 +4,6 @@ package com.match.infrastructure.metrics;
 import com.match.application.engine.Engine;
 import com.match.application.engine.EngineConfigState;
 import com.match.application.engine.EngineConfigStateMachine;
-import com.match.application.publisher.MarketEventHandler;
-import com.match.application.publisher.MatchEventPublisher;
-import com.match.application.publisher.PublishEvent;
 import org.junit.Test;
 
 import static org.junit.Assert.*;
@@ -25,12 +22,12 @@ public class NodeMetricsServerTest {
 
         NodeMetricsServer server = new NodeMetricsServer(metrics)
                 .counter("match_orders_submitted_total", "Orders admitted", () -> 42)
-                .gauge("match_egress_queue_oms", "Queued OMS egress", () -> 7);
+                .gauge("match_client_sessions", "Connected sessions", () -> 7);
 
         String out = server.render();
         assertTrue(out.contains("match_orders_submitted_total 42"));
         assertTrue(out.contains("# TYPE match_orders_submitted_total counter"));
-        assertTrue(out.contains("match_egress_queue_oms 7"));
+        assertTrue(out.contains("match_client_sessions 7"));
         assertTrue(out.contains("match_cluster_role 2"));
         assertTrue(out.contains("match_member_id 1"));
         assertTrue(out.contains("match_snapshot_age_seconds -1"));
@@ -69,6 +66,11 @@ public class NodeMetricsServerTest {
         assertTrue(before, before.contains("match_snapshot_last_record_seconds -1\n"));
         assertTrue(before, before.contains("# TYPE match_snapshot_last_serialize_seconds gauge\n"));
 
+        assertTrue(server.render().contains("\nmatch_snapshot_max_journal_wait_seconds -1\n"));
+        metrics.stampSnapshotJournalWait(4_000_000L);
+        metrics.stampSnapshotJournalWait(1_000_000L);
+        assertTrue(server.render().contains("\nmatch_snapshot_last_journal_wait_seconds 0.001\n"));
+        assertTrue(server.render().contains("\nmatch_snapshot_max_journal_wait_seconds 0.004\n"));
         metrics.stampSnapshotTimings(1_250_000_000L, 40_000_000L, 3_000_000L);
         String after = server.render();
         assertTrue(after, after.contains("match_snapshot_last_serialize_seconds 1.25\n"));
@@ -99,38 +101,7 @@ public class NodeMetricsServerTest {
     }
 
     /**
-     * match#132: the per-publisher reliable-egress drop counters are aggregated across handlers by
-     * MatchEventPublisher and must render on /metrics under their new names. Wires the aggregators as
-     * counters exactly as AppClusteredService.startMetricsServer does.
-     */
-    @Test
-    public void publisherDropCountersAggregateAndRender() {
-        MatchEventPublisher eventPublisher = new MatchEventPublisher();
-        eventPublisher.initMarket(1, new StubDroppingHandler(1, 5, 3));
-        eventPublisher.initMarket(2, new StubDroppingHandler(2, 2, 4));
-        // No start(): initMarket alone populates the handler map without spinning up disruptor threads.
-
-        assertEquals("trade drops summed across handlers", 7, eventPublisher.droppedTradeEgressTotal());
-        assertEquals("status drops summed across handlers", 7, eventPublisher.droppedStatusEgressTotal());
-
-        NodeMetrics metrics = new NodeMetrics();
-        metrics.publish();
-        NodeMetricsServer server = new NodeMetricsServer(metrics)
-                .counter("match_publisher_dropped_trade_total", "Reliable OMS trade-egress dropped",
-                        eventPublisher::droppedTradeEgressTotal)
-                .counter("match_publisher_dropped_status_total", "Reliable OMS status-egress dropped",
-                        eventPublisher::droppedStatusEgressTotal);
-
-        String out = server.render();
-        assertTrue(out.contains("match_publisher_dropped_trade_total 7"));
-        assertTrue(out.contains("# TYPE match_publisher_dropped_trade_total counter"));
-        assertTrue(out.contains("match_publisher_dropped_status_total 7"));
-        assertTrue(out.contains("# TYPE match_publisher_dropped_status_total counter"));
-    }
-
-    /**
-     * #224: the effective engine-creation gauges must render next to match_engine_from_config —
-     * wired from the state machine exactly as AppClusteredService.startMetricsServer does. The
+     * #224: the effective engine-creation gauges render from the published config. The
      * hash gauge renders UNSIGNED so cloud-console's Go side can strconv.ParseUint it.
      */
     @Test
@@ -138,7 +109,8 @@ public class NodeMetricsServerTest {
         // Fresh accept: engines created FROM the config, which becomes the recorded truth —
         // the gauges must then publish exactly its values (test-vector config, hash pinned in
         // EngineConfigCanonicalHashTest).
-        EngineConfigStateMachine sm = new EngineConfigStateMachine(Engine.deferredUntilConfig(),
+        final Engine engine = Engine.deferredUntilConfig();
+        EngineConfigStateMachine sm = new EngineConfigStateMachine(engine,
                 () -> fail("failFast must not fire here"), null);
         sm.onEngineConfig(com.match.application.engine.TestEngines.config(7, EngineConfigState.IMPL_ARRAY, 4096, 100, 0,
                 new EngineConfigState.MarketDef[]{
@@ -147,60 +119,97 @@ public class NodeMetricsServerTest {
                 }));
 
         NodeMetrics metrics = new NodeMetrics();
+        metrics.engineConfig(engine.getEngineConfig(), engine.ledgerV2());
         metrics.publish();
-        String out = new NodeMetricsServer(metrics)
-                .gauge("match_engine_effective_book_capacity", "Effective per-book capacity",
-                        sm::effectiveBookCapacity)
-                .gauge("match_engine_effective_max_matches_per_order", "Effective per-order match cap",
-                        sm::effectiveMaxMatchesPerOrder)
-                .gauge("match_engine_effective_max_orders_per_level", "Effective per-level cap",
-                        sm::effectiveMaxOrdersPerLevel)
-                .gauge("match_engine_effective_impl", "EngineImpl wire value",
-                        sm::effectiveImplWire)
-                .gaugeUnsigned("match_engine_effective_config_hash", "Canonical config hash",
-                        sm::effectiveConfigHash)
-                .render();
+        String out = new NodeMetricsServer(metrics).render();
 
         assertTrue(out.contains("match_engine_effective_book_capacity 4096"));
         assertTrue(out.contains("match_engine_effective_max_matches_per_order 100"));
         assertTrue(out.contains("match_engine_effective_max_orders_per_level 0"));
         assertTrue(out.contains("match_engine_effective_impl 0"));
+        assertTrue(out.contains("match_command_ledger_capacity " + com.match.application.engine.TestEngines
+                .LEDGER_CAPACITY + "\n"));
         assertTrue(out.contains("match_engine_effective_config_hash 251824785580910312"));
+        assertTrue(out.contains("match_engine_effective_config_version 7\n"));
+        assertTrue(out.contains("# TYPE match_engine_effective_config_version gauge"));
         assertTrue(out.contains("# TYPE match_engine_effective_config_hash gauge"));
     }
 
     /** #224: before any config in config mode there are no effective values — sentinels render. */
     @Test
     public void effectiveEngineConfigGaugesRenderSentinelsPreConfig() {
-        EngineConfigStateMachine sm = new EngineConfigStateMachine(Engine.deferredUntilConfig(),
-                () -> fail("failFast must not fire here"), null);
-
         NodeMetrics metrics = new NodeMetrics();
         metrics.publish();
-        String out = new NodeMetricsServer(metrics)
-                .gauge("match_engine_effective_book_capacity", "Effective per-book capacity",
-                        sm::effectiveBookCapacity)
-                .gauge("match_engine_effective_impl", "EngineImpl wire value",
-                        sm::effectiveImplWire)
-                .gaugeUnsigned("match_engine_effective_config_hash", "Canonical config hash",
-                        sm::effectiveConfigHash)
-                .render();
+        String out = new NodeMetricsServer(metrics).render();
 
         assertTrue(out.contains("match_engine_effective_book_capacity -1"));
         assertTrue(out.contains("match_engine_effective_impl -1"));
-        assertTrue(out.contains("match_engine_effective_config_hash 0"));
+        assertTrue(out.contains("match_engine_effective_config_hash 0\n"));
+        assertTrue(out.contains("match_engine_effective_config_version 0\n"));
     }
 
-    /** #224: unsigned gauges must render high-bit longs as their unsigned decimal text. */
+    private static EngineConfigState configOf(long version) {
+        return com.match.application.engine.TestEngines.config(version, EngineConfigState.IMPL_ARRAY, 4096, 100, 0,
+                new EngineConfigState.MarketDef[]{new EngineConfigState.MarketDef(1, "V" + version, 1, 100, 1)});
+    }
+
+    /** #224: the hash is unsigned text: a config whose hash has the high bit shows no sign. */
     @Test
-    public void unsignedGaugeRendersHighBitValuesUnsigned() {
-        NodeMetrics metrics = new NodeMetrics();
-        metrics.publish();
-        String out = new NodeMetricsServer(metrics)
-                .gaugeUnsigned("match_test_unsigned", "Raw unsigned 64-bit value", () -> -1L)
-                .render();
-        assertTrue("expected 2^64-1, never a minus sign",
-                out.contains("match_test_unsigned 18446744073709551615"));
+    public void theConfigHashRendersUnsigned() {
+        long version = 1;
+        while (configOf(version).canonicalHash() >= 0) {
+            version++;
+        }
+        final NodeMetrics metrics = new NodeMetrics();
+        metrics.engineConfig(configOf(version), null);
+        final String out = new NodeMetricsServer(metrics).render();
+        assertEquals(Long.toUnsignedString(configOf(version).canonicalHash()),
+                series(out, "match_engine_effective_config_hash"));
+        assertFalse(out.contains("match_engine_effective_config_hash -"));
+    }
+
+    /** While the config changes under the scraper, a page shows the hash, the limits and the ledger of its version. */
+    @Test
+    public void everythingOfTheConfigOnAPageIsOfOneVersion() throws Exception {
+        final EngineConfigState[] configs = new EngineConfigState[64];
+        final com.match.application.engine.DurableCommandLedgerV2[] ledgers =
+                new com.match.application.engine.DurableCommandLedgerV2[configs.length];
+        final String[] hashes = new String[configs.length];
+        for (int i = 0; i < configs.length; i++) {
+            configs[i] = com.match.application.engine.TestEngines.config(i + 1, EngineConfigState.IMPL_ARRAY, 1_024 + i,
+                    100 + i, 0, configOf(i + 1).markets);
+            ledgers[i] = new com.match.application.engine.DurableCommandLedgerV2(1_000 + i);
+            hashes[i] = Long.toUnsignedString(configs[i].canonicalHash());
+        }
+        final NodeMetrics metrics = new NodeMetrics();
+        metrics.engineConfig(configs[0], ledgers[0]);
+        final java.util.concurrent.atomic.AtomicBoolean stop = new java.util.concurrent.atomic.AtomicBoolean();
+        final Thread writer = new Thread(() -> {
+            for (int i = 0; !stop.get(); i++) {
+                metrics.engineConfig(configs[i % configs.length], ledgers[i % configs.length]);
+            }
+        });
+        writer.start();
+        try {
+            final NodeMetricsServer server = new NodeMetricsServer(metrics);
+            final java.util.Set<String> seen = new java.util.HashSet<>();
+            for (int i = 0; i < 5_000; i++) {
+                final String out = server.render();
+                final String version = series(out, "match_engine_effective_config_version");
+                seen.add(version);
+                final int of = Integer.parseInt(version) - 1;
+                assertEquals("hash of version " + version, hashes[of],
+                        series(out, "match_engine_effective_config_hash"));
+                assertEquals("" + (1_024 + of), series(out, "match_engine_effective_book_capacity"));
+                assertEquals("" + (100 + of), series(out, "match_engine_effective_max_matches_per_order"));
+                assertEquals("" + (1_000 + of), series(out, "match_command_ledger_capacity"));
+                assertEquals("" + (1_000 + of), series(out, "match_resting_orders_limit"));
+            }
+            assertTrue("the config did change under the scraper", seen.size() > 1);
+        } finally {
+            stop.set(true);
+            writer.join(5_000);
+        }
     }
 
     /** The value of a series line {@code name value}, or null when the series is absent. */
@@ -282,38 +291,5 @@ public class NodeMetricsServerTest {
             writer.join();
         }
         assertTrue("non-vacuous: renders saw stamps", seen > 0);
-    }
-
-    /** Minimal MarketEventHandler that reports fixed reliable-egress drop counts. */
-    private static final class StubDroppingHandler implements MarketEventHandler {
-        private final int marketId;
-        private final long droppedTrades;
-        private final long droppedStatuses;
-
-        StubDroppingHandler(int marketId, long droppedTrades, long droppedStatuses) {
-            this.marketId = marketId;
-            this.droppedTrades = droppedTrades;
-            this.droppedStatuses = droppedStatuses;
-        }
-
-        @Override
-        public void onEvent(PublishEvent event, long sequence, boolean endOfBatch) {
-            // Not exercised in this test.
-        }
-
-        @Override
-        public int getMarketId() {
-            return marketId;
-        }
-
-        @Override
-        public long getDroppedTradeEvents() {
-            return droppedTrades;
-        }
-
-        @Override
-        public long getDroppedStatusEvents() {
-            return droppedStatuses;
-        }
     }
 }

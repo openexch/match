@@ -177,6 +177,11 @@ public final class SettlementJournalRuntime implements AutoCloseable {
         return supplier.get();
     }
 
+    /** The journal archive's context, null before {@link #prepareArchive}. */
+    Archive.Context archiveContext() {
+        return archiveContext;
+    }
+
     /** The journal archive's authority. */
     public com.match.infrastructure.auth.ArchiveAuthority authority() {
         return authority;
@@ -203,7 +208,8 @@ public final class SettlementJournalRuntime implements AutoCloseable {
     }
 
     /** The archive's local control channel: the owner clients of this process send and take responses on it. */
-    public static final String OWNER_CONTROL_CHANNEL = "aeron:ipc?term-length=1m";
+    public static final String OWNER_CONTROL_CHANNEL =
+            com.match.infrastructure.persistence.ClusterConfig.LOCAL_CONTROL_CHANNEL;
 
     /** The journal archive's listen address setting. */
     public static final String ARCHIVE_BIND_ENV = "SETTLEMENT_JOURNAL_ARCHIVE_BIND";
@@ -252,6 +258,8 @@ public final class SettlementJournalRuntime implements AutoCloseable {
                 .controlStreamId(InfrastructureConstants.JOURNAL_ARCHIVE_CONTROL_STREAM_ID)
                 .localControlChannel(OWNER_CONTROL_CHANNEL)
                 .localControlStreamId(InfrastructureConstants.JOURNAL_ARCHIVE_LOCAL_CONTROL_STREAM_ID)
+                .sessionLivenessCheckIntervalNs(
+                        com.match.infrastructure.persistence.ClusterConfig.SESSION_LIVENESS_CHECK_INTERVAL_NS)
                 .replicationChannel("aeron:udp?endpoint=localhost:0")
                 .recordingEventsEnabled(false)
                 .threadingMode(ArchiveThreadingMode.SHARED)
@@ -304,7 +312,7 @@ public final class SettlementJournalRuntime implements AutoCloseable {
                 .controlResponseChannel(OWNER_CONTROL_CHANNEL)
                 .controlResponseStreamId(InfrastructureConstants.JOURNAL_ARCHIVE_OWNER_RESPONSE_STREAM_ID);
         final JournalWriterAgent agent = new JournalWriterAgent(
-                journal.ringBuffer(),
+                journal,
                 archiveClientContext,
                 InfrastructureConstants.settlementJournalChannel(),
                 InfrastructureConstants.SETTLEMENT_JOURNAL_STREAM_ID,
@@ -321,6 +329,7 @@ public final class SettlementJournalRuntime implements AutoCloseable {
         // Runner first (stops the agent -> closes publication/archive-client),
         // then the Archive itself.
         CloseHelper.quietClose(writerRunner);
+        journal.close(); // a service thread still waiting on a full ring leaves
         CloseHelper.quietClose(journalArchive);
         // the archive's lock goes last: no other process may take the directory while this archive runs
         CloseHelper.quietClose(archiveBoot);

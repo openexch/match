@@ -26,17 +26,28 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
 /**
- * The committed E1 corpus ({@code src/test/resources/mejournal-e1/}, ME journal schema 4 version 2) against its
+ * The committed E1 corpus ({@code src/test/resources/mejournal-e1/}, ME journal schema 4 version 3) against its
  * SHA256SUMS and the structural claims of each MANIFEST (record kinds present, the dark-node hole, the two epochs, the
  * one synthetic schema 3 frame). The capture is byte-reproducible: {@link #capture} re-records the corpus when
  * {@code -Dme.e1.capture.dir} names a directory, and {@link #recaptureIsByteIdentical} (opt-in,
  * {@code -Dme.e1.verify=true}, a scenario subset with {@code -Dme.e1.capture.scenarios}) captures again and compares
  * every file with the committed one.
+ *
+ * <p>{@code src/test/resources/mejournal-e1-input-not-captured/} holds scenarios that no capture makes any more; readers
+ * still have to handle them. They are checked here like the others and never captured or compared.</p>
  */
 public class MeJournalCorpusCaptureTest {
 
+    /** The captured scenarios and those that are only input. */
+    static final List<String> COMMITTED = java.util.stream.Stream.concat(MeJournalCorpusCapture.SCENARIOS.stream(),
+            java.util.stream.Stream.of("dark_node_hole")).toList();
+
     static Path corpus() throws Exception {
-        return Path.of(MeJournalCorpusCaptureTest.class.getClassLoader().getResource("mejournal-e1/SHA256SUMS").toURI()).getParent();
+        return folder("mejournal-e1");
+    }
+
+    private static Path folder(final String name) throws Exception {
+        return Path.of(MeJournalCorpusCaptureTest.class.getClassLoader().getResource(name + "/SHA256SUMS").toURI()).getParent();
     }
 
     @Test
@@ -68,10 +79,15 @@ public class MeJournalCorpusCaptureTest {
         }
     }
 
-    /** name -> bytes, every file checked against the SUMS. */
+    /** name -> bytes of both folders, every file checked against its folder's SUMS. */
     static Map<String, byte[]> files() throws Exception {
-        final Path root = corpus();
         final Map<String, byte[]> out = new TreeMap<>();
+        read(corpus(), out);
+        read(folder("mejournal-e1-input-not-captured"), out);
+        return out;
+    }
+
+    private static void read(final Path root, final Map<String, byte[]> out) throws Exception {
         for (final String line : Files.readString(root.resolve("SHA256SUMS"), StandardCharsets.US_ASCII).split("\n")) {
             if (line.isEmpty()) {
                 continue;
@@ -81,19 +97,18 @@ public class MeJournalCorpusCaptureTest {
             assertEquals("SHA256SUMS: " + name, line.substring(0, 64), MeJournalCorpusCapture.sha256(b));
             out.put(name, b);
         }
-        return out;
     }
 
     @Test
     public void corpusMatchesItsSums() throws Exception {
         final Map<String, byte[]> f = files();
-        for (final String s : MeJournalCorpusCapture.SCENARIOS) {
+        for (final String s : COMMITTED) {
             for (int k = 0; k < 3; k++) {
                 assertTrue(s + " member" + k, f.containsKey(s + "/member" + k + ".fjc"));
             }
             assertTrue(s + " MANIFEST", f.containsKey(s + "/MANIFEST"));
         }
-        assertEquals("every scenario x 4 files", MeJournalCorpusCapture.SCENARIOS.size() * 4, f.size());
+        assertEquals("every scenario x 4 files", COMMITTED.size() * 4, f.size());
     }
 
     static List<List<List<byte[]>>> members(final Map<String, byte[]> f, final String s) {
@@ -113,11 +128,11 @@ public class MeJournalCorpusCaptureTest {
     @Test
     public void manifestsStateTheStructure() throws Exception {
         final Map<String, byte[]> f = files();
-        for (final String s : MeJournalCorpusCapture.SCENARIOS) {
+        for (final String s : COMMITTED) {
             final String manifest = new String(f.get(s + "/MANIFEST"), StandardCharsets.US_ASCII);
             assertTrue(s + ": scenario line", manifest.startsWith("scenario=" + s + "\n"));
             assertTrue(s + ": the boundary rule is stated", manifest.contains("boundary_rule="));
-            assertTrue(s + ": the schema version is stated", manifest.contains("me_journal_schema=4 version=2\n"));
+            assertTrue(s + ": the schema version is stated", manifest.contains("me_journal_schema=4 version=3\n"));
             assertTrue(s + ": the cluster time rule is stated", manifest.contains("cluster_time_rule="));
             assertTrue(s + ": the leader rule is stated", manifest.contains("leader_rule="));
             assertTrue(s + ": the timer rule is stated", manifest.contains("timer_rule="));
@@ -131,9 +146,9 @@ public class MeJournalCorpusCaptureTest {
     }
 
     @Test
-    public void everyMeRecordIsVersionTwo() throws Exception {
+    public void everyMeRecordIsVersionThree() throws Exception {
         final Map<String, byte[]> f = files();
-        for (final String s : MeJournalCorpusCapture.SCENARIOS) {
+        for (final String s : COMMITTED) {
             for (final byte[] x : all(members(f, s))) {
                 if (schema4(x)) {
                     assertEquals(s + ": header version", MeJournalCorpusCapture.ME_JOURNAL_SCHEMA_VERSION,
@@ -146,7 +161,7 @@ public class MeJournalCorpusCaptureTest {
     @Test
     public void clusterTimesAreCanonical() throws Exception {
         final Map<String, byte[]> f = files();
-        for (final String s : MeJournalCorpusCapture.SCENARIOS) {
+        for (final String s : COMMITTED) {
             final List<List<List<byte[]>>> m = members(f, s);
             final TreeSet<Long> times = new TreeSet<>();
             for (final List<List<byte[]>> mem : m) {
@@ -202,7 +217,7 @@ public class MeJournalCorpusCaptureTest {
     @Test
     public void scenarioClaims() throws Exception {
         final Map<String, byte[]> f = files();
-        for (final String s : MeJournalCorpusCapture.SCENARIOS) {
+        for (final String s : COMMITTED) {
             final List<List<List<byte[]>>> m = members(f, s);
             final List<byte[]> frames = all(m);
             // every member stream opens with the FRESH 68 at seq 1 under G

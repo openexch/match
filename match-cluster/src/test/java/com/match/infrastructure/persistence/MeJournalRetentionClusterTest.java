@@ -102,6 +102,8 @@ public class MeJournalRetentionClusterTest {
                         + "\"settlement\",reader=\"ct-bridge\"} " + head));
                 assertFalse("a member that purges says nothing on /health: " + m.service.probe().detail(),
                         m.service.probe().detail().contains("journal-retention"));
+                assertTrue("this harness runs no log pruner: " + m.service.probe().detail(), m.service.probe().detail()
+                        .contains(" log-pruner: the log pruner is off (SNAPSHOT_PRUNE_ENABLED=false)"));
                 // every record above the purged range is still there, in order, and the cut is on a record
                 List<Held> held;
                 do {

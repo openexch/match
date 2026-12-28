@@ -20,12 +20,16 @@ import java.util.function.LongSupplier;
  * registered at startup and evaluated per scrape. {@code /metrics} answers only a GET of exactly its path with no
  * query and no body.
  */
-public final class NodeMetricsServer {
+public final class NodeMetricsServer implements com.openexchange.cluster.member.MemberMetrics {
 
     private final NodeMetrics metrics;
     private final Map<String, LongSupplier> counters = new LinkedHashMap<>();
     private final Map<String, LongSupplier> gauges = new LinkedHashMap<>();
-    private final Map<String, LongSupplier> unsignedGauges = new LinkedHashMap<>();
+    private record Labelled(String help, String label, String[] values, LongSupplier[] suppliers) {
+    }
+
+    private final Map<String, Labelled> labelled = new LinkedHashMap<>();
+    private final java.util.List<java.util.function.Supplier<String>> texts = new java.util.ArrayList<>();
     private HttpServer server;
 
     public NodeMetricsServer(NodeMetrics metrics) {
@@ -33,24 +37,32 @@ public final class NodeMetricsServer {
     }
 
     /** Monotonic counter; name must end in _total per Prometheus convention. */
+    @Override
     public NodeMetricsServer counter(String name, String help, LongSupplier value) {
         counters.put(name + " " + help, value);
         return this;
     }
 
+    @Override
     public NodeMetricsServer gauge(String name, String help, LongSupplier value) {
         gauges.put(name + " " + help, value);
         return this;
     }
 
-    /**
-     * Gauge whose long is a raw UNSIGNED 64-bit value (e.g. a truncated digest, #224) — rendered
-     * with {@link Long#toUnsignedString(long)} so the text never shows a sign and Go parses it
-     * with {@code strconv.ParseUint}. Identity semantics, not magnitude: above 2^53 the value is
-     * lossy in a float64 TSDB, so consumers must compare the scraped text.
-     */
-    public NodeMetricsServer gaugeUnsigned(String name, String help, LongSupplier value) {
-        unsignedGauges.put(name + " " + help, value);
+    @Override
+    public NodeMetricsServer labelledGauge(String name, String help, String label, String[] values,
+                                           LongSupplier[] suppliers) {
+        if (values.length != suppliers.length) {
+            throw new IllegalArgumentException(name + ": " + values.length + " label value(s), " + suppliers.length
+                    + " supplier(s)");
+        }
+        labelled.put(name, new Labelled(help, label, values.clone(), suppliers.clone()));
+        return this;
+    }
+
+    @Override
+    public NodeMetricsServer text(java.util.function.Supplier<String> rendered) {
+        texts.add(rendered);
         return this;
     }
 
@@ -96,9 +108,98 @@ public final class NodeMetricsServer {
         for (Map.Entry<String, LongSupplier> e : gauges.entrySet()) {
             appendSeries(sb, e.getKey(), "gauge", e.getValue().getAsLong());
         }
-        for (Map.Entry<String, LongSupplier> e : unsignedGauges.entrySet()) {
-            appendSeriesText(sb, e.getKey(), "gauge", Long.toUnsignedString(e.getValue().getAsLong()));
-        }
+
+        labelled.forEach((name, series) -> {
+            sb.append("# HELP ").append(name).append(' ').append(series.help()).append('\n');
+            sb.append("# TYPE ").append(name).append(" gauge\n");
+            for (int i = 0; i < series.values().length; i++) {
+                sb.append(name).append('{').append(series.label()).append("=\"").append(series.values()[i])
+                        .append("\"} ").append(series.suppliers()[i].getAsLong()).append('\n');
+            }
+        });
+        texts.forEach(t -> sb.append(t.get()));
+
+        // One read of the immutable view: a version never stands beside the hash, the limits or the ledger of another one.
+        final NodeMetrics.RecordedConfig recorded = metrics.recordedConfig();
+        final com.match.application.engine.EngineConfigState config = recorded.config();
+        final com.match.application.engine.DurableCommandLedgerV2 ledger = recorded.ledger();
+        appendSeries(sb, "match_engine_behavior_version "
+                + "Recorded behaviour version of the replicated EngineConfig; 0 when none is recorded", "gauge",
+                config == null ? 0L : config.behaviorVersion);
+        appendSeries(sb, "match_engine_max_wire_version "
+                + "Recorded wire ceiling (maxWireVersion) of the replicated EngineConfig; 0 when none is "
+                + "recorded", "gauge",
+                config == null ? 0L : config.maxWireVersion);
+        appendSeries(sb, "match_engine_me_epoch "
+                + "Recorded ME epoch (the genesisId bound by the genesis FRESH); 0 when unbound. Compare "
+                + "as text (identity, not magnitude)", "gauge",
+                config == null ? 0L : config.genesisId);
+        appendSeries(sb, "match_engine_effective_book_capacity "
+                + "Effective per-book order capacity of THIS node's engines (-1 pre-config). "
+                + "Declared-vs-effective precheck input (#224)", "gauge",
+                config == null ? -1L : config.bookCapacity);
+        appendSeries(sb, "match_engine_effective_max_matches_per_order "
+                + "Effective per-order match cap of THIS node's engines (-1 pre-config). "
+                + "Declared-vs-effective precheck input (#224)", "gauge",
+                config == null ? -1L : config.maxMatchesPerOrder);
+        appendSeries(sb, "match_engine_effective_max_orders_per_level "
+                + "Effective per-level order cap of THIS node's engines (always 0: the array book has "
+                + "none; -1 pre-config). Declared-vs-effective precheck input (#224)", "gauge",
+                config == null ? -1L : config.maxOrdersPerLevel);
+        appendSeries(sb, "match_engine_effective_impl "
+                + "Effective engine implementation of THIS node as the EngineImpl wire value (0 = array; "
+                + "-1 pre-config). Declared-vs-effective precheck input (#224)", "gauge",
+                config == null ? -1L : config.implWireValue());
+        appendSeries(sb, "match_command_ledger_size "
+                + "Inflight entries of the durable command ledger v2; the size record 3/4 report", "gauge",
+                ledger == null ? 0L : ledger.gaugeSize());
+        appendSeries(sb, "match_command_ledger_capacity "
+                + "Recorded commandLedgerCapacity C of the ledger v2; 0 before the genesis", "gauge",
+                ledger == null ? 0L : ledger.capacity());
+        appendSeries(sb, "match_resting_orders_limit "
+                + "The most orders that may rest on all books together: commandLedgerCapacity; 0 before "
+                + "the genesis", "gauge",
+                ledger == null ? 0L : ledger.capacity());
+        appendSeries(sb, "match_command_ledger_floors "
+                + "UP_TO floors held by the ledger v2: one for each order the core still holds live and "
+                + "whose create it released, plus releases on their way", "gauge",
+                ledger == null ? 0L : ledger.gaugeFloors());
+        appendSeries(sb, "match_command_ledger_tombstone_ranges "
+                + "Merged ORDER tombstone ranges of the ledger v2; grows only with never-released ids", "gauge",
+                ledger == null ? 0L : ledger.gaugeRanges());
+        appendSeries(sb, "match_engine_effective_config_version "
+                + "Recorded configVersion of the replicated EngineConfig, raised by one by an accepted AddMarket; "
+                + "0 pre-config", "gauge", config == null ? 0L : config.configVersion);
+        // Unsigned text (Go: strconv.ParseUint). Identity, not magnitude: lossy in a float64 TSDB above 2^53.
+        appendSeriesText(sb, "match_engine_effective_config_hash "
+                + "Canonical hash of THIS node's effective engine-creation config: SHA-256 of the canonical string "
+                + "(see EngineConfigState.canonicalString), first 8 bytes as unsigned 64-bit big-endian; 0 pre-config. "
+                + "Compare as text: identity, not magnitude (#224)", "gauge",
+                Long.toUnsignedString(config == null ? 0L : config.canonicalHash()));
+        appendSeries(sb, "match_heap_live_bytes "
+                + "Heap of this node in use after its last collection of any kind; -1 while none has run", "gauge",
+                ListingRoom.liveBytes());
+        appendSeries(sb, "match_heap_max_bytes The most heap this node can use", "gauge",
+                Runtime.getRuntime().maxMemory());
+        appendSeries(sb, "match_listing_room_bytes "
+                + "Heap this node can give to one more market: max heap minus the live heap after the last collection, "
+                + "the markets built since, and a reserve for a snapshot of full books. A prepared market is counted as "
+                + "free. Add a market only when every member shows at least its cost. 0 = none; -1 = unknown, there is "
+                + "no config", "gauge", metrics.listingRoomBytes());
+        appendSeries(sb, "match_listing_cost_bytes "
+                + "Heap one more market takes with the recorded config: both sides of the book, the "
+                + "matches of one order and its market data. -1 = no config", "gauge", ListingRoom.costBytes(config));
+        // One read: the three belong to one state.
+        final ListingPreparation prepared = metrics.preparation();
+        appendSeries(sb, "match_listing_prepared_market "
+                + "Market this node has built ahead of its AddMarket; 0 = none, or a build is under way; -1 = the last "
+                + "build failed (no heap room, or out of memory), the node goes on", "gauge", prepared.marketId());
+        appendSeriesText(sb, "match_listing_prepared_hash "
+                + "Which row is prepared: SHA-256 of its text (see PreparedMarketHash), first 8 bytes as unsigned 64-bit "
+                + "big-endian; 0 while no market is prepared. Compare as text", "gauge",
+                Long.toUnsignedString(prepared.hash()));
+        appendSeries(sb, "match_listing_prepare_attempts_total "
+                + "Builds started by a PrepareMarket", "counter", prepared.attempts());
 
         sb.append("# HELP match_cluster_role Cluster role ordinal (0 follower, 1 candidate, 2 leader)\n");
         sb.append("# TYPE match_cluster_role gauge\n");
@@ -137,6 +238,12 @@ public final class NodeMetricsServer {
         appendSeconds(sb, "match_snapshot_last_record_seconds",
                 "Wait until the archive had ingested the last snapshot (-1 = never)",
                 metrics.lastSnapshotRecordNanos());
+        appendSeconds(sb, "match_snapshot_last_journal_wait_seconds",
+                "Service-thread wait at the last snapshot until the archive had recorded every journal record (-1 = never)",
+                metrics.lastSnapshotJournalWaitNanos());
+        appendSeconds(sb, "match_snapshot_max_journal_wait_seconds",
+                "The longest such wait since this process started (-1 = never)",
+                metrics.maxSnapshotJournalWaitNanos());
 
         // One read of the holder: the position and the hash below always come from the same stamp.
         final NodeMetrics.SnapshotState snapshot = metrics.snapshotState();

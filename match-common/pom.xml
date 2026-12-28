@@ -45,18 +45,6 @@
             <artifactId>gson</artifactId>
         </dependency>
 
-        <!-- Netty for WebSocket/publisher infrastructure -->
-        <dependency>
-            <groupId>io.netty</groupId>
-            <artifactId>netty-all</artifactId>
-        </dependency>
-
-        <!-- LMAX Disruptor for lock-free event publishing -->
-        <dependency>
-            <groupId>com.lmax</groupId>
-            <artifactId>disruptor</artifactId>
-        </dependency>
-
         <!-- Testing -->
         <dependency>
             <groupId>junit</groupId>

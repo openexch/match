@@ -53,7 +53,7 @@ import static com.match.infrastructure.persistence.TifFrames.marketAt;
  * {@code schema3_record}) is appended to member 0's last recording before its STOP and named in the MANIFEST.</p>
  *
  * <p>The capture is byte-reproducible. A harness run varies in three things only, and the tool pins each: which member
- * the election makes leader (so which member a scenario darkens or restarts), pinned by appointing member 0 leader;
+ * the election makes leader (so which member a scenario restarts), pinned by appointing member 0 leader;
  * the market data flush timer, whose fires are log entries at wall-clock moments that shift every later log position,
  * kept out of the capture by a flush period ({@link #FLUSH_INTERVAL_MS}) longer than any capture;
  * and the cluster time of each log entry (wall clock), which the tool replaces in every Trade, Terminal and
@@ -74,11 +74,11 @@ final class MeJournalCorpusCapture {
     /** 2026-01-01T00:00:00.000123Z in epoch microseconds: not a whole millisecond, so a millisecond reader shows. */
     static final long CANONICAL_TIME_BASE_US = 1_767_225_600_000_123L;
     static final long CANONICAL_TIME_STEP_US = 1_000L;
-    static final int ME_JOURNAL_SCHEMA_VERSION = 2;
+    static final int ME_JOURNAL_SCHEMA_VERSION = 3;
     /** The market data flush period of a capture: one hour, longer than any capture runs. */
     static final long FLUSH_INTERVAL_MS = 3_600_000L;
     static final List<String> SCENARIOS = List.of("plain_fill", "partial_cancel", "iceberg_slices", "replace", "ioc", "fok",
-            "stop_child", "market_budget", "release", "fresh_config", "dark_node_hole", "regenesis", "schema3_record",
+            "stop_child", "market_budget", "release", "fresh_config", "regenesis", "schema3_record",
             "maker_sweep", "restart_rejournal");
 
     /** One member's capture: its frames and the [from, to) frame index of each recording. */
@@ -100,7 +100,7 @@ final class MeJournalCorpusCapture {
 
         Run(final int portBase, final String name) throws InterruptedException {
             h = new MeClusterHarness(portBase, "e1-" + name);
-            // a fixed leader: the member a scenario darkens or restarts (the first live follower) is then always member 1
+            // a fixed leader: the member a scenario restarts (the first live follower) is then always member 1
             h.afterConfig = m -> m.cfg.consensusModuleContext().appointedLeaderId(0);
             // no flush timer fires within a capture: a TimerEvent lands in the log at a wall-clock moment and would
             // move every later log position (egressSeq, appliedPosition) by its 64 bytes
@@ -133,7 +133,7 @@ final class MeJournalCorpusCapture {
         }
 
         void fresh(final long genesis) {
-            send(admin, BehaviourTwoLog.engineConfigWith(1, 2, genesis, 14, 1_000_000, false, 4_096, 100, 0, 1));
+            send(admin, BehaviourTwoLog.engineConfigWith(1, 2, genesis, 15, 1_000_000, false, 4_096, 100, 0, 1));
             freshRecords += MeClusterHarness.MEMBERS;
             final int expect = freshRecords;
             if (!MeClusterHarness.await(admin, () -> h.engineConfigRecords.get() >= expect, 30_000)) {
@@ -254,31 +254,6 @@ final class MeJournalCorpusCapture {
                 r.release(1, upTo(1, 0), order(2));
             }
             case "fresh_config" -> r.command(limit(1, 0, 100, ASK, 60_000, 1, GTC));
-            case "dark_node_hole" -> {
-                // the drill A shape of MeJournalHoleAfterSnapshotDrillTest: a follower's journal is
-                // held (its ring no longer drained) while load flows, the cluster snapshots at P, the follower is closed
-                // with its undrained ring discarded, then restarted: it restores at P and journals only above P
-                r.command(limit(1, 0, 100, ASK, 60_000, 1, GTC));
-                r.quiesce();
-                final MeClusterHarness.Member dark = r.follower();
-                dark.journal = null; // hold: nothing more of this member's ring reaches its stream
-                r.notes.add("member " + dark.id + ": journal held after h1 (ring undrained)");
-                r.command(limit(2, 0, 200, BID, 60_000, 1, GTC));
-                r.command(limit(3, 0, 100, ASK, 61_000, 1, GTC));
-                final MeClusterHarness.Member leader = r.h.awaitLeader(null, 30_000);
-                r.h.snapshot(leader, r.fwd);
-                r.notes.add("cluster snapshot after h3; member " + dark.id + " closed with its held ring discarded, restarted");
-                dark.close();
-                r.stopped(dark.id);
-                dark.start();
-                r.started(dark.id);
-                final MeClusterHarness.Member leader2 = r.h.awaitLeader(null, 30_000);
-                if (!r.h.awaitJoined(dark, leader2, r.fwd, 60_000)) {
-                    throw new IllegalStateException("member " + dark.id + " did not rejoin");
-                }
-                r.command(limit(4, 0, 200, BID, 61_000, 1, GTC));
-                r.command(limit(5, 0, 100, ASK, 62_000, 1, GTC));
-            }
             case "maker_sweep" -> {
                 // (a 62 in E1): one taker against three resting makers and one taker partially filling a
                 // larger maker; records as the ME journals them (whether two trades are ever adjacent is the question)

@@ -50,7 +50,7 @@ public class MeOffBoxRetentionClusterTest {
     }
 
     /** The exit code and output of the watermark command, run as an archiver runs it: a process of its own. */
-    private static String tool(final int expectedExit, final String... args) throws Exception {
+    static String tool(final int expectedExit, final String... args) throws Exception {
         final List<String> cmd = new ArrayList<>(List.of(
                 Path.of(System.getProperty("java.home"), "bin", "java").toString(), "-Xmx64m",
                 "-cp", System.getProperty("java.class.path"), TOOL));
@@ -93,7 +93,7 @@ public class MeOffBoxRetentionClusterTest {
             if (behaviourTwo) {
                 try (AeronCluster admin = h.connect(com.openexchange.cluster.auth.ClusterSessionClass.ADMIN)) {
                     assertTrue("config accepted", MeClusterHarness.offer(admin,
-                            BehaviourTwoLog.engineConfig(1, 2, GENESIS, 14, 1_000), 10_000) > 0);
+                            BehaviourTwoLog.engineConfig(1, 2, GENESIS, 15, 1_000), 10_000) > 0);
                     assertTrue("the config is recorded on every member", MeClusterHarness.await(admin,
                             () -> h.engineConfigRecords.get() >= MeClusterHarness.MEMBERS, 20_000));
                 }
@@ -418,6 +418,56 @@ public class MeOffBoxRetentionClusterTest {
             assertEquals("the leader's log start is unchanged", base(1), h.members[0].logStart());
             System.out.println("GREEN protected member archives: follower floor and catch-up read with REPLICA, "
                     + "uncredentialed and GATEWAY refused: " + s.state());
+        }
+    }
+
+    private static long value(final Member m, final String name) {
+        return Long.parseLong(series(m, name));
+    }
+
+    /**
+     * The store was never reached: no member has a watermark, and the log grows past the limit of the hold. Every
+     * member purges behind the limit and no further, records the log it has no copy of as a gap, and says it on
+     * {@code /health}. A copy past the gap closes it.
+     */
+    @Test(timeout = 600_000)
+    public void aStoreThatIsAwayHoldsTheLogUpToTheLimitAndLeavesARecordedGap() throws Exception {
+        final long limit = base(3);
+        System.setProperty("retention.offbox.max.hold.bytes", Long.toString(limit));
+        try (Story s = new Story(30_100, "offbox-limit", OffBoxWatermark.Mode.REQUIRED)) {
+            java.util.Arrays.fill(s.allowed, Long.MAX_VALUE); // no file bounds this story, the limit does
+            s.start(true);
+            s.loadUntil(() -> {
+                boolean all = true;
+                for (final Member m : s.h.members) {
+                    final long start = m.logStart(); // read before the commit position, which only grows
+                    final long commit = m.cfg.consensusModuleContext().commitPositionCounter().get();
+                    assertTrue("member " + m.id + ": log start " + start + " is less than the limit " + limit
+                            + " behind the commit position " + commit, start == 0 || start <= commit - limit);
+                    all &= start >= base(2);
+                }
+                return all;
+            }, "every member to purge behind the limit");
+            for (final Member m : s.h.members) {
+                s.await(() -> value(m, "match_retention_offbox_gap_open") == 1
+                        && value(m, "match_retention_offbox_gap_to_bytes") >= base(2), "the open gap of member " + m.id);
+                assertEquals("the gap starts where the log did", 0, value(m, "match_retention_offbox_gap_from_bytes"));
+                assertEquals(limit, value(m, "match_retention_offbox_max_hold_bytes"));
+                assertTrue(m.probeDetail(), m.probeDetail().contains(" log-pruner: "));
+                assertTrue("the gap is recorded",
+                        Files.exists(s.clusterDir(m.id).toPath().resolve("retention/offbox-gaps")));
+            }
+            for (final Member m : s.h.members) {
+                // the whole log: a copy that ends more than the limit behind it leaves the next gap at once
+                s.set(GENESIS, m.cfg.consensusModuleContext().commitPositionCounter().get(), m.id);
+            }
+            for (final Member m : s.h.members) {
+                s.await(() -> value(m, "match_retention_offbox_gap_open") == 0
+                        && !m.probeDetail().contains(" log-pruner: "), "the gap of member " + m.id + " to close");
+                assertEquals("a closed gap stays counted", 1, value(m, "match_retention_offbox_gaps"));
+            }
+        } finally {
+            com.match.KitTestSettings.restore("retention.offbox.max.hold.bytes");
         }
     }
 

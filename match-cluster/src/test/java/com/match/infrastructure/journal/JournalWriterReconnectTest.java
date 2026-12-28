@@ -17,12 +17,16 @@ import java.io.File;
 import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 /**
@@ -43,6 +47,7 @@ public class JournalWriterReconnectTest {
     private static final int ARCHIVE_LOCAL_CONTROL_STREAM_ID = 4021;
     private static final int TEST_STREAM_ID = 4002;
     private static final String TEST_CHANNEL = "aeron:ipc?term-length=64k";
+    private static final long GENESIS = 77L;
     private static final long SEGMENT_LENGTH = 1024 * 1024;
 
     private Path tmpDir;
@@ -71,9 +76,11 @@ public class JournalWriterReconnectTest {
                 .segmentFileLength((int) SEGMENT_LENGTH));
 
         journal = new SettlementJournal(1 << 16);
+        journal.bindIdentity(new com.match.application.engine.RecordedVersions(
+                com.match.application.engine.MeIdentityTestAccess.restored(GENESIS, 5_833L, 2L)));
         // Deliberately NO AgentRunner: this test drives doWork() itself for determinism.
         agent = new JournalWriterAgent(
-                journal.ringBuffer(),
+                journal,
                 this::clientContext,
                 TEST_CHANNEL,
                 TEST_STREAM_ID);
@@ -105,10 +112,84 @@ public class JournalWriterReconnectTest {
         }
     }
 
+    /** Every journal recording of the archive, oldest first: {first number, genesis, start, stop position}. */
+    private List<long[]> recordings() {
+        final List<long[]> out = new ArrayList<>();
+        try (AeronArchive reader = AeronArchive.connect(clientContext())) {
+            reader.listRecordingsForUri(0, 16, "aeron:ipc", TEST_STREAM_ID,
+                    (controlSessionId, correlationId, recordingId, startTimestamp, stopTimestamp, startPosition,
+                     stopPosition, initialTermId, segmentFileLength, termBufferLength, mtuLength, sessionId, streamId,
+                     strippedChannel, originalChannel, sourceIdentity) -> {
+                        final long[] name = MeJournalArchiveReader.nameOf(originalChannel);
+                        out.add(new long[] {name[0], name[1], startPosition, stopPosition});
+                    });
+        }
+        return out;
+    }
+
+    /** No recording while the service loads its state: its number would be a guess. Then one, named and empty. */
+    @Test
+    public void theRecordingIsOpenedOnceItsFirstNumberIsKnownAndNamesItWhileEmpty() throws Exception {
+        final long until = System.currentTimeMillis() + 1_500;
+        while (System.currentTimeMillis() < until) {
+            agent.doWork();
+            Thread.sleep(1);
+        }
+        assertEquals("none before the state is loaded", 0, recordings().size());
+
+        journal.startsAt(5_833, GENESIS);
+        final long deadline = System.currentTimeMillis() + TimeUnit.SECONDS.toMillis(10);
+        while (recordings().isEmpty()) {
+            assertTrue("a recording", System.currentTimeMillis() < deadline);
+            agent.doWork();
+        }
+        assertArrayEquals(new long[] {5_833, GENESIS, 0, AeronArchive.NULL_POSITION}, recordings().get(0));
+    }
+
+    @Test
+    public void aFirstRecordWithAnotherNumberIsNotWrittenAndEndsTheMember() throws Exception {
+        assertRefused(5_833, GENESIS, 5_834, "named from 5833 of genesis " + GENESIS + ", its first record is 5834");
+    }
+
+    @Test
+    public void aFirstRecordOfAnotherGenesisIsNotWrittenAndEndsTheMember() throws Exception {
+        assertRefused(5_833, GENESIS + 1, 5_833, "its first record is 5833 of genesis " + GENESIS);
+    }
+
+    private void assertRefused(final long named, final long genesis, final long first, final String text)
+            throws Exception {
+        final List<String> exits = new ArrayList<>();
+        journal.onStuck(exits::add);
+        journal.startsAt(named, genesis);
+        journal.appendTerminal(first, 500L, 11L, 900_001L, 1, 2, 42L, 7_011L, 0);
+        driveUntil(() -> !exits.isEmpty(), System.currentTimeMillis() + TimeUnit.SECONDS.toMillis(10));
+        for (int i = 0; i < 100; i++) {
+            agent.doWork();
+        }
+        assertEquals("one exit: " + exits, 1, exits.size());
+        assertTrue(exits.get(0), exits.get(0).contains(text));
+        assertEquals(0, agent.writtenEntries());
+        assertTrue("the record is still in the ring", journal.ringBuffer().size() > 0);
+        agent.onClose();
+        final long deadline = System.currentTimeMillis() + TimeUnit.SECONDS.toMillis(10);
+        while (recordings().get(0)[3] == AeronArchive.NULL_POSITION) {
+            assertTrue("the recording stops", System.currentTimeMillis() < deadline);
+            Thread.sleep(10);
+        }
+        assertEquals("nothing was recorded", 0, recordings().get(0)[3]);
+    }
+
+    @Test
+    public void aChannelWithAnAliasIsRefused() {
+        assertThrows(IllegalArgumentException.class, () -> new JournalWriterAgent(journal, this::clientContext,
+                TEST_CHANNEL + "|alias=mine", TEST_STREAM_ID));
+    }
+
     @Test
     public void closedPublicationReconnectsAndNeverDropsTheEntry() throws Exception {
+        journal.startsAt(5_833, GENESIS);
         // 1) First entry drains through a connected recorded publication (the COMMIT path).
-        journal.appendTerminal(0L, 500L, 11L, 900_001L, 1, 2, 42L, 7_011L, 0);
+        journal.appendTerminal(5_833L, 500L, 11L, 900_001L, 1, 2, 42L, 7_011L, 0);
         final long connectDeadline = System.currentTimeMillis() + TimeUnit.SECONDS.toMillis(10);
         driveUntil(() -> agent.writtenEntries() >= 1, connectDeadline);
         assertEquals(1, agent.writtenEntries());
@@ -125,7 +206,7 @@ public class JournalWriterReconnectTest {
 
         // 3) Next entry: the handler hits CLOSED, so it must null the publication (for reconnect),
         //    count exactly one reconnect, and ABORT, leaving the entry buffered and unwritten.
-        journal.appendTerminal(0L, 510L, 22L, 900_002L, 1, 2, 43L, 7_022L, 0);
+        journal.appendTerminal(5_834L, 510L, 22L, 900_002L, 1, 2, 43L, 7_022L, 0);
         agent.doWork();
         assertNull("publication nulled so the next doWork reconnects", publicationField.get(agent));
         assertEquals("exactly one reconnect counted", 1, agent.reconnects());
@@ -134,9 +215,9 @@ public class JournalWriterReconnectTest {
                 journal.ringBuffer().size() > 0);
 
         // Skip the 1s connect backoff so the reconnect is prompt and the test stays fast.
-        final Field lastConnectAttemptMs = JournalWriterAgent.class.getDeclaredField("lastConnectAttemptMs");
-        lastConnectAttemptMs.setAccessible(true);
-        lastConnectAttemptMs.setLong(agent, 0L);
+        final Field nextConnectNs = JournalWriterAgent.class.getDeclaredField("nextConnectNs");
+        nextConnectNs.setAccessible(true);
+        nextConnectNs.setLong(agent, System.nanoTime());
 
         // 4) Keep driving: reconnect + retry writes the preserved entry. Never dropped.
         final long recoverDeadline = System.currentTimeMillis() + TimeUnit.SECONDS.toMillis(10);
@@ -144,5 +225,10 @@ public class JournalWriterReconnectTest {
         assertEquals("preserved entry recorded after reconnect", 2, agent.writtenEntries());
         assertEquals("ring fully drained after recovery", 0, journal.ringBuffer().size());
         assertEquals("still exactly one reconnect (no spurious reconnects)", 1, agent.reconnects());
+        final List<long[]> named = recordings();
+        assertEquals("one recording per publication", 2, named.size());
+        assertArrayEquals("the first", new long[] {5_833, GENESIS}, java.util.Arrays.copyOf(named.get(0), 2));
+        assertArrayEquals("the second goes on after it", new long[] {5_834, GENESIS},
+                java.util.Arrays.copyOf(named.get(1), 2));
     }
 }

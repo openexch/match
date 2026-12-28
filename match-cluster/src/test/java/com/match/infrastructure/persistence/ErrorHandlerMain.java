@@ -2,6 +2,7 @@
 package com.match.infrastructure.persistence;
 
 import com.match.infrastructure.TransportConfig.DriverMode;
+import com.openexchange.cluster.AgentExit;
 import com.openexchange.cluster.EngineLifecycle;
 import io.aeron.ErrorCode;
 import io.aeron.archive.client.ArchiveEvent;
@@ -84,6 +85,28 @@ public final class ErrorHandlerMain {
         Runtime.getRuntime().halt(0);
     }
 
+    private static Throwable lowSpace;
+
+    /**
+     * The driver's own warning, from the driver's own code. It is made once: the free space of this disk moves, that of
+     * a directory only the member uses is the same each time a stream was closed and opened again.
+     */
+    private static Throwable lowSpace() {
+        if (lowSpace != null) {
+            return lowSpace;
+        }
+        final Throwable[] said = new Throwable[1];
+        final java.io.File dir = new java.io.File(org.agrona.IoUtil.tmpDirName(),
+                "low-space-" + ProcessHandle.current().pid());
+        new io.aeron.driver.buffer.FileStoreLogFactory(dir.getPath(), 4096, true, Long.MAX_VALUE, t -> said[0] = t,
+                new org.agrona.concurrent.status.AtomicCounter(
+                        new org.agrona.concurrent.UnsafeBuffer(new byte[1024]), 0))
+                .newPublication(1, 64 * 1024, true).free();
+        org.agrona.IoUtil.delete(dir, true);
+        lowSpace = java.util.Objects.requireNonNull(said[0], "no warning");
+        return lowSpace;
+    }
+
     /** Every byte of the heap is taken when the error reaches the handler, and stays taken. */
     private static OutOfMemoryError heapGone() {
         for (int size = 1 << 18; ; size /= 2) {
@@ -137,6 +160,8 @@ public final class ErrorHandlerMain {
 
     private static Throwable error(final String kind) {
         return switch (kind) {
+            // the embedded driver opened a log and says that space is running low
+            case "low-space" -> lowSpace();
             // the archive client's exception
             case "exception" -> new ArchiveException("replayPosition=64 does not point to a valid frame");
             // an archive's report of a recording it could not start: the type a refused request is reported with too

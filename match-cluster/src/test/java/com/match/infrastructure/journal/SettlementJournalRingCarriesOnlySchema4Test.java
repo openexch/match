@@ -2,9 +2,7 @@
 package com.match.infrastructure.journal;
 
 import com.match.application.engine.Engine;
-import com.match.application.publisher.MarketEventHandler;
 import com.match.application.publisher.MatchEventPublisher;
-import com.match.application.publisher.PublishEvent;
 import com.match.domain.FixedPoint;
 import com.match.domain.commands.DurableOrderIntent;
 import org.agrona.concurrent.UnsafeBuffer;
@@ -21,7 +19,7 @@ import static org.junit.Assert.assertTrue;
 /**
  * The ME ring carries ME journal schema 4 only. After
  * trades, terminals, command outcomes, a release and a config append through the real engine and
- * publisher, every frame has schemaId 4 version 1 and its ring message type equals its template
+ * publisher, every frame has schemaId 4 version 3 and its ring message type equals its template
  * id; no frame carries schema 1 (template 28) or schema 3.
  */
 public class SettlementJournalRingCarriesOnlySchema4Test {
@@ -31,15 +29,11 @@ public class SettlementJournalRingCarriesOnlySchema4Test {
 
     @Test
     public void everyRingFrameIsSchema4() {
-        final Engine engine = com.match.application.engine.TestEngines.withCompiledMarkets("direct");
+        final Engine engine = com.match.application.engine.TestEngines.withCompiledMarkets();
         final SettlementJournal journal = new SettlementJournal(1 << 16);
         final MatchEventPublisher publisher = new MatchEventPublisher();
         publisher.setSettlementJournal(journal);
-        publisher.initMarket(1, new MarketEventHandler() {
-            public int getMarketId() { return 1; }
-            public void onEvent(PublishEvent e, long sequence, boolean endOfBatch) { }
-        });
-        publisher.start();
+        publisher.add(new com.match.application.publisher.MarketView(1, engine.getEngine(1)));
         engine.setEventPublisher(publisher);
         try {
             engine.setCurrentLogPosition(128);
@@ -69,7 +63,7 @@ public class SettlementJournalRingCarriesOnlySchema4Test {
             final Set<Integer> types = new HashSet<>();
             for (final int[] f : frames) {
                 assertEquals("schemaId", 4, f[1]);
-                assertEquals("version", 2, f[2]);
+                assertEquals("version", 3, f[2]);
                 assertEquals("ring message type equals template id", f[0], f[3]);
                 types.add(f[3]);
             }
@@ -77,7 +71,6 @@ public class SettlementJournalRingCarriesOnlySchema4Test {
             assertTrue(journal.appendedTrades() >= 1);
             assertTrue(journal.appendedTerminals() >= 2);
         } finally {
-            publisher.shutdown();
             engine.close();
         }
     }

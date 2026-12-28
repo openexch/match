@@ -19,13 +19,13 @@ import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertTrue;
 
 /**
- * A/B equivalence gate for the order-book swap: every {@code .scenario} is replayed through BOTH the
- * preallocated direct-index engine and the array-backed engine, and their {@code MatchEventSink}
+ * The array book against the test oracle ({@code OracleBooks}): every {@code .scenario} is replayed through BOTH the
+ * preallocated direct-index book and the array-backed one, and their {@code MatchEventSink}
  * output streams must be byte-identical — except for the one scenario where the implementations are
  * <i>intended</i> to differ.
  *
- * <p>This is the guardrail that lets the array engine ship: it proves behavioral equivalence directly
- * (not just "both match a golden"), independent of which implementation the committed goldens track.
+ * <p>The committed goldens are recorded from the engine itself, so they only show a change. This is the
+ * independent answer to the same scenarios.
  *
  * <p>{@code level_full_reject} is the sole expected divergence: the direct book loudly rejects the
  * 65th order at a level (its hard 64-cap), while the array book — bounded only by the shared pool —

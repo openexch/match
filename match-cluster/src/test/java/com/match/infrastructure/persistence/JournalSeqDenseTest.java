@@ -71,7 +71,7 @@ public class JournalSeqDenseTest {
     public void oneCommandIsConsecutiveFromFresh() {
         try (Replica r = new Replica()) {
             final List<byte[]> all = new ArrayList<>();
-            final List<byte[]> fresh = r.apply(new Entry(engineConfig(1, 2, G, 14, 50_000), 64L, 1_000L));
+            final List<byte[]> fresh = r.apply(new Entry(engineConfig(1, 2, G, 15, 50_000), 64L, 1_000L));
             assertEquals(List.of(5), templates(fresh));
             assertEquals("FRESH is journalSeq 1", List.of(1L), seqs(fresh));
             all.addAll(fresh);
@@ -98,19 +98,20 @@ public class JournalSeqDenseTest {
         }
     }
 
-    /** A DIRECT book with one order per level, so a replacement can be refused after its cancel. */
+    /** The oracle's books get one order per level below, so a replacement can be refused after its cancel. */
     private static EngineConfigState oneOrderPerLevel() {
-        return EngineConfigState.of(1, EngineConfigState.IMPL_DIRECT, 0, 100, 1,
+        return EngineConfigState.of(1, EngineConfigState.IMPL_ARRAY, 4096, 100, 0,
                 new EngineConfigState.MarketDef[]{new EngineConfigState.MarketDef(BehaviourTwoHarness.MARKET,
                         "BTC-USD", FixedPoint.fromDouble(50_000.0), FixedPoint.fromDouble(51_000.0),
                         FixedPoint.fromDouble(1.0))},
-                2, 50_000, G, 14);
+                2, 50_000, G, 15);
     }
 
     @Test
     public void suppressedTerminalsConsumeNone() {
         try (BehaviourTwoHarness h = BehaviourTwoHarness.configMode()) {
             assertEquals(Decision.FRESH, h.apply(oneOrderPerLevel(), 64L));
+            com.match.application.orderbook.OracleBooks.install(h.engine, 1);
             assertEquals(List.of(1L), seqs(h.drain()));
             final Engine e = h.engine;
 

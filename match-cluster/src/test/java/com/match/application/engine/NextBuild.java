@@ -11,8 +11,8 @@ import com.openexchange.cluster.MemberCompat;
 public final class NextBuild {
 
     public static final int BEHAVIOR = 3;
-    public static final int ORDER_WIRE = 15;
-    public static final int ME_JOURNAL = 3;
+    public static final int ORDER_WIRE = 16;
+    public static final int ME_JOURNAL = 4;
     public static final int LEVEL = BehaviorVersions.LEVEL + 1;
 
     public static final BehaviorVersions TABLE = new BehaviorVersions(LEVEL,
@@ -29,7 +29,7 @@ public final class NextBuild {
 
     /** The member version of a leader at {@code level}. */
     public static MemberCompat leader(final int level) {
-        return MemberCompat.of(7, level);
+        return MemberCompat.of(8, level);
     }
 
     /** {@code engine} after a term event at {@code position} whose leader runs {@code level}. */

@@ -3,12 +3,12 @@ package com.match.infrastructure.persistence;
 
 import com.match.application.engine.BehaviourTwoHarness.Shape;
 import com.match.application.engine.Engine;
+import com.match.application.index.SteadyLongMap;
 import com.match.application.orderbook.MatchingEngine;
 import com.match.application.orderbook.OrderBookProbe;
 import com.match.domain.commands.DurableCommandOutcome;
 import com.match.infrastructure.mejournal.generated.CommandOutcomeDecoder;
 import org.agrona.collections.Int2ObjectHashMap;
-import org.agrona.collections.Long2LongHashMap;
 import org.junit.Test;
 
 import java.util.ArrayList;
@@ -53,12 +53,10 @@ public class LegIndexInvariantTest {
                 }
             }
         }
-        final Long2LongHashMap map = e.getOrderIdToOmsOrderId();
+        final SteadyLongMap map = e.getOrderIdToOmsOrderId();
         final Set<Long> keys = new TreeSet<>();
         final Map<Long, Long> perOms = new HashMap<>();
-        final Long2LongHashMap.KeyIterator k = map.keySet().iterator();
-        while (k.hasNext()) {
-            final long id = k.nextValue();
+        for (final long id : map.sortedKeys()) {
             keys.add(id);
             perOms.merge(map.get(id), 1L, Long::sum);
         }
@@ -171,8 +169,7 @@ public class LegIndexInvariantTest {
     @Test
     public void legIndexMatchesBooksAfterEveryCommand() {
         for (long seed = 1; seed <= 2; seed++) {
-            fuzz(engineConfigWith(1, 2, G, 14, 1_000_000, false, 24, 3, 0, 1), seed, "array");
-            fuzz(engineConfigWith(1, 2, G, 14, 1_000_000, true, 0, 3, 2, 1), seed, "direct");
+            fuzz(engineConfigWith(1, 2, G, 15, 1_000_000, false, 24, 3, 0, 1), seed, "array");
         }
     }
 }

@@ -6,17 +6,13 @@ package com.match.application.orderbook;
  * orders against the opposing book, and exposes match results, top-of-book market
  * data, and snapshot serialization.
  *
- * <p>This interface is the seam that lets two implementations coexist behind a flag
- * (see {@code Engine}): the preallocated direct-index {@link DirectMatchingEngine}
- * and the array-backed {@code ArrayMatchingEngine}. Output is captured at the
- * {@code Engine.acceptOrder -> MatchEventSink} boundary, so the determinism corpus
- * can assert the two implementations are behaviorally identical.
+ * <p>{@link ArrayMatchingEngine} is the one implementation of the engine. The interface is the
+ * seam the tests use: a second, independent book (test code only) runs the same logs, and the
+ * journal and the book state must be the same.
  *
  * <p><b>Threading:</b> all order-processing and snapshot methods run on the single
- * cluster/matching thread. The {@code getTop*} / {@code getCollected*Version}
- * accessors are read by the market-data flush thread; implementations must make that
- * read safe (the array-backed engine publishes a seqlock-protected snapshot rather
- * than letting the reader walk a mutating structure).
+ * cluster/matching thread, {@link #top} included. Only the side versions are read by another
+ * one: the market data publisher sees by them that a book changed.
  */
 public interface MatchingEngine {
 
@@ -70,6 +66,14 @@ public interface MatchingEngine {
      */
     long restingRemaining(long orderId, boolean isBuy);
 
+    // ==================== Fill of the book (metrics) ====================
+
+    /** Publish the resting orders of the fuller side for {@link #fullerSideOrders}. The writer (cluster) thread only. */
+    void publishFullerSide();
+
+    /** Resting orders of the fuller side at the last {@link #publishFullerSide}. Any thread. */
+    int fullerSideOrders();
+
     // ==================== Validation ====================
 
     /** Validate a limit price against this market's rules. Returns an OrderRejectReason code. */
@@ -117,49 +121,22 @@ public interface MatchingEngine {
     boolean isAskEmpty();
     boolean isBidEmpty();
 
-    /** Monotonic version of the bid book, bumped on every modification (cross-thread change detection). */
+    /**
+     * Monotonic version of the bid book, bumped on every modification (cross-thread change detection). It counts from the
+     * start of this process, so it differs between members and goes into no frame; {@link #getBookVersion} does.
+     */
     long getBidVersion();
 
-    /** Monotonic version of the ask book, bumped on every modification (cross-thread change detection). */
+    /** As {@link #getBidVersion}, of the ask book. */
     long getAskVersion();
 
     // ==================== Top-N market data ====================
 
     /**
-     * Refresh this engine's published top-of-book snapshot. Called on the cluster/writer thread
-     * after each command. Implementations whose {@link #collectTopLevels} reader walks a structure
-     * that mutates concurrently (e.g. the array-backed tree) publish a stable snapshot here for the
-     * market-data flush thread to read; implementations with a positionally-stable book (the
-     * preallocated direct-index book) may leave this a no-op.
+     * Copy the best levels of both sides, with their versions and time. The writer (cluster) thread only, between two
+     * commands.
      */
-    void publishTopOfBook();
-
-    /**
-     * Force one publish of the top of book past any dirty gate. Called once on the
-     * cluster thread right after a snapshot restore, after the book version was raised to the snapshot
-     * position, so the market-data flush thread sees the restored levels with a positive version
-     * before the market's first command. Egress only: neither the version nor the published top is in
-     * the snapshot or the log. The default is empty, which is right for an implementation whose flush
-     * thread reads the live book (the direct-index book).
-     */
-    default void republishTopOfBook() {
-        // intentionally empty
-    }
-
-    /** Collect the top N levels of both books into the pre-allocated top-* buffers. */
-    void collectTopLevels(int maxLevels);
-
-    int getTopBidCount();
-    int getTopAskCount();
-    long[] getTopBidPrices();
-    long[] getTopBidQuantities();
-    int[] getTopBidOrderCounts();
-    long[] getTopAskPrices();
-    long[] getTopAskQuantities();
-    int[] getTopAskOrderCounts();
-    long getCollectedBidVersion();
-    long getCollectedAskVersion();
-    long getCollectedVersion();
+    void top(TopOfBook into);
 
     // ==================== Book version (market-data chain) ====================
 
@@ -180,9 +157,6 @@ public interface MatchingEngine {
     /** Current book version (writer thread). */
     long getBookVersion();
 
-    /** Book version captured by the last {@link #collectTopLevels} (flush thread). */
-    long getCollectedBookVersion();
-
     /**
      * Writer thread: the cluster time of the book, stamped with its version. It is the engine's clamped log time
      * of the command that set the version, deterministic across replicas exactly as the version is, and
@@ -193,9 +167,6 @@ public interface MatchingEngine {
 
     /** Current book cluster time (writer thread). */
     long getBookTime();
-
-    /** Book cluster time captured by the last {@link #collectTopLevels} together with the version (flush thread). */
-    long getCollectedBookTime();
 
     // ==================== Snapshot ====================
 

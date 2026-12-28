@@ -45,7 +45,7 @@ public class SnapshotStateHashTest {
 
     private static List<Entry> log(final int orders) {
         final List<Entry> out = new ArrayList<>();
-        out.add(new Entry(engineConfig(1, 2, com.match.application.engine.BehaviourTwoHarness.G, 14, 50_000), 64L,
+        out.add(new Entry(engineConfig(1, 2, com.match.application.engine.BehaviourTwoHarness.G, 15, 50_000), 64L,
                 1_000L));
         long p = 192;
         for (int i = 0; i < orders; i++) {
@@ -216,7 +216,6 @@ public class SnapshotStateHashTest {
         }
         final AppClusteredService s = new AppClusteredService();
         s.failFast = () -> { throw new AssertionError("failFast"); };
-        s.restoreRepublish = false;
         assertEquals("never snapshotted before the restore", NodeMetrics.NEVER, s.snapshotState().logPosition());
         assertFalse(s.snapshotState().hashKnown());
         s.restoreSnapshot(new OneShot(image), NoOpIdleStrategy.INSTANCE, 123_456L,
@@ -235,7 +234,6 @@ public class SnapshotStateHashTest {
         final AppClusteredService s = new AppClusteredService();
         final int[] stops = {0};
         s.failFast = () -> stops[0]++;
-        s.restoreRepublish = false;
         assertThrows(IllegalStateException.class,
                 () -> s.restoreSnapshot(new OneShot(corrupt), NoOpIdleStrategy.INSTANCE, 123_456L,
                 java.util.concurrent.TimeUnit.MICROSECONDS));

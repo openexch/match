@@ -124,7 +124,7 @@ public class SnapshotLayoutRegistryTest {
     /** The behaviour-2 log: resting legs on both sides, a partial fill, a cancel, released ids and ranges. */
     private static Run behaviourTwo() {
         final Run r = DurableLedgerV2Test.fresh(CAPACITY);
-        r.engine().onLeadershipTerm(TERM_POSITION, com.openexchange.cluster.MemberCompat.of(7, 0));
+        r.engine().onLeadershipTerm(TERM_POSITION, com.openexchange.cluster.MemberCompat.of(8, 0));
         appliedOrderId(r.send(create(11, 0, 100, BID, 59_000, 1)));
         final long leg12 = appliedOrderId(r.send(create(12, 0, 100, BID, 59_001, 1)));
         appliedOrderId(r.send(cancel(12, 1, 100, leg12)));

@@ -36,6 +36,14 @@ public class FokDivergenceFenceTest {
             this.d = d;
         }
 
+        public void publishFullerSide() {
+            d.publishFullerSide();
+        }
+
+        public int fullerSideOrders() {
+            return d.fullerSideOrders();
+        }
+
         public boolean canFillCompletely(boolean isBuy, long price, long quantity) {
             return true;
         }
@@ -83,25 +91,11 @@ public class FokDivergenceFenceTest {
         public boolean isBidEmpty() { return d.isBidEmpty(); }
         public long getBidVersion() { return d.getBidVersion(); }
         public long getAskVersion() { return d.getAskVersion(); }
-        public void publishTopOfBook() { d.publishTopOfBook(); }
-        public void collectTopLevels(int maxLevels) { d.collectTopLevels(maxLevels); }
-        public int getTopBidCount() { return d.getTopBidCount(); }
-        public int getTopAskCount() { return d.getTopAskCount(); }
-        public long[] getTopBidPrices() { return d.getTopBidPrices(); }
-        public long[] getTopBidQuantities() { return d.getTopBidQuantities(); }
-        public int[] getTopBidOrderCounts() { return d.getTopBidOrderCounts(); }
-        public long[] getTopAskPrices() { return d.getTopAskPrices(); }
-        public long[] getTopAskQuantities() { return d.getTopAskQuantities(); }
-        public int[] getTopAskOrderCounts() { return d.getTopAskOrderCounts(); }
-        public long getCollectedBidVersion() { return d.getCollectedBidVersion(); }
-        public long getCollectedAskVersion() { return d.getCollectedAskVersion(); }
-        public long getCollectedVersion() { return d.getCollectedVersion(); }
+        public void top(com.match.application.orderbook.TopOfBook into) { d.top(into); }
         public void setBookVersion(long version) { d.setBookVersion(version); }
         public long getBookVersion() { return d.getBookVersion(); }
-        public long getCollectedBookVersion() { return d.getCollectedBookVersion(); }
         public void setBookTime(long clusterTime) { d.setBookTime(clusterTime); }
         public long getBookTime() { return d.getBookTime(); }
-        public long getCollectedBookTime() { return d.getCollectedBookTime(); }
         public long[] getBidOrders() { return d.getBidOrders(); }
         public long[] getAskOrders() { return d.getAskOrders(); }
         public int restoreFromSnapshot(long[] bidOrders, long[] askOrders) { return d.restoreFromSnapshot(bidOrders, askOrders); }
@@ -154,7 +148,7 @@ public class FokDivergenceFenceTest {
 
     @Test
     public void divergedFokHaltsBeforeAnyRecord() {
-        try (Run r = freshWith(TifFrames.config(false, 100, 0))) {
+        try (Run r = freshWith(TifFrames.config(100))) {
             final var engine = r.engine();
             final DivergingEngine doubleEngine = new DivergingEngine(new ArrayMatchingEngine(
                     FixedPoint.fromDouble(50_000.0), FixedPoint.fromDouble(150_000.0), FixedPoint.fromDouble(1.0), 4_096, 100));

@@ -9,7 +9,7 @@ import java.util.List;
 
 /**
  * Synchronous {@link MatchEventSink} that records every engine event inline on the calling
- * thread — no Disruptor, no threads, no sleeps. This is what makes "same input → same output"
+ * thread — no threads, no sleeps. This is what makes "same input → same output"
  * exactly assertable: the engine calls these methods within {@code acceptOrder}, so the captured
  * list is the complete, globally-ordered output stream the moment {@code acceptOrder} returns.
  *

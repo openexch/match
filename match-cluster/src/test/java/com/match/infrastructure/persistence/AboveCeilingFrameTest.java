@@ -28,16 +28,16 @@ public class AboveCeilingFrameTest {
 
     private static Replica freshAtTwo() {
         final Replica r = new Replica();
-        r.apply(new Entry(engineConfig(1, 2, G, 14, 50_000), 64L, 1_000L));
+        r.apply(new Entry(engineConfig(1, 2, G, 15, 50_000), 64L, 1_000L));
         return r;
     }
 
     @Test
     public void templateNineAboveCeilingIsJournaledInvalidOnEveryReplica() {
-        final byte[] v15 = withHeaderVersion(durable(7, 0, 100, 9001, 0, 0, 59_000, 1, 2, 0), 15);
+        final byte[] v16 = withHeaderVersion(durable(7, 0, 100, 9001, 0, 0, 59_000, 1, 2, 0), 16);
         try (Replica a = freshAtTwo(); Replica b = freshAtTwo()) {
-            final List<byte[]> fa = a.apply(new Entry(v15, POS, TS));
-            final List<byte[]> fb = b.apply(new Entry(v15, POS, TS));
+            final List<byte[]> fa = a.apply(new Entry(v16, POS, TS));
+            final List<byte[]> fb = b.apply(new Entry(v16, POS, TS));
             assertEquals("one record", 1, fa.size());
             assertArrayEquals("byte-equal on both replicas", fa.get(0), fb.get(0));
 
@@ -79,7 +79,7 @@ public class AboveCeilingFrameTest {
                 assertEquals(0, r.h.failFast.get());
             }
 
-            // The next v14 frame applies.
+            // The next v15 frame applies.
             final List<byte[]> next = a.apply(new Entry(durableCreate(8, 100, 9002, 0, 59_000, 1), POS + 128, TS + 1));
             assertEquals(DurableCommandOutcome.APPLIED, BehaviourTwoHarness.record3(next.get(0)).result());
             assertEquals(1, a.h.engine.ledgerV2().size());
@@ -94,7 +94,7 @@ public class AboveCeilingFrameTest {
      */
     @Test
     public void aboveCeilingTheRootIsAMinimumNotTheExactBlock() {
-        final byte[] exact = withHeaderVersion(durable(7, 0, 100, 9001, 0, 0, 59_000, 1, 2, 0), 15);
+        final byte[] exact = withHeaderVersion(durable(7, 0, 100, 9001, 0, 0, 59_000, 1, 2, 0), 16);
         final int header = com.match.infrastructure.generated.MessageHeaderDecoder.ENCODED_LENGTH;
         final int root = Short.toUnsignedInt(java.nio.ByteBuffer.wrap(exact)
                 .order(java.nio.ByteOrder.LITTLE_ENDIAN).getShort(0));
@@ -130,8 +130,8 @@ public class AboveCeilingFrameTest {
     @Test
     public void otherTemplatesAboveCeilingAreCountedDrops() {
         try (Replica r = freshAtTwo()) {
-            r.apply(new Entry(withHeaderVersion(retiredTemplate(2), 15), POS, TS));
-            r.apply(new Entry(withHeaderVersion(engineConfig(2, 2, G, 14, 50_000), 15), POS + 128, TS));
+            r.apply(new Entry(withHeaderVersion(retiredTemplate(2), 16), POS, TS));
+            r.apply(new Entry(withHeaderVersion(engineConfig(2, 2, G, 15, 50_000), 16), POS + 128, TS));
             assertEquals(2, r.demuxer.aboveCeilingDropCount());
             assertEquals(0, r.demuxer.schemaRejectCount());
             assertEquals("the above-ceiling EngineConfig never reached the table", 1L,
@@ -140,9 +140,9 @@ public class AboveCeilingFrameTest {
             assertTrue("no journal", r.h.drain().isEmpty());
 
             // Invalid intent above the ceiling -> decode reject, no journal (the UPDATE-only rule included).
-            r.apply(new Entry(withHeaderVersion(durable(9, 0, 100, 9001, 0, 0, 59_000, 1, 0, 5), 15), POS + 256, TS));
+            r.apply(new Entry(withHeaderVersion(durable(9, 0, 100, 9001, 0, 0, 59_000, 1, 0, 5), 16), POS + 256, TS));
             assertEquals("UPDATE-only field above the ceiling", 1, r.demuxer.decodeRejectCount());
-            r.apply(new Entry(withHeaderVersion(durable(10, 0, 100, 9001, 0, 0, 59_000, 1, 3, 0), 15), POS + 384, TS));
+            r.apply(new Entry(withHeaderVersion(durable(10, 0, 100, 9001, 0, 0, 59_000, 1, 3, 0), 16), POS + 384, TS));
             assertEquals("tif 3 above the ceiling", 2, r.demuxer.decodeRejectCount());
             assertEquals(0, r.demuxer.aboveCeilingInvalidCount());
             assertTrue(r.h.drain().isEmpty());
@@ -152,41 +152,41 @@ public class AboveCeilingFrameTest {
     }
 
     /**
-     * A later jar (supported version 15) at recorded ceiling 14 journals a v15
-     * template 9 as INVALID, byte-equal to a v14 member at the same position. The rule reads the
+     * A later jar (supported version 16) at recorded ceiling 15 journals a v16
+     * template 9 as INVALID, byte-equal to a v15 member at the same position. The rule reads the
      * header and the recorded ceiling, never the jar's own version.
      */
     @Test
     public void aLaterJarAtTheRecordedCeilingJournalsInvalidLikeTheOthers() {
-        final byte[] v15 = withHeaderVersion(durable(7, 0, 100, 9001, 0, 0, 59_000, 1, 0, 0), 15);
-        try (Replica v14Jar = freshAtTwo();
-             Replica v15Jar = new Replica(com.match.application.engine.Engine.deferredUntilConfig(), 15)) {
-            v15Jar.apply(new Entry(engineConfig(1, 2, G, 14, 50_000), 64L, 1_000L));
-            final List<byte[]> f14 = v14Jar.apply(new Entry(v15, POS, TS));
-            final List<byte[]> f15 = v15Jar.apply(new Entry(v15, POS, TS));
-            assertEquals(1, f15.size());
-            assertEquals(DurableCommandOutcome.INVALID, BehaviourTwoHarness.record3(f15.get(0)).result());
-            assertArrayEquals("same record on both jars", f14.get(0), f15.get(0));
-            assertEquals(1, v15Jar.demuxer.aboveCeilingInvalidCount());
-            assertEquals(0, v15Jar.h.engine.ledgerV2().size());
-            assertEquals(0, v15Jar.h.failFast.get());
+        final byte[] v16 = withHeaderVersion(durable(7, 0, 100, 9001, 0, 0, 59_000, 1, 0, 0), 16);
+        try (Replica v15Jar = freshAtTwo();
+             Replica v16Jar = new Replica(com.match.application.engine.Engine.deferredUntilConfig(), 16)) {
+            v16Jar.apply(new Entry(engineConfig(1, 2, G, 15, 50_000), 64L, 1_000L));
+            final List<byte[]> f15 = v15Jar.apply(new Entry(v16, POS, TS));
+            final List<byte[]> f16 = v16Jar.apply(new Entry(v16, POS, TS));
+            assertEquals(1, f16.size());
+            assertEquals(DurableCommandOutcome.INVALID, BehaviourTwoHarness.record3(f16.get(0)).result());
+            assertArrayEquals("same record on both jars", f15.get(0), f16.get(0));
+            assertEquals(1, v16Jar.demuxer.aboveCeilingInvalidCount());
+            assertEquals(0, v16Jar.h.engine.ledgerV2().size());
+            assertEquals(0, v16Jar.h.failFast.get());
 
             // Other templates above the ceiling: the same counted drop on the later jar.
-            v15Jar.apply(new Entry(withHeaderVersion(retiredTemplate(2), 15), POS + 128, TS));
-            assertEquals(1, v15Jar.demuxer.aboveCeilingDropCount());
-            assertEquals(0, v15Jar.demuxer.schemaRejectCount());
+            v16Jar.apply(new Entry(withHeaderVersion(retiredTemplate(2), 16), POS + 128, TS));
+            assertEquals(1, v16Jar.demuxer.aboveCeilingDropCount());
+            assertEquals(0, v16Jar.demuxer.schemaRejectCount());
         }
-        // Control: with ceiling 15 recorded the later jar applies the v15 frame (the seam is
-        // not a drop of everything above 14). The genesis records 14 (this build refuses a genesis above the
-        // ceiling its state machine decodes); the BUMP to 15 after it is replicated.
-        try (Replica v15Jar = new Replica(com.match.application.engine.NextBuild.inTermOf(com.match.application.engine.NextBuild.engine(), 32L,
-                com.match.application.engine.NextBuild.LEVEL), 15)) {
-            v15Jar.apply(new Entry(engineConfig(1, 2, G, 14, 50_000), 64L, 1_000L));
-            v15Jar.apply(new Entry(engineConfig(2, 2, G, 15, 50_000), 96L, 1_000L));
-            assertEquals(15L, v15Jar.h.engine.getEngineConfig().maxWireVersion);
-            final List<byte[]> f = v15Jar.apply(new Entry(v15, POS, TS));
+        // Control: with ceiling 16 recorded the later jar applies the v16 frame (the seam is
+        // not a drop of everything above 15). The genesis records 15 (this build refuses a genesis above the
+        // ceiling its state machine decodes); the BUMP to 16 after it is replicated.
+        try (Replica v16Jar = new Replica(com.match.application.engine.NextBuild.inTermOf(com.match.application.engine.NextBuild.engine(), 32L,
+                com.match.application.engine.NextBuild.LEVEL), 16)) {
+            v16Jar.apply(new Entry(engineConfig(1, 2, G, 15, 50_000), 64L, 1_000L));
+            v16Jar.apply(new Entry(engineConfig(2, 2, G, 16, 50_000), 96L, 1_000L));
+            assertEquals(16L, v16Jar.h.engine.getEngineConfig().maxWireVersion);
+            final List<byte[]> f = v16Jar.apply(new Entry(v16, POS, TS));
             assertEquals(DurableCommandOutcome.APPLIED, BehaviourTwoHarness.record3(f.get(0)).result());
-            assertEquals(1, v15Jar.h.engine.ledgerV2().size());
+            assertEquals(1, v16Jar.h.engine.ledgerV2().size());
         }
     }
 
@@ -198,7 +198,7 @@ public class AboveCeilingFrameTest {
                 new Replica(NextBuild.inTermOf(NextBuild.engine(), 32L, level), NextBuild.ORDER_WIRE));
     }
 
-    /** Header 15 is in the next build's range and above this one's: both drop it, and the same genesis at 14 goes. */
+    /** Header 16 is in the next build's range and above this one's: both drop it, and the same genesis at 15 goes. */
     @Test
     public void aGenesisAboveTheLowestWireIsDroppedByBothBuilds() {
         for (int level = 0; level <= NextBuild.LEVEL; level++) {
@@ -209,7 +209,7 @@ public class AboveCeilingFrameTest {
                     r.h.engine.advanceLogTime(TS); // the time of an entry counts on every member, dropped or not
                     final byte[] before = r.snapshot();
                     assertEquals(at, 0, r.apply(new Entry(
-                            withHeaderVersion(engineConfig(1, 2, G, 14, 50_000), 15), POS, TS)).size());
+                            withHeaderVersion(engineConfig(1, 2, G, 15, 50_000), 16), POS, TS)).size());
                     assertTrue(at + ": never reached the table", r.h.decisions.isEmpty());
                     assertTrue(at, r.h.engine.isVirgin());
                     assertArrayEquals(at + ": no state changed", before, r.snapshot());
@@ -218,7 +218,7 @@ public class AboveCeilingFrameTest {
                     assertEquals(at, 0, r.h.failFast.get());
 
                     assertEquals(at + ": record 5", 1,
-                            r.apply(new Entry(engineConfig(1, 2, G, 14, 50_000), POS + 128, TS)).size());
+                            r.apply(new Entry(engineConfig(1, 2, G, 15, 50_000), POS + 128, TS)).size());
                     assertEquals(at, List.of(EngineConfigStateMachine.Decision.FRESH), r.h.decisions);
                     after.add(r.snapshot());
                 }
@@ -236,7 +236,7 @@ public class AboveCeilingFrameTest {
                     final String at = "level " + level + ", " + r.h.engine.behaviors();
                     final List<Long> asked = new ArrayList<>();
                     r.demuxer.setJournalHeadRequestHandler((session, term, timeUs) -> asked.add(term));
-                    r.apply(new Entry(withHeaderVersion(JournalHeadRequestTest.headRequest(3, 5), 15), POS, TS));
+                    r.apply(new Entry(withHeaderVersion(JournalHeadRequestTest.headRequest(3, 5), 16), POS, TS));
                     assertTrue(at, asked.isEmpty());
                     assertEquals(at, 1, r.demuxer.aboveCeilingDropCount());
                     assertEquals(at, 0, r.demuxer.schemaRejectCount());
@@ -247,13 +247,13 @@ public class AboveCeilingFrameTest {
         }
     }
 
-    /** An order above the lowest wire has no epoch to be journaled under: the same drop as an order at 14. */
+    /** An order above the lowest wire has no epoch to be journaled under: the same drop as an order at 15. */
     @Test
     public void anOrderAboveTheLowestWireIsThePreGenesisDropOnBothBuilds() {
         for (final Replica r : bothBuilds(NextBuild.LEVEL)) {
             try (r) {
                 final byte[] order = durableCreate(7, 100, 9001, 0, 59_000, 1);
-                assertEquals(0, r.apply(new Entry(withHeaderVersion(order, 15), POS, TS)).size());
+                assertEquals(0, r.apply(new Entry(withHeaderVersion(order, 16), POS, TS)).size());
                 assertEquals(0, r.apply(new Entry(order, POS + 128, TS)).size());
                 assertEquals("both the same drop", 2, r.demuxer.preConfigOrderRejectCount());
                 assertEquals(0, r.demuxer.schemaRejectCount());

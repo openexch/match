@@ -4,12 +4,12 @@ package com.match.infrastructure.journal;
 import com.match.application.engine.MeIdentity;
 import com.match.application.engine.RecordedVersions;
 import com.match.domain.commands.DurableOutcomeView;
-import com.match.infrastructure.Logger;
 import com.match.infrastructure.mejournal.generated.BooleanType;
 import com.match.infrastructure.mejournal.generated.CommandOutcomeEncoder;
 import com.match.infrastructure.mejournal.generated.CommandReleaseEncoder;
 import com.match.infrastructure.mejournal.generated.ConfigDecision;
 import com.match.infrastructure.mejournal.generated.EngineConfigEncoder;
+import com.match.infrastructure.mejournal.generated.MarketAddedEncoder;
 import com.match.infrastructure.mejournal.generated.MessageHeaderEncoder;
 import com.match.infrastructure.mejournal.generated.ReleaseResult;
 import com.match.infrastructure.mejournal.generated.ReleaseScope;
@@ -30,11 +30,12 @@ import java.nio.ByteBuffer;
  * The journal is a money-loss surface: consumers (the core settlement bridge)
  * release residual holds off it, and a missing entry is an unrecoverable lost settlement.
  * It is therefore LOSSLESS BY CONSTRUCTION: {@code append*} runs on the deterministic
- * cluster service thread on EVERY replica, before any of the sheddable egress machinery
- * (Disruptor ring, MarketPublisher buffers, omsEgressQueue), and BLOCKS (spins, loudly)
+ * cluster service thread on EVERY replica, before the market data, which may skip
+ * states, and BLOCKS (waits, loudly)
  * if this ring is full rather than shedding. A full ring means the local journal archive
  * has stalled; blocking degrades this node to a lagging replica while the other replicas'
- * journals continue — the correct trade for money integrity.
+ * journals continue — the correct trade for money integrity. A writer that takes nothing from the
+ * full ring any more ends the member ({@link JournalWait}): a blocked leader would keep leading.
  *
  * Wire: ME journal schemaId 4 ({@code me-journal-schema.xml}); the version in every header is the one of the
  * recorded behaviour ({@link RecordedVersions#meJournal()}), whatever build this is.
@@ -52,14 +53,13 @@ import java.nio.ByteBuffer;
  */
 public final class SettlementJournal {
 
-    private static final Logger log = Logger.getLogger(SettlementJournal.class);
-
     /** Ring message type ids (journal-internal; the SBE header inside the payload is authoritative). */
     public static final int MSG_TYPE_TRADE = 1;
     public static final int MSG_TYPE_TERMINAL = 2;
     public static final int MSG_TYPE_OUTCOME = 3;
     public static final int MSG_TYPE_RELEASE = 4;
     public static final int MSG_TYPE_CONFIG = 5;
+    public static final int MSG_TYPE_MARKET = 6;
 
     /** Entry cap of a {@code CommandRelease} group. */
     public static final int MAX_RELEASE_ENTRIES = 48;
@@ -78,10 +78,17 @@ public final class SettlementJournal {
     private MeIdentity identity = new MeIdentity();
     private RecordedVersions versions = new RecordedVersions(identity);
 
-    /** Spin count between escalating "journal stalled" logs while blocked on a full ring. */
-    private static final long SPINS_PER_STALL_LOG = 50_000_000L;
+    /** The first record the service will append, and the genesis it knows then (0: none yet). */
+    record Start(long journalSeq, long genesisId) {
+    }
+
+    private volatile Start start;
+
+    /** Between two "journal stalled" lines while blocked on a full ring. */
+    private static final long STALL_LOG_MS = 1_000;
 
     private final OneToOneRingBuffer ringBuffer;
+    private final JournalWait writerWait;
 
     // Scratch encode buffer: max message = MAX_FRAME_LENGTH (1112 B) < 2048.
     private final UnsafeBuffer scratch = new UnsafeBuffer(ByteBuffer.allocateDirect(2048));
@@ -91,6 +98,7 @@ public final class SettlementJournal {
     private final CommandOutcomeEncoder outcomeEncoder = new CommandOutcomeEncoder();
     private final CommandReleaseEncoder releaseEncoder = new CommandReleaseEncoder();
     private final EngineConfigEncoder configEncoder = new EngineConfigEncoder();
+    private final MarketAddedEncoder marketEncoder = new MarketAddedEncoder();
 
     private volatile long appendedTrades;
     private volatile long appendedTerminals;
@@ -98,9 +106,47 @@ public final class SettlementJournal {
     private volatile long backpressureEvents;
 
     public SettlementJournal(final int ringCapacityBytes) {
+        this(ringCapacityBytes, JournalWait.STUCK_LIMIT_MS);
+    }
+
+    /** A journal with a stuck limit of its own (tests). */
+    SettlementJournal(final int ringCapacityBytes, final long stuckLimitMs) {
         final ByteBuffer byteBuffer =
                 ByteBuffer.allocateDirect(ringCapacityBytes + RingBufferDescriptor.TRAILER_LENGTH);
         this.ringBuffer = new OneToOneRingBuffer(new UnsafeBuffer(byteBuffer));
+        this.writerWait = new JournalWait("SETTLEMENT JOURNAL", ringBuffer, stuckLimitMs, STALL_LOG_MS);
+    }
+
+    /**
+     * What ends this member when the writer takes nothing from a full ring for {@link JournalWait#STUCK_LIMIT_MS},
+     * given the reason. Set before the service starts.
+     */
+    public void onStuck(final java.util.function.Consumer<String> exit) {
+        writerWait.onStuck(exit);
+    }
+
+    /**
+     * At a snapshot, service thread: returns once the archive has recorded every record appended so far, with the
+     * nanoseconds it took; {@code journalSeq} is the last of them. A writer without progress for
+     * {@link JournalWait#STUCK_LIMIT_MS} ends the member instead and this throws.
+     */
+    public long awaitRecorded(final long journalSeq) {
+        return writerWait.awaitRecorded(journalSeq);
+    }
+
+    /** The writer's side of the waits. */
+    JournalWait writerWait() {
+        return writerWait;
+    }
+
+    /** The series of {@code /metrics} that says how long records have waited for the archive. Any thread. */
+    public String recordingMetrics() {
+        return writerWait.metrics("match_settlement_journal_recording_stalled_seconds");
+    }
+
+    /** Ends a wait for the writer on the service thread (it leaves with an {@code AgentTerminationException}). */
+    public void close() {
+        writerWait.close();
     }
 
     /**
@@ -110,6 +156,24 @@ public final class SettlementJournal {
     public void bindIdentity(final RecordedVersions engineVersions) {
         this.versions = java.util.Objects.requireNonNull(engineVersions, "engineVersions");
         this.identity = engineVersions.identity();
+    }
+
+    /**
+     * What the state this member starts from says: the number of the first record it will append (1 without a
+     * snapshot) and its genesis (0: none yet). Service thread, once, after the snapshot is loaded and before the first
+     * append. The writer opens no recording before, because a recording's name says where it starts.
+     */
+    public void startsAt(final long firstJournalSeq, final long genesisId) {
+        if (start != null || firstJournalSeq < 1 || genesisId < 0 || genesisId == 0 && firstJournalSeq != 1) {
+            throw new IllegalStateException("journal start " + firstJournalSeq + " of genesis " + genesisId
+                    + (start == null ? " is out of range" : " after " + start));
+        }
+        start = new Start(firstJournalSeq, genesisId);
+    }
+
+    /** Null until {@link #startsAt}. */
+    Start start() {
+        return start;
     }
 
     /** The ring the {@link JournalWriterAgent} drains. */
@@ -219,6 +283,24 @@ public final class SettlementJournal {
                 MessageHeaderEncoder.ENCODED_LENGTH + configEncoder.encodedLength(), configVersion);
     }
 
+    /** Record 6 ({@code MarketAdded}): a market whose book now exists; {@code configVersion} is the one it recorded. */
+    public void appendMarketAdded(final long journalSeq, final long egressSeq, final long configVersion,
+                                  final int marketId, final String symbol, final long minPrice,
+                                  final long maxPrice, final long tickSize) {
+        marketEncoder.wrapAndApplyHeader(scratch, 0, headerEncoder)
+                .journalSeq(journalSeq)
+                .meEpoch(identity.meEpoch())
+                .egressSeq(egressSeq)
+                .configVersion(configVersion)
+                .marketId(marketId)
+                .symbol(symbol)
+                .minPrice(minPrice)
+                .maxPrice(maxPrice)
+                .tickSize(tickSize);
+        blockingWrite(MSG_TYPE_MARKET,
+                MessageHeaderEncoder.ENCODED_LENGTH + marketEncoder.encodedLength(), marketId);
+    }
+
     private static ReleaseScope releaseScope(final int raw) {
         switch (raw) {
             case 0: return ReleaseScope.UP_TO;
@@ -318,9 +400,8 @@ public final class SettlementJournal {
     }
 
     /**
-     * Stamp the frame's journal version and write it to the ring; on a full ring, spin until space frees (block, never shed).
-     * Escalates with an ERROR log periodically so a stalled journal archive is impossible
-     * to miss, mirroring the existing RING BUFFER FULL idiom in MatchEventPublisher.
+     * Stamp the frame's journal version and write it to the ring; on a full ring, wait until space frees (block,
+     * never shed).
      */
     private void blockingWrite(final int msgTypeId, final int length, final long entryId) {
         headerEncoder.version(versions.meJournal()); // still wrapped on this frame's header
@@ -328,16 +409,7 @@ public final class SettlementJournal {
             return;
         }
         backpressureEvents = backpressureEvents + 1;
-        long spins = 0;
-        while (!ringBuffer.write(msgTypeId, scratch, 0, length)) {
-            spins++;
-            if (spins % SPINS_PER_STALL_LOG == 0) {
-                log.error("SETTLEMENT JOURNAL STALLED: ring full for " + spins
-                        + " spins (msgType=" + msgTypeId + ", id=" + entryId
-                        + ") — journal archive not draining; this replica is now lagging");
-            }
-            Thread.onSpinWait();
-        }
+        writerWait.write(msgTypeId, scratch, length, entryId);
     }
 
     public long appendedTrades() {

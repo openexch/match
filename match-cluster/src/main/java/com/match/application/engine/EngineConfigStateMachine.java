@@ -57,6 +57,18 @@ import com.match.infrastructure.Logger;
  *   <li>otherwise: BUMP (R.cv and R.maxWireVersion raised, next journalSeq, record 5 BUMP).</li>
  * </ol>
  *
+ * <p><b>AddMarket</b> ({@link #onAddMarket}) appends one market to the recorded config. First match wins:</p>
+ * <ol>
+ *   <li>no config recorded, or another genesisId: REJECTED.</li>
+ *   <li>the market is recorded with the same row: DUPLICATE, nothing journaled.</li>
+ *   <li>expectedConfigVersion is not the recorded configVersion: STALE.</li>
+ *   <li>{@link EngineConfigState#listingRefusal} names a reason: REJECTED.</li>
+ *   <li>otherwise ACCEPTED: the book is built, then the row and configVersion + 1 are recorded, the next journalSeq is
+ *       consumed, the market's publisher starts and record 6 is appended.</li>
+ * </ol>
+ * <p>A member that cannot build the book or start the publisher stops; it never answers differently. AddMarket has no
+ * term judgement: it is part of the lowest order schema of this member generation, so every member knows it.</p>
+ *
  * <p>Record 5 is appended through the injected {@link DecisionJournal}. A member that stops writes none. At the
  * genesis and after a restore the node-local check runs first (a recorded behaviour or ceiling the jar does not
  * carry, or a ceiling below the behaviour's order wire), so no core can bind an epoch whose producer could not run
@@ -85,6 +97,37 @@ public final class EngineConfigStateMachine {
         void journalEngineConfig(long egressSeq, long journalSeq, EngineConfigState recorded, int decision);
     }
 
+    /** What this node does after a market was added. Never replicated state. */
+    public interface MarketAddedOutput {
+        /**
+         * The market has a book: start its publisher, {@code prepared}'s when that is not null. A failure stops the
+         * node, it is never thrown.
+         */
+        void startPublisher(EngineConfigState.MarketDef market, PreparedMarket prepared);
+
+        /** ME journal record 6; {@code configVersion} is the one the listing recorded. */
+        void journalMarketAdded(long egressSeq, long journalSeq, long configVersion,
+                                EngineConfigState.MarketDef market);
+    }
+
+    /**
+     * Builds the memory of a market ahead of its listing, on a thread of its own. Node-local: what it holds, or that it
+     * holds nothing, decides who allocates a book and never what the engine answers or records.
+     */
+    public interface Preparer {
+        /** Build for {@code market} as the next one of {@code recorded}, in place of anything prepared before. */
+        void prepare(EngineConfigState recorded, EngineConfigState.MarketDef market);
+
+        /**
+         * What was prepared for exactly this row and config, waiting for a build that is under way; null when there is
+         * nothing or it failed. It belongs to the caller from here on.
+         */
+        PreparedMarket take(EngineConfigState recorded, EngineConfigState.MarketDef market);
+    }
+
+    /** The answer to one AddMarket command: closed, NOT replicated. */
+    public enum Listing { ACCEPTED, DUPLICATE, STALE, REJECTED }
+
     /** The returned decision: closed, NOT replicated. */
     public enum Decision {
         FRESH, DUPLICATE, STALE, BUMP, SWITCH,
@@ -105,6 +148,8 @@ public final class EngineConfigStateMachine {
     private final Runnable failFast;
     private final EnginesCreatedListener enginesCreatedListener;
     private final DecisionJournal decisionJournal;
+    private final MarketAddedOutput marketAddedOutput; // null: a node without outputs (the offline verifier)
+    private Preparer preparer; // null: every listing builds its own book
 
     // Plain longs: written on the cluster service thread only, scraped via NodeMetrics.acquire().
     private long acceptedCount;
@@ -114,6 +159,10 @@ public final class EngineConfigStateMachine {
     private long bumpCount;
     private long switchCount;
     private long nonVirginGenesisCount;
+    private long listingAcceptedCount;
+    private long listingDuplicateCount;
+    private long listingStaleCount;
+    private long listingRejectCount;
 
     public EngineConfigStateMachine(Engine engine, Runnable failFast,
                                     EnginesCreatedListener enginesCreatedListener) {
@@ -123,6 +172,13 @@ public final class EngineConfigStateMachine {
     public EngineConfigStateMachine(Engine engine, Runnable failFast,
                                     EnginesCreatedListener enginesCreatedListener,
                                     DecisionJournal decisionJournal) {
+        this(engine, failFast, enginesCreatedListener, decisionJournal, null);
+    }
+
+    public EngineConfigStateMachine(Engine engine, Runnable failFast,
+                                    EnginesCreatedListener enginesCreatedListener,
+                                    DecisionJournal decisionJournal, MarketAddedOutput marketAddedOutput) {
+        this.marketAddedOutput = marketAddedOutput;
         this.engine = engine;
         this.failFast = failFast;
         this.enginesCreatedListener = enginesCreatedListener;
@@ -235,6 +291,119 @@ public final class EngineConfigStateMachine {
             return stop(recorded, incoming);
         }
         return raise(recorded, incoming, switches);
+    }
+
+    /** Service thread, before the first command. */
+    public void setPreparer(Preparer preparer) {
+        this.preparer = preparer;
+    }
+
+    /** What the AddMarket table answers for a row, and why. */
+    private record Judgement(Listing answer, String why) { }
+
+    /** Rows 1 to 5 of the AddMarket table, without any effect. */
+    private Judgement judgeListing(long genesisId, long expectedConfigVersion, EngineConfigState.MarketDef market) {
+        final EngineConfigState recorded = engine.getEngineConfig();
+        if (recorded == null) {
+            return new Judgement(Listing.REJECTED, "no EngineConfig is recorded");
+        }
+        if (genesisId != recorded.genesisId) {
+            return new Judgement(Listing.REJECTED, "genesisId " + genesisId + " differs from the recorded "
+                    + recorded.genesisId);
+        }
+        final EngineConfigState.MarketDef same = recorded.market(market.marketId);
+        if (same != null && same.sameAs(market)) {
+            return new Judgement(Listing.DUPLICATE, "recorded already");
+        }
+        if (expectedConfigVersion != recorded.configVersion) {
+            return new Judgement(Listing.STALE, "expectedConfigVersion=" + expectedConfigVersion + ", recorded "
+                    + recorded.configVersion);
+        }
+        final String refusal = recorded.listingRefusal(market);
+        return refusal != null ? new Judgement(Listing.REJECTED, refusal) : new Judgement(Listing.ACCEPTED, null);
+    }
+
+    /**
+     * Apply one logged PrepareMarket command: a row the AddMarket table would accept now goes to this node's
+     * {@link Preparer}. Nothing replicated changes, whatever the answer is, and nothing is journaled.
+     */
+    public Listing onPrepareMarket(long genesisId, long expectedConfigVersion, EngineConfigState.MarketDef market) {
+        final Judgement judged = judgeListing(genesisId, expectedConfigVersion, market);
+        if (judged.answer() != Listing.ACCEPTED) {
+            System.out.println("[PREPARE-MARKET] " + judged.answer() + ": " + judged.why() + ": " + market);
+        } else if (preparer != null) {
+            preparer.prepare(engine.getEngineConfig(), market);
+        }
+        return judged.answer();
+    }
+
+    /** Apply one logged AddMarket command: the AddMarket table of the class doc. */
+    public Listing onAddMarket(long genesisId, long expectedConfigVersion, EngineConfigState.MarketDef market) {
+        final Judgement judged = judgeListing(genesisId, expectedConfigVersion, market);
+        switch (judged.answer()) {
+            case DUPLICATE -> {
+                listingDuplicateCount++;
+                System.out.println("[ADD-MARKET] duplicate ignored (" + judged.why() + "): " + market
+                        + "; duplicates=" + listingDuplicateCount);
+                return Listing.DUPLICATE;
+            }
+            case STALE -> {
+                listingStaleCount++;
+                final String msg = "[ADD-MARKET] STALE: " + judged.why() + ": " + market + "; stale="
+                        + listingStaleCount;
+                logger.warn(msg);
+                System.out.println(msg);
+                return Listing.STALE;
+            }
+            case REJECTED -> {
+                return rejectListing(judged.why(), market);
+            }
+            default -> { }
+        }
+        final EngineConfigState recorded = engine.getEngineConfig();
+        final PreparedMarket prepared = preparer == null ? null : preparer.take(recorded, market);
+        // Without a prepared book this allocates one, and throws with the state untouched when it cannot: the node stops.
+        final EngineConfigState next = engine.appendMarket(market, prepared == null ? null : prepared.book());
+        final long journalSeq = engine.meIdentity().allocateJournalSeq();
+        listingAcceptedCount++;
+        final String msg = "[ADD-MARKET] ACCEPTED: " + market + " configVersion " + recorded.configVersion + " -> "
+                + next.configVersion + " journalSeq=" + journalSeq + " accepted=" + listingAcceptedCount
+                + (prepared == null ? "" : " (prepared)");
+        logger.info(msg);
+        System.out.println(msg);
+        if (marketAddedOutput != null) {
+            marketAddedOutput.startPublisher(market, prepared);
+            marketAddedOutput.journalMarketAdded(engine.getCurrentLogPosition(), journalSeq, next.configVersion, market);
+        }
+        return Listing.ACCEPTED;
+    }
+
+    private Listing rejectListing(String reason, EngineConfigState.MarketDef market) {
+        listingRejectCount++;
+        final String msg = "[ADD-MARKET] REJECTED: " + reason + ": " + market + "; rejects=" + listingRejectCount;
+        logger.error(msg);
+        System.err.println(msg);
+        return Listing.REJECTED;
+    }
+
+    /** Scrapeable (match_add_market_accepted_total). */
+    public long listingAcceptedCount() {
+        return listingAcceptedCount;
+    }
+
+    /** Scrapeable (match_add_market_duplicates_total). */
+    public long listingDuplicateCount() {
+        return listingDuplicateCount;
+    }
+
+    /** Scrapeable (match_add_market_stale_total). */
+    public long listingStaleCount() {
+        return listingStaleCount;
+    }
+
+    /** Scrapeable (match_add_market_rejects_total). */
+    public long listingRejectCount() {
+        return listingRejectCount;
     }
 
     // Before the first term event the level counts as 0.
@@ -394,45 +563,6 @@ public final class EngineConfigStateMachine {
         return false;
     }
 
-    // ---- #224: effective engine-creation gauges (match_engine_effective_*) ----
-    //
-    // The recorded replicated config, the only source of engine-creation values. Null before the
-    // first EngineConfig (no engines): the numeric gauges publish the -1 sentinel and the hash
-    // publishes 0 until then.
-    private EngineConfigState effectiveConfig() {
-        return engine.getEngineConfig();
-    }
-
-    /** Scrapeable (match_engine_effective_book_capacity): effective per-book capacity; -1 pre-config. */
-    public long effectiveBookCapacity() {
-        final EngineConfigState c = effectiveConfig();
-        return c == null ? -1L : c.bookCapacity;
-    }
-
-    /** Scrapeable (match_engine_effective_max_matches_per_order): effective per-order match cap; -1 pre-config. */
-    public long effectiveMaxMatchesPerOrder() {
-        final EngineConfigState c = effectiveConfig();
-        return c == null ? -1L : c.maxMatchesPerOrder;
-    }
-
-    /** Scrapeable (match_engine_effective_max_orders_per_level): effective per-level cap (0 for array); -1 pre-config. */
-    public long effectiveMaxOrdersPerLevel() {
-        final EngineConfigState c = effectiveConfig();
-        return c == null ? -1L : c.maxOrdersPerLevel;
-    }
-
-    /** Scrapeable (match_engine_effective_impl): EngineImpl wire value, 0=array 1=direct; -1 pre-config. */
-    public long effectiveImplWire() {
-        final EngineConfigState c = effectiveConfig();
-        return c == null ? -1L : c.implWireValue();
-    }
-
-    /** Scrapeable (match_engine_effective_config_hash, rendered unsigned): canonical hash; 0 pre-config. */
-    public long effectiveConfigHash() {
-        final EngineConfigState c = effectiveConfig();
-        return c == null ? 0L : c.canonicalHash();
-    }
-
     /** Configs accepted: FRESH, BUMP, SWITCH. */
     public long acceptedCount() {
         return acceptedCount;
@@ -453,13 +583,13 @@ public final class EngineConfigStateMachine {
         return switchCount;
     }
 
-    /** Scrapeable (match_engine_behavior_version): recorded behaviour, 0 when none. */
+    /** Recorded behaviour, 0 when none. Service thread only; a scrape reads the published config. */
     public long recordedBehaviorVersion() {
         final EngineConfigState c = engine.getEngineConfig();
         return c == null ? 0L : c.behaviorVersion;
     }
 
-    /** Scrapeable (match_engine_max_wire_version): recorded wire ceiling, 0 when none. */
+    /** Recorded wire ceiling, 0 when none. Service thread only; a scrape reads the published config. */
     public long recordedMaxWireVersion() {
         final EngineConfigState c = engine.getEngineConfig();
         return c == null ? 0L : c.maxWireVersion;

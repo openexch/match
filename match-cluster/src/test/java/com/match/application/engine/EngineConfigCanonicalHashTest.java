@@ -85,7 +85,7 @@ public class EngineConfigCanonicalHashTest {
         final EngineConfigState.MarketDef m7 = md(7, "AAA-USD", 500_000_000L, 1_500_000_000L, 500_000L);
         final EngineConfigState.MarketDef m42 = md(42, "ZZZ-USD", 1_000_000_000L, 2_000_000_000L, 1_000_000L);
 
-        assertNotEquals("impl", base, com.match.application.engine.TestEngines.config(7, EngineConfigState.IMPL_DIRECT,
+        assertNotEquals("impl", base, com.match.application.engine.TestEngines.config(7, "other",
                 4096, 100, 0, new EngineConfigState.MarketDef[]{m42, m7}).canonicalHash());
         assertNotEquals("bookCapacity", base, com.match.application.engine.TestEngines.config(7, EngineConfigState.IMPL_ARRAY,
                 8192, 100, 0, new EngineConfigState.MarketDef[]{m42, m7}).canonicalHash());
@@ -117,7 +117,7 @@ public class EngineConfigCanonicalHashTest {
     @Test
     public void implWireValuesMatchTheSbeEnum() {
         assertEquals(0, baseline(7).implWireValue());
-        assertEquals(1, com.match.application.engine.TestEngines.config(7, EngineConfigState.IMPL_DIRECT, 0, 100, 64,
+        assertEquals("no other value", -1, com.match.application.engine.TestEngines.config(7, "direct", 0, 100, 64,
                 new EngineConfigState.MarketDef[]{
                         md(7, "AAA-USD", 500_000_000L, 1_500_000_000L, 500_000L)}).implWireValue());
     }

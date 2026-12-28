@@ -5,7 +5,6 @@ import com.match.application.engine.BehaviourTwoHarness;
 import com.match.application.engine.Engine;
 import com.match.domain.commands.DurableCommandOutcome;
 import com.match.infrastructure.generated.MessageHeaderEncoder;
-import com.match.infrastructure.generated.RequestOpenOrdersSnapshotEncoder;
 import com.openexchange.cluster.auth.ClusterSessionClass;
 import io.aeron.cluster.service.ClientSession;
 import io.aeron.logbuffer.Header;
@@ -51,13 +50,6 @@ public class MeSessionAuthorityTest {
         run.position += 128;
         run.timestamp++;
         return out;
-    }
-
-    static byte[] openOrdersRequest(final long requestId) {
-        final UnsafeBuffer b = new UnsafeBuffer(new byte[64]);
-        final RequestOpenOrdersSnapshotEncoder e = new RequestOpenOrdersSnapshotEncoder()
-                .wrapAndApplyHeader(b, 0, new MessageHeaderEncoder()).requestId(requestId);
-        return Arrays.copyOf(b.byteArray(), MessageHeaderEncoder.ENCODED_LENGTH + e.encodedLength());
     }
 
     static long nextJournalSeq(final Engine e) {
@@ -107,7 +99,7 @@ public class MeSessionAuthorityTest {
     @Test
     public void aboveCeilingDurableFromNonForwarderJournalsNothing() {
         try (Run r = fresh(1_000)) {
-            final byte[] above = withHeaderVersion(create(621, 0, 100, 0, 59_000, 1), 15);
+            final byte[] above = withHeaderVersion(create(621, 0, 100, 0, 59_000, 1), 16);
             assertTrue("ADMIN above-ceiling template 9: no INVALID record 3", sendAs(r, ADMIN, above).isEmpty());
             assertTrue(sendAs(r, GATEWAY, above).isEmpty());
             assertEquals(0, r.r.demuxer.aboveCeilingInvalidCount());
@@ -121,38 +113,24 @@ public class MeSessionAuthorityTest {
     @Test
     public void engineConfigFromForwarderIsRefusedInEveryState() {
         try (Replica r = new Replica()) {
-            assertTrue(applyAs(r, FORWARDER, new Entry(engineConfig(1, 2, G, 14, 1_000), 64L, 1_000L)).isEmpty());
-            assertTrue(applyAs(r, GATEWAY, new Entry(engineConfig(1, 2, G, 14, 1_000), 128L, 1_001L)).isEmpty());
+            assertTrue(applyAs(r, FORWARDER, new Entry(engineConfig(1, 2, G, 15, 1_000), 64L, 1_000L)).isEmpty());
+            assertTrue(applyAs(r, GATEWAY, new Entry(engineConfig(1, 2, G, 15, 1_000), 128L, 1_001L)).isEmpty());
             assertNull("pre-config: nothing recorded", r.h.engine.getEngineConfig());
             assertEquals(0, r.h.decisions.size());
             assertEquals(2, r.demuxer.unauthorizedRejectCount());
-            applyAs(r, ADMIN, new Entry(engineConfig(1, 2, G, 14, 1_000), 192L, 1_002L));
+            applyAs(r, ADMIN, new Entry(engineConfig(1, 2, G, 15, 1_000), 192L, 1_002L));
             assertEquals(1, r.h.decisions.size());
             assertEquals(1, r.h.engine.getEngineConfig().configVersion);
             assertTrue("behaviour 2: a FORWARDER BUMP is refused",
-                    applyAs(r, FORWARDER, new Entry(engineConfig(2, 2, G, 14, 2_000), 320L, 1_003L)).isEmpty());
+                    applyAs(r, FORWARDER, new Entry(engineConfig(2, 2, G, 15, 2_000), 320L, 1_003L)).isEmpty());
             assertEquals(1, r.h.decisions.size());
             assertEquals(1, r.h.engine.getEngineConfig().configVersion);
-        }
-    }
-
-    @Test
-    public void openOrdersRequestFromGatewayRefusedAtBehaviourTwo() {
-        try (Run r = fresh(1_000)) {
-            final List<Long> served = new ArrayList<>();
-            r.r.demuxer.setOpenOrdersSnapshotRequestHandler(served::add);
-            sendAs(r, GATEWAY, openOrdersRequest(1));
-            assertEquals("no OpenOrdersSnapshot for GATEWAY", List.of(), served);
-            assertEquals(1, r.r.demuxer.unauthorizedRejectCount());
-            sendAs(r, FORWARDER, openOrdersRequest(2));
-            sendAs(r, ADMIN, openOrdersRequest(3));
-            assertEquals(List.of(2L, 3L), served);
         }
     }
 
     /** Every ingress template this build serves, as REPLICA would send it. */
     private static List<byte[]> everyTemplate(final long h) {
-        return List.of(openOrdersRequest(7), JournalHeadRequestTest.headRequest(7, 8), engineConfig(2, 2, G, 14, 2_000), create(h, 0, 100, 0, 59_000, 1),
+        return List.of(JournalHeadRequestTest.headRequest(7, 8), engineConfig(2, 2, G, 15, 2_000), create(h, 0, 100, 0, 59_000, 1),
                 releaseFrame(1, order(h)));
     }
 
@@ -161,12 +139,12 @@ public class MeSessionAuthorityTest {
         // pre-config
         try (Replica r = new Replica()) {
             final List<Long> served = new ArrayList<>();
-            r.demuxer.setOpenOrdersSnapshotRequestHandler(served::add);
+            r.demuxer.setJournalHeadRequestHandler((session, term, time) -> served.add(term));
             long p = 64;
             for (byte[] f : everyTemplate(631)) {
                 assertTrue(applyAs(r, REPLICA, new Entry(f, p += 128, p)).isEmpty());
             }
-            assertEquals(5, r.demuxer.unauthorizedRejectCount());
+            assertEquals(4, r.demuxer.unauthorizedRejectCount());
             assertEquals("no pre-config refusal either: the class refuses first", 0,
                     r.demuxer.preConfigOrderRejectCount());
             assertNull(r.h.engine.getEngineConfig());
@@ -176,15 +154,15 @@ public class MeSessionAuthorityTest {
         for (long behaviour : new long[] {2}) {
             try (Replica r = new Replica()) {
                 final List<Long> served = new ArrayList<>();
-                r.demuxer.setOpenOrdersSnapshotRequestHandler(served::add);
-                applyAs(r, ADMIN, new Entry(engineConfig(1, 2, G, 14, 1_000), 64L, 1_000L));
+                r.demuxer.setJournalHeadRequestHandler((session, term, time) -> served.add(term));
+                applyAs(r, ADMIN, new Entry(engineConfig(1, 2, G, 15, 1_000), 64L, 1_000L));
                 final byte[] before = r.snapshot();
                 final long seq = nextJournalSeq(r.h.engine);
                 long p = 192;
                 for (byte[] f : everyTemplate(632)) {
                     assertTrue("behaviour " + behaviour, applyAs(r, REPLICA, new Entry(f, p += 128, p)).isEmpty());
                 }
-                assertEquals("behaviour " + behaviour, 5, r.demuxer.unauthorizedRejectCount());
+                assertEquals("behaviour " + behaviour, 4, r.demuxer.unauthorizedRejectCount());
                 assertArrayEquals(LaunchModeServices.stateWithoutLogTime(before), LaunchModeServices.stateWithoutLogTime(r.snapshot())); // the log time alone moves
                 assertEquals(seq, nextJournalSeq(r.h.engine));
                 assertEquals(1, r.h.decisions.size());
@@ -285,18 +263,18 @@ public class MeSessionAuthorityTest {
     }
 
     @Test
-    public void beforeTheGenesisOnlyTheConfigAndTheOpenOrdersReadAreServed() {
+    public void beforeTheGenesisOnlyTheConfigAndTheJournalHeadReadAreServed() {
         // Every template from the class that may send it, before any EngineConfig: the order and release
         // commands are refused (nothing applied, journaled or replied), the read is served.
         try (Replica r = new Replica()) {
             final List<Long> served = new ArrayList<>();
-            r.demuxer.setOpenOrdersSnapshotRequestHandler(served::add);
+            r.demuxer.setJournalHeadRequestHandler((session, term, time) -> served.add(term));
             final byte[] before = r.snapshot();
             long p = 64;
             for (byte[] f : List.of(create(651, 0, 100, 0, 59_000, 1), releaseFrame(1, order(651)))) {
                 assertTrue(applyAs(r, FORWARDER, new Entry(f, p += 128, p)).isEmpty());
             }
-            applyAs(r, ADMIN, new Entry(openOrdersRequest(5), p += 128, p));
+            applyAs(r, FORWARDER, new Entry(JournalHeadRequestTest.headRequest(5, 6), p += 128, p));
             assertEquals(2, r.demuxer.preConfigOrderRejectCount());
             assertEquals(0, r.demuxer.unauthorizedRejectCount());
             assertEquals(List.of(5L), served);
@@ -306,7 +284,7 @@ public class MeSessionAuthorityTest {
             assertArrayEquals(LaunchModeServices.stateWithoutLogTime(before),
                     LaunchModeServices.stateWithoutLogTime(r.snapshot())); // the log time alone moves
             // Positive control: the genesis then serves the same create.
-            applyAs(r, ADMIN, new Entry(engineConfig(1, 2, G, 14, 1_000), p += 128, p));
+            applyAs(r, ADMIN, new Entry(engineConfig(1, 2, G, 15, 1_000), p += 128, p));
             assertFalse(applyAs(r, FORWARDER, new Entry(create(652, 0, 100, 0, 59_000, 1), p += 128, p)).isEmpty());
             assertEquals(1, r.demuxer.createOrderCount());
         }
@@ -314,7 +292,7 @@ public class MeSessionAuthorityTest {
 
     @Test
     public void journalEqualsReferenceModelAcrossSplice() {
-        // A mixed-class behaviour-2 script; the model drops the rows R1-R4 refuse and applies the rest trusted.
+        // A mixed-class behaviour-2 script; the model drops what the session-class checks refuse and applies the rest trusted.
         final List<int[]> classes = new ArrayList<>();
         final List<byte[]> frames = new ArrayList<>();
         final int[] cycle = {FORWARDER, ADMIN, GATEWAY, REPLICA, FORWARDER, FORWARDER, ADMIN};
@@ -323,7 +301,7 @@ public class MeSessionAuthorityTest {
             final int c = cycle[i % cycle.length];
             switch (i % 5) {
                 case 0: case 1: case 2: frames.add(create(h, 0, 100 + (i % 3), i % 2, 59_000 + (i % 4) * 10, 1)); break;
-                case 3: frames.add(openOrdersRequest(i)); break;
+                case 3: frames.add(JournalHeadRequestTest.headRequest(i, i)); break;
                 default: frames.add(releaseFrame(i, upTo(h - 4, 0))); break;
             }
             classes.add(new int[] {c});
@@ -335,13 +313,16 @@ public class MeSessionAuthorityTest {
         }
         final boolean[] refused = new boolean[log.size()];
         int refusedCount = 0;
+        int adminQuestions = 0;
         for (int i = 0; i < log.size(); i++) {
             final int c = classes.get(i)[0];
-            final int template = BehaviourTwoHarness.templateId(log.get(i).frame);
-            refused[i] = c == REPLICA || (template == 7 ? c == GATEWAY : c != FORWARDER);
+            // an ADMIN has the journal head question, and of the rows of a FORWARDER only that one
+            refused[i] = c != FORWARDER && !(c == ADMIN && i % 5 == 3);
+            adminQuestions += c == ADMIN && i % 5 == 3 ? 1 : 0;
             refusedCount += refused[i] ? 1 : 0;
         }
         assertTrue(refusedCount > 10 && refusedCount < 60);
+        assertTrue("questions of an ADMIN are in the log", adminQuestions > 1);
 
         final List<byte[]> model = new ArrayList<>();
         try (Run m = fresh(1_000)) {

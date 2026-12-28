@@ -11,7 +11,6 @@ Units, a launcher and an image definition for running matching engine cluster me
 | `oci/Dockerfile`, `oci/smoke.sh` | the image (published jar + Java 21, non-root, read-only root) and its smoke test |
 | `render-verify.sh` | renders a 3-member cluster and checks the result |
 | `media-driver/driver.properties` | the external driver's properties: cluster-tools publishes a byte copy of this file (pinned by commit and sha256) as the `driver.properties` its `aeronmd@.service` loads |
-| `media-driver/launch-driver.sh` | the driver launcher for a process manager or a manual run; the systemd units use the cluster-tools `aeronmd@.service` instead |
 | `tuning/` | host tuning (the socket buffers `driver.properties` needs, isolated cores) |
 
 The external media driver unit, `aeronmd@.service`, ships with cluster-tools (`deploy/systemd`).
@@ -60,8 +59,8 @@ who reaches them:
   rejected. A key named there can replay every trade of the journal, with the user ids and order ids of taker and
   maker: give one only to a process trusted with them. The market data reader holds one.
   `SETTLEMENT_JOURNAL_BRIDGE_KEY_IDS` names the bridges' among them: replay slots are kept for those.
-- offset 1, the member's cluster archive, listens on the member's cluster address. Open it only to the other members
-  and the backup host; they present a `REPLICA` key.
+- offset 1, the member's cluster archive, listens on the member's cluster address. Open it only to the other members;
+  they present a `REPLICA` key.
 
 ## Network and trust
 
@@ -74,15 +73,15 @@ Who must reach each port (offsets as above):
 
 | Port on a member | Reached by |
 |---|---|
-| +1 UDP, member archive | the other members, the backup host, the bundle capture |
+| +1 UDP, member archive | the other members, the bundle capture |
 | +2 UDP, ingress | cluster clients: `ct-forwarder`, `oe-marketdata`, `ct-genesis` and other admin tools |
-| +3 UDP, consensus | the other members, the backup host |
+| +3 UDP, consensus | the other members |
 | +4 and +5 UDP, log and catch-up | the other members |
 | +6 TCP, `/health`, `/ready`, `/metrics` (no credential) | monitoring, `oe-stream` (engine status), `ct-genesis` |
 | +10 UDP, ME journal archive | the hosts of `ct-bridge`, `oe-marketdata` and `ct-journal-tail` |
 
-Traffic also flows back over UDP, often to driver-assigned ports: members must reach each other, the response and
-replay addresses of their clients and archive readers, and the backup host (its consensus port, 9876, included).
+Traffic also flows back over UDP, often to driver-assigned ports: members must reach each other and the
+response and replay addresses of their clients and archive readers.
 
 ## Driver modes and restarts
 

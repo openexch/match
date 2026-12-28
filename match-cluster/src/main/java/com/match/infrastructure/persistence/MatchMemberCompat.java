@@ -18,6 +18,10 @@ import com.openexchange.cluster.MemberCompat;
 public final class MatchMemberCompat {
 
     /**
+     * g8.0 starts from a clean genesis. Order schema 15 only: a g7 member drops the order-schema 15 frames this build
+     * applies, and the other way round, so the same order log can give other trades. Market data is no longer cluster
+     * egress. A MARKET, IOC or FOK create applied after its time limit is refused (TOO_LATE), and AddMarket appends a
+     * market to a running engine and writes record 6 of ME journal 3. Snapshot layout 6 and behaviour 2 are unchanged.
      * g7.0 starts from a clean genesis. Order schema 14 only: a g6 member applies an order-schema 13 frame that this
      * build drops, so the same order log can give other trades. The leader's member level (from the log's term events)
      * is replicated state and decides a behaviour switch; it is in snapshot layout 6, the only layout.
@@ -36,7 +40,7 @@ public final class MatchMemberCompat {
      * log term or snapshot). Order schema 13 only, ME journal 2, cluster time in microseconds, behaviour 2 only and
      * snapshot layout 5, as g2.0. g2.0 was those at a clean genesis; g1.1 the first build after the S4 genesis.
      */
-    public static final MemberCompat MEMBER_COMPAT = MemberCompat.of(7, BehaviorVersions.LEVEL);
+    public static final MemberCompat MEMBER_COMPAT = MemberCompat.of(8, BehaviorVersions.LEVEL);
 
     /** The lowest order-schema version this build decodes (the wire floor). */
     public static final int WIRE_FLOOR = SbeDemuxer.MIN_SUPPORTED_SCHEMA_VERSION;

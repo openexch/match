@@ -33,7 +33,7 @@ public final class MatchSettingNames {
                 // the removed launch settings: read so that their own refusal names them
                 ClusterConfig.ENGINE_IMPL_ENV, ClusterConfig.ENGINE_IMPL_PROP,
                 ClusterConfig.BOOK_CAPACITY_ENV, ClusterConfig.BOOK_CAPACITY_PROP,
-                "MATCH_EGRESS_DRAIN_MAX", "match.egress.drain.max", "match.egress.buffer.max",
+                ClusterConfig.MAX_CLIENT_SESSIONS_ENV, ClusterConfig.MAX_CLIENT_SESSIONS_PROP,
                 // the key table and the member's credential (MatchAuth.POLICY)
                 "ME_AUTH_KEYS", "match.auth.keys", "ME_AUTH_CREDENTIAL", "match.auth.credential");
     }

@@ -61,6 +61,8 @@ public final class MatchArchiveBoot implements AutoCloseable {
      *
      * @param peers the peers' log start positions for the host-restart check, or null when they cannot be read now
      * @throws ArchiveBoot.Refused a named refusal (exit 78); nothing on disk was changed
+     * @throws com.match.infrastructure.journal.JournalPairing.Refused the settlement journal was not written beside
+     *                             this member archive (exit 78)
      */
     public static MatchArchiveBoot prepare(final ClusterConfig cfg, final SettlementJournalRuntime journalRuntime,
                                            final ArchiveDurability durability, final BuildInfo build,
@@ -86,6 +88,17 @@ public final class MatchArchiveBoot implements AutoCloseable {
                 journal.close();
             }
             throw e;
+        }
+        if (journal != null) {
+            // now that both are prepared: every recording of the journal has its stop position
+            try {
+                com.match.infrastructure.journal.JournalPairing.check(cm.clusterMemberId(), member.archiveDir(),
+                        journal.archiveDir(), log);
+            } catch (final RuntimeException | Error e) {
+                member.close();
+                journal.close();
+                throw e;
+            }
         }
         durability.apply(cm);
         return new MatchArchiveBoot(durability, member, journal);

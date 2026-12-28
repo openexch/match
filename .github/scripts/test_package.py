@@ -10,9 +10,10 @@ import unittest
 SCRIPT = Path(__file__).with_name("package.py")
 REPO_INTERFACES = Path(__file__).resolve().parents[2] / "interfaces.json"
 
-PROVIDES = {"order-wire": 14, "me-journal": 2, "nonzero-fill-quote": 1, "market-worst-price-bound": 1}
-SETTINGS = ["MATCH_EGRESS_DRAIN_MAX", "ME_AUTH_CREDENTIAL", "ME_AUTH_KEYS"]
-REQUIRES = {"aeron-protocol": [1, 1], "order-wire": [14, 14]}
+PROVIDES = {"order-wire": 15, "me-journal": 3, "nonzero-fill-quote": 1, "market-worst-price-bound": 1,
+            "client-session-limit": 1}
+SETTINGS = ["MATCH_MAX_CLIENT_SESSIONS", "ME_AUTH_CREDENTIAL", "ME_AUTH_KEYS"]
+REQUIRES = {"aeron-protocol": [1, 1], "order-wire": [15, 15]}
 
 
 class ManifestTest(unittest.TestCase):
@@ -58,13 +59,17 @@ class ManifestTest(unittest.TestCase):
         self.assertEqual(["match-cluster.jar-linux-all", "match-common.jar-linux-all"],
                          [e["name"] for e in m["artifacts"]])
 
+    def test_a_short_sha_is_exactly_the_first_seven_characters(self):
+        for short in ("a" * 6, "a" * 8, "a" * 12, "a" * 40, "b" * 7, "A" * 7, ""):
+            self.refused("is not the first 7 characters", extra=("--short-sha", short))
+
     def test_the_repository_interfaces_json_is_accepted(self):
         code, err, m = self.manifest(interfaces=REPO_INTERFACES)
         self.assertEqual(0, code, err)
         self.assertEqual(json.loads(REPO_INTERFACES.read_text())["requires"], m["requires"])
 
     def test_unknown_interface_names_are_refused(self):
-        self.refused("provides names an unknown interface 'order-wires'", provides={"order-wires": 14})
+        self.refused("provides names an unknown interface 'order-wires'", provides={"order-wires": 15})
         self.refused("requires names an unknown interface 'aeron'", requires={"aeron": [1, 1]})
         self.refused("provides names an unknown interface 'nonzero-fill-quote-v1'",
                      provides={"nonzero-fill-quote-v1": 1})
@@ -75,10 +80,10 @@ class ManifestTest(unittest.TestCase):
     def test_malformed_versions_and_ranges_are_refused(self):
         self.refused("provides order-wire must be a positive integer", provides={"order-wire": 0})
         self.refused("provides order-wire must be a positive integer", provides={"order-wire": True})
-        self.refused("provides order-wire must be a positive integer", provides={"order-wire": "14"})
-        self.refused("requires order-wire must be [min, max]", requires={"order-wire": [14]})
-        self.refused("requires order-wire must be [min, max]", requires={"order-wire": [14, 14, 14]})
-        self.refused("requires order-wire must be [min, max]", requires={"order-wire": 14})
+        self.refused("provides order-wire must be a positive integer", provides={"order-wire": "15"})
+        self.refused("requires order-wire must be [min, max]", requires={"order-wire": [15]})
+        self.refused("requires order-wire must be [min, max]", requires={"order-wire": [15, 15, 15]})
+        self.refused("requires order-wire must be [min, max]", requires={"order-wire": 15})
         self.refused("provides must be a non-empty object", provides={})
 
     def test_settings_must_be_unique_env_names(self):

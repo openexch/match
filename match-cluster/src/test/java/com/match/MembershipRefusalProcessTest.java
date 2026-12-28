@@ -107,6 +107,33 @@ public class MembershipRefusalProcessTest {
         assertFalse("nothing written under BASE_DIR", Files.exists(state));
     }
 
+    /** A window no longer than the leader heartbeat timeout: refused before anything starts, not by a restart loop. */
+    @Test
+    public void aPeerWindowAsShortAsTheHeartbeatTimeoutExits78() throws Exception {
+        final Path state = Files.createTempDirectory("match-refusal-state-").resolve("state");
+        assertRefused(run(Map.of("CLUSTER_NODE", "0", "CLUSTER_ADDRESSES", "localhost", "CLUSTER_PORT_BASE", "9300",
+                        "BASE_DIR", state.toString(), "ENGINE_REJOIN_PEER_WINDOW_MS", "1000"), OPENS),
+                "ENGINE_REJOIN_PEER_WINDOW_MS=1000: it must be larger than the leader heartbeat timeout (1000 ms)");
+        assertFalse("nothing written under BASE_DIR", Files.exists(state));
+    }
+
+    @Test
+    public void aMemberWithoutAUsableSessionLimitExits78() throws Exception {
+        final String[][] rows = {
+            {"", "setting refused: MATCH_MAX_CLIENT_SESSIONS is required (16..1024)"},
+            {"15", "setting refused: MATCH_MAX_CLIENT_SESSIONS=15: out of range (16..1024)"},
+            {"1025", "setting refused: MATCH_MAX_CLIENT_SESSIONS=1025: out of range (16..1024)"},
+            {"many", "setting refused: MATCH_MAX_CLIENT_SESSIONS=many: not a whole number (16..1024)"},
+            {"+18", "setting refused: MATCH_MAX_CLIENT_SESSIONS=+18: not a whole number (16..1024)"}};
+        for (final String[] row : rows) {
+            final Path state = Files.createTempDirectory("match-refusal-state-").resolve("state");
+            assertRefused(run(Map.of("CLUSTER_NODE", "0", "CLUSTER_ADDRESSES", "localhost", "CLUSTER_PORT_BASE", "9300",
+                            "BASE_DIR", state.toString(), "CLUSTER_TIME_UNIT", "us",
+                            "MATCH_MAX_CLIENT_SESSIONS", row[0]), OPENS),
+                    row[1]);
+        }
+    }
+
     @Test
     public void aMemberWithoutAPortStrideExits78() throws Exception {
         final Path state = Files.createTempDirectory("match-refusal-state-").resolve("state");
@@ -243,15 +270,6 @@ public class MembershipRefusalProcessTest {
         assertTrue("the line has its time: " + r.err, r.err.matches("(?s)" + TIME + "FATAL: .*"));
         assertFalse("the argument is not printed", (r.out + r.err).contains("s3cr3t"));
         assertFalse("nothing written under BASE_DIR", Files.exists(state));
-    }
-
-    /** The backup process gives its lines their start before it refuses anything. */
-    @Test
-    public void theBackupProcessStartsItsFirstLineWithTheTime() throws Exception {
-        final Run r = run("com.match.infrastructure.persistence.ClusterBackupApp", Map.of("ME_AUTH_CREDENTIAL", ""),
-                List.of(), List.of());
-        assertTrue("refused: " + r.out + r.err, r.exit != 0);
-        assertTrue("the first line has its time: " + r.out + r.err, (r.out + r.err).matches("(?s)" + TIME + ".*"));
     }
 
     /** A MATCH_/ME_ variable or match. property the jar does not read refuses the boot, named, its value not printed. */

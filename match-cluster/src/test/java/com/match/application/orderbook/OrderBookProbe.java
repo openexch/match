@@ -34,18 +34,6 @@ public final class OrderBookProbe {
         return askSide ? d.getAskBook() : d.getBidBook();
     }
 
-    /** Direct book: free slots of the level at {@code price}. */
-    public static int directFreeSlots(MatchingEngine me, boolean askSide, long price) {
-        final DirectIndexOrderBook b = book(me, askSide);
-        return b.freeSlotCount(b.priceIndexOf(price));
-    }
-
-    /** Direct book: the stored head slot of the level at {@code price}. */
-    public static int directHeadSlot(MatchingEngine me, boolean askSide, long price) {
-        final DirectIndexOrderBook b = book(me, askSide);
-        return b.levelHeadSlot(b.priceIndexOf(price));
-    }
-
     /**
      * Direct book: tombstones of the level at {@code price}, as {head tombstones (before the first
      * live order), middle tombstones (after it)}; read with the pure accessors and the exact bound.

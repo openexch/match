@@ -153,12 +153,12 @@ public class ApplyFailureFenceTest {
         assertEquals(0, demux.applyErrorCount());
     }
 
-    @Test public void snapshotRequestHandlerFailureIsApplyFailure() {
+    @Test public void journalHeadHandlerFailureIsApplyFailure() {
         var demux = new SbeDemuxer(com.match.application.engine.TestEngines.withCompiledMarkets("array"));
         var failure = new IllegalArgumentException("injected callback");
-        demux.setOpenOrdersSnapshotRequestHandler(id -> { throw failure; });
+        demux.setJournalHeadRequestHandler((session, term, time) -> { throw failure; });
         var b = new UnsafeBuffer(new byte[128]);
-        var e = new RequestOpenOrdersSnapshotEncoder().wrapAndApplyHeader(b, 0, new MessageHeaderEncoder()).requestId(123);
+        var e = new RequestJournalHeadEncoder().wrapAndApplyHeader(b, 0, new MessageHeaderEncoder()).checkTerm(1).checkTimeUs(2);
         assertSame(failure, assertThrows(IllegalArgumentException.class, () -> demux.dispatchTrusted(b, 0, 8 + e.encodedLength(), 10)));
         assertEquals(1, demux.applyErrorCount()); assertEquals(0, demux.decodeRejectCount());
     }

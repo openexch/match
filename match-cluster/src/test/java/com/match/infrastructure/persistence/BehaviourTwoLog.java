@@ -68,8 +68,9 @@ final class BehaviourTwoLog {
     }
 
     /**
-     * An EngineConfig with explicit impl, caps and markets (ids get BTC-like bands with
-     * the same min/max/tick as {@link #engineConfig}).
+     * An EngineConfig with explicit caps and markets (ids get BTC-like bands with
+     * the same min/max/tick as {@link #engineConfig}). {@code direct} writes impl 1, the value of a book that was
+     * removed: every build refuses it.
      */
     static byte[] engineConfigWith(long configVersion, long behaviorVersion, long genesisId, long maxWireVersion,
                                    long commandLedgerCapacity, boolean direct, long bookCapacity,
@@ -78,7 +79,7 @@ final class BehaviourTwoLog {
         final EngineConfigEncoder encoder = new EngineConfigEncoder();
         encoder.wrapAndApplyHeader(buffer, 0, new MessageHeaderEncoder())
                 .configVersion(configVersion)
-                .impl(direct ? EngineImpl.DIRECT : EngineImpl.ARRAY)
+                .impl(EngineImpl.ARRAY)
                 .bookCapacity(bookCapacity)
                 .maxMatchesPerOrder(maxMatchesPerOrder)
                 .maxOrdersPerLevel(maxOrdersPerLevel)
@@ -93,7 +94,43 @@ final class BehaviourTwoLog {
                     .maxPrice(FixedPoint.fromDouble(150_000.0))
                     .tickSize(FixedPoint.fromDouble(1.0));
         }
+        if (direct) {
+            buffer.putByte(MessageHeaderEncoder.ENCODED_LENGTH + EngineConfigEncoder.implEncodingOffset(), (byte) 1);
+        }
         return Arrays.copyOf(buffer.byteArray(), MessageHeaderEncoder.ENCODED_LENGTH + encoder.encodedLength());
+    }
+
+    /** An AddMarket (template 12, block 56). */
+    static byte[] addMarket(long genesisId, long expectedConfigVersion, int marketId, String symbol,
+                            long minPrice, long maxPrice, long tickSize) {
+        final UnsafeBuffer buffer = new UnsafeBuffer(
+                new byte[MessageHeaderEncoder.ENCODED_LENGTH + AddMarketEncoder.BLOCK_LENGTH]);
+        new AddMarketEncoder().wrapAndApplyHeader(buffer, 0, new MessageHeaderEncoder())
+                .genesisId(genesisId).expectedConfigVersion(expectedConfigVersion).marketId(marketId)
+                .symbol(symbol).minPrice(minPrice).maxPrice(maxPrice).tickSize(tickSize);
+        return buffer.byteArray();
+    }
+
+    /** {@link #addMarket(long, long, int, String, long, long, long)} with the band of {@link #engineConfig}. */
+    static byte[] addMarket(long genesisId, long expectedConfigVersion, int marketId, String symbol) {
+        return addMarket(genesisId, expectedConfigVersion, marketId, symbol, FixedPoint.fromDouble(50_000.0),
+                FixedPoint.fromDouble(150_000.0), FixedPoint.fromDouble(1.0));
+    }
+
+    /** The PrepareMarket (template 13) with the fields of {@code addMarket}. */
+    static byte[] prepareMarket(byte[] addMarket) {
+        final AddMarketDecoder row = new AddMarketDecoder().wrapAndApplyHeader(new UnsafeBuffer(addMarket), 0,
+                new MessageHeaderDecoder());
+        final UnsafeBuffer buffer = new UnsafeBuffer(
+                new byte[MessageHeaderEncoder.ENCODED_LENGTH + PrepareMarketEncoder.BLOCK_LENGTH]);
+        new PrepareMarketEncoder().wrapAndApplyHeader(buffer, 0, new MessageHeaderEncoder())
+                .genesisId(row.genesisId()).expectedConfigVersion(row.expectedConfigVersion()).marketId(row.marketId())
+                .symbol(row.symbol()).minPrice(row.minPrice()).maxPrice(row.maxPrice()).tickSize(row.tickSize());
+        return buffer.byteArray();
+    }
+
+    static byte[] prepareMarket(long genesisId, long expectedConfigVersion, int marketId, String symbol) {
+        return prepareMarket(addMarket(genesisId, expectedConfigVersion, marketId, symbol));
     }
 
     /**
@@ -175,7 +212,7 @@ final class BehaviourTwoLog {
      * The retired ingress template ids: 1 CreateOrder, 2 CancelOrder, 3 UpdateOrder (the legacy lane) and 28
      * JournalCommandOutcome. None is in the schema any more; a frame naming one is an unknown-template drop.
      */
-    static final int[] RETIRED_TEMPLATES = {1, 2, 3, 28};
+    static final int[] RETIRED_TEMPLATES = {1, 2, 3, 7, 28};
 
     /** A frame of {@code templateId} with this build's schema id and version and a zero 37-byte root block. */
     static byte[] retiredTemplate(int templateId) {
@@ -235,7 +272,7 @@ final class BehaviourTwoLog {
             this(engine, com.match.infrastructure.generated.MessageHeaderDecoder.SCHEMA_VERSION);
         }
 
-        /** A replica of the given shape (journaled, dark, ring-less or sink-less). */
+        /** A replica of the given shape (journaled, dark, view-less or sink-less). */
         Replica(Engine engine, BehaviourTwoHarness.Shape shape) {
             this(engine, com.match.infrastructure.generated.MessageHeaderDecoder.SCHEMA_VERSION, shape);
         }
@@ -249,6 +286,9 @@ final class BehaviourTwoLog {
             h = new BehaviourTwoHarness(engine, shape);
             demuxer = new SbeDemuxer(engine, jarVersion);
             demuxer.setEngineConfigHandler(config -> h.decisions.add(h.sm.onEngineConfig(config)));
+            demuxer.setAddMarketHandler((genesisId, expectedConfigVersion, market) ->
+                    h.listings.add(h.sm.onAddMarket(genesisId, expectedConfigVersion, market)));
+            demuxer.setPrepareMarketHandler(h.sm::onPrepareMarket);
         }
 
         /**

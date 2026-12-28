@@ -23,7 +23,7 @@ import java.util.TreeMap;
  * inputs, so the bytes are a pure function of this source. The execution projector copies the
  * files and pins the producing match commit as {@code fixture_source_commit}.
  *
- * <p>Usage: {@code MeJournalFixtureDump <outDir>} writes the six {@code .bin} files and a
+ * <p>Usage: {@code MeJournalFixtureDump <outDir>} writes the seven {@code .bin} files and a
  * {@code SHA256SUMS} in {@code sha256sum} format. The committed copy lives under
  * {@code match-cluster/src/test/resources/mejournal/}; {@code MeJournalFixtureDumpTest} fails if
  * the committed files drift from what this class produces.</p>
@@ -31,11 +31,11 @@ import java.util.TreeMap;
  * <p>The values follow the schema 3 era projector fixtures (trade 1 / orders 91, 92 / OMS 101,
  * 102; command 17:1 for OMS 9001) and pass the projector validation.</p>
  *
- * <p>The six frames are ONE identity-bound behaviour-2
+ * <p>The seven frames are ONE identity-bound behaviour-2
  * producer sequence, bound through {@link MeIdentity#restore} with meEpoch {@link #G}:
  * config FRESH journalSeq 1, trade 2, terminal 3, command.first 4, command.conflict 5, release
- * 6, egressSeq non-decreasing in seq order (64, 128, 128, 192, 256, 640), behaviour 2 on records
- * 3 and 5, maxWireVersion 14, cluster times in epoch microseconds. A behaviour-2 ME never re-journals an equal duplicate, so the
+ * 6, market 7, egressSeq non-decreasing in seq order (64, 128, 128, 192, 256, 640, 704), behaviour 2 on records
+ * 3 and 5, maxWireVersion 15, cluster times in epoch microseconds. A behaviour-2 ME never re-journals an equal duplicate, so the
  * schema-4 retry fixture is replaced by a CONFLICT in the commandRejection shape (orderId 0,
  * status -1, reason 0, result 2, appliedPosition = egressSeq).</p>
  */
@@ -47,6 +47,7 @@ public final class MeJournalFixtureDump {
     public static final String COMMAND_CONFLICT = "java-command.conflict.bin";
     public static final String RELEASE = "java-release.bin";
     public static final String CONFIG = "java-config.bin";
+    public static final String MARKET = "java-market.bin";
     public static final String SUMS = "SHA256SUMS";
 
     /** The meEpoch of every fixture: a positive genesis nonce (BehaviourTwoHarness.G). */
@@ -55,12 +56,12 @@ public final class MeJournalFixtureDump {
     private MeJournalFixtureDump() {
     }
 
-    /** The six fixtures, by file name (sorted), each one journal frame. */
+    /** The seven fixtures, by file name (sorted), each one journal frame. */
     public static Map<String, byte[]> fixtures() {
         final Map<String, byte[]> out = new TreeMap<>();
 
         out.put(CONFIG, single(j -> j.appendEngineConfig(
-                1L, 64L, 1L, 2L /* behaviour 2 */, 100_000L, 14, 0 /* FRESH */)));
+                1L, 64L, 1L, 2L /* behaviour 2 */, 100_000L, 15, 0 /* FRESH */)));
 
         out.put(TRADE, single(j -> j.appendTrade(
                 2L, 128L, 1L, 1, 91L, 11L, 92L, 12L,
@@ -89,6 +90,9 @@ public final class MeJournalFixtureDump {
                 new long[] {17L, 17L}, new long[] {2L, 5L},
                 new int[] {0 /* UP_TO */, 1 /* ORDER */}, new int[] {0 /* APPLIED */, 1 /* NOOP */},
                 new int[] {1, 0})));
+
+        out.put(MARKET, single(j -> j.appendMarketAdded(
+                7L, 704L, 2L, 2, "ETH-USD", 100_000_000_000L, 1_000_000_000_000L, 10_000_000L)));
         return out;
     }
 

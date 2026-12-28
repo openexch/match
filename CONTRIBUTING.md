@@ -5,7 +5,7 @@
 ## Before you start
 
 - For anything larger than a small fix, open an issue first and outline the approach. The matching core is replicated state machine code, and the constraints below apply to every change inside it.
-- Bug reports: include the engine implementation (`array` or `direct`), the cluster size, and reproduction steps or a failing test.
+- Bug reports: include the cluster size, and reproduction steps or a failing test.
 - Changes that touch shared cluster machinery (lifecycle, ports, auth, snapshot cadence) belong in [cluster-kit](https://github.com/openexch/cluster-kit), not here.
 
 ## Development setup
@@ -16,7 +16,7 @@
 ```bash
 export GITHUB_ACTOR=<your-github-user>
 export GITHUB_TOKEN=<token with read:packages>
-mvn -B -s .mvn-settings.xml clean verify
+./test-mvn -B -s .mvn-settings.xml clean verify
 ```
 
 CI runs the same build, an SBE codec drift check (`mvn -pl match-common generate-sources` must leave the generated sources unchanged) and a Trivy dependency and secret scan. All must pass before merge.

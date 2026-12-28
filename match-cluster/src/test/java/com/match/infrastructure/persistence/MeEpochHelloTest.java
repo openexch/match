@@ -54,9 +54,9 @@ public class MeEpochHelloTest {
             s.onSessionOpen(session, cluster.time);
         }
 
-        /** One flush with egress having flowed just now (the busy ME: the keep-warm is suppressed). */
+        /** One flush in which the heartbeat to every session is not due: what a session gets is its own hello. */
         void busyFlush() {
-            setLastEgressSendMs(s, System.currentTimeMillis());
+            setLastKeepWarmMs(s, System.currentTimeMillis());
             s.onTimerEvent(s.currentFlushTimerId(), cluster.time);
         }
 
@@ -67,14 +67,12 @@ public class MeEpochHelloTest {
         }
     }
 
-    /** Egress (market data, the stream every session gets, which times the keep-warm) last flowed at {@code ms}. */
-    private static void setLastEgressSendMs(final AppClusteredService s, final long ms) {
+    /** The heartbeat to every session last went at {@code ms}. */
+    private static void setLastKeepWarmMs(final AppClusteredService s, final long ms) {
         try {
-            for (String name : new String[] {"lastEgressSendMs", "lastBroadcastEgressMs"}) {
-                final Field f = AppClusteredService.class.getDeclaredField(name);
-                f.setAccessible(true);
-                f.setLong(s, ms);
-            }
+            final Field f = AppClusteredService.class.getDeclaredField("lastKeepWarmMs");
+            f.setAccessible(true);
+            f.setLong(s, ms);
         } catch (ReflectiveOperationException e) {
             throw new AssertionError(e);
         }
@@ -154,7 +152,7 @@ public class MeEpochHelloTest {
 
     private static byte[] g1Image() {
         final List<byte[]> f = new ArrayList<>();
-        f.add(engineConfig(1, 2, G, 14, 50_000));
+        f.add(engineConfig(1, 2, G, 15, 50_000));
         f.add(durableCreate(1, 100, 9001, 0, 59_000, 1));
         final List<Entry> log = positioned(f);
         try (Replica r = new Replica()) {
@@ -188,7 +186,7 @@ public class MeEpochHelloTest {
         final long wall0 = wallUs();
         leader.busyFlush(); // the epoch hello; the keep-warm is suppressed
         assertEquals("the hello", 1, leader.session.heartbeatSentAts().size());
-        setLastEgressSendMs(leader.s, 0L); // no egress for longer than the keep-warm interval
+        setLastKeepWarmMs(leader.s, 0L); // no egress for longer than the keep-warm interval
         leader.s.onTimerEvent(leader.s.currentFlushTimerId(), leader.cluster.time); // the keep-warm
         final long wall1 = wallUs();
         final List<Long> sentAts = leader.session.heartbeatSentAts();
@@ -281,13 +279,13 @@ public class MeEpochHelloTest {
         cluster.sessions.add(session);
         s.onSessionOpen(session, cluster.time);
         for (int i = 0; i < 3; i++) {
-            setLastEgressSendMs(s, System.currentTimeMillis());
+            setLastKeepWarmMs(s, System.currentTimeMillis());
             s.onTimerEvent(s.currentFlushTimerId(), cluster.time);
         }
         assertTrue("no hello of epoch 0", session.heartbeatEpochs().isEmpty());
         assertEquals(1, s.epochHelloPendingCount());
         svc.restore(g1Image()); // the ME is bound (G)
-        setLastEgressSendMs(s, System.currentTimeMillis());
+        setLastKeepWarmMs(s, System.currentTimeMillis());
         s.onTimerEvent(s.currentFlushTimerId(), cluster.time);
         assertEquals(List.of(G), session.heartbeatEpochs());
         assertEquals(0, s.epochHelloPendingCount());

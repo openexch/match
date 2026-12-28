@@ -74,8 +74,9 @@ public class JournalWriterIntegrationTest {
                 .segmentFileLength((int) SEGMENT_LENGTH));
 
         journal = new SettlementJournal(1 << 16);
+        journal.startsAt(1, 0);
         agent = new JournalWriterAgent(
-                journal.ringBuffer(),
+                journal,
                 this::clientContext,
                 TEST_CHANNEL,
                 TEST_STREAM_ID);
@@ -100,9 +101,9 @@ public class JournalWriterIntegrationTest {
 
     @Test
     public void appendedEntriesAreRecordedAndReplayableInOrder() throws Exception {
-        journal.appendTrade(0L, 500L, 1L, 1, 11L, 900_001L, 22L, 900_002L, 1_000L, 2_000L, true, 42L, 7_011L, 7_022L);
-        journal.appendTrade(0L, 510L, 2L, 1, 33L, 900_003L, 22L, 900_002L, 1_100L, 900L, false, 43L, 7_033L, 7_022L);
-        journal.appendTerminal(0L, 510L, 22L, 900_002L, 1, 2, 44L, 7_022L, 0);
+        journal.appendTrade(1L, 500L, 1L, 1, 11L, 900_001L, 22L, 900_002L, 1_000L, 2_000L, true, 42L, 7_011L, 7_022L);
+        journal.appendTrade(2L, 510L, 2L, 1, 33L, 900_003L, 22L, 900_002L, 1_100L, 900L, false, 43L, 7_033L, 7_022L);
+        journal.appendTerminal(3L, 510L, 22L, 900_002L, 1, 2, 44L, 7_022L, 0);
 
         final long deadline = System.currentTimeMillis() + TimeUnit.SECONDS.toMillis(10);
         while (agent.writtenEntries() < 3) {
@@ -129,8 +130,8 @@ public class JournalWriterIntegrationTest {
                 final UnsafeBuffer copy = new UnsafeBuffer(new byte[length]);
                 buffer.getBytes(offset, copy, 0, length);
                 header.wrap(copy, 0);
-                if (header.schemaId() != 4 || header.version() != 2) {
-                    throw new AssertionError("journal frame is not schema 4 v2: schemaId="
+                if (header.schemaId() != 4 || header.version() != 3) {
+                    throw new AssertionError("journal frame is not schema 4 v3: schemaId="
                             + header.schemaId() + " version=" + header.version());
                 }
                 if (header.templateId() == TradeDecoder.TEMPLATE_ID) {

@@ -4,9 +4,6 @@
 global:
   scrape_interval: 5s
 
-rule_files:
-  - alerts.yml
-
 scrape_configs:
   - job_name: match-nodes            # cluster nodes: CLUSTER_PORT_BASE + nodeId x CLUSTER_PORT_STRIDE + 6 (single host: base 9000, stride 100)
     static_configs:

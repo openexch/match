@@ -71,7 +71,7 @@ public class SettlementJournalTest {
         final UnsafeBuffer buf0 = new UnsafeBuffer(drained.payloads.get(0));
         header.wrap(buf0, 0);
         assertEquals(4, header.schemaId());
-        assertEquals(2, header.version());
+        assertEquals(3, header.version());
         assertEquals(TradeDecoder.TEMPLATE_ID, header.templateId());
         assertEquals(117, drained.payloads.get(0).length);
         final TradeDecoder trade = new TradeDecoder()

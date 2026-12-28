@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package com.match.infrastructure.persistence;
 
-import com.match.application.orderbook.OrderRejectReason;
+import com.match.application.publisher.OrderStatusType;
 import com.match.domain.FixedPoint;
 import com.match.infrastructure.generated.*;
 import io.aeron.cluster.ClusteredMediaDriver;
@@ -21,7 +21,6 @@ import org.junit.runners.MethodSorters;
 
 import java.io.File;
 import java.util.List;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.*;
@@ -45,12 +44,10 @@ public class EmbeddedFreshClusterConfigTest {
     private static AeronCluster forwarder;
     private static File baseDir;
     private static AppClusteredService service;
+    private static JournalTap journal;
 
     private static final int PORT_BASE = 11000 + (int) (Math.random() * 10000);
-    private static final List<byte[]> egressMessages = new CopyOnWriteArrayList<>();
-
     private static final MessageHeaderEncoder headerEncoder = new MessageHeaderEncoder();
-    private static final MessageHeaderDecoder headerDecoder = new MessageHeaderDecoder();
 
     private static final int MARKET = 1;
     private static final long USER = 6001L;
@@ -65,6 +62,7 @@ public class EmbeddedFreshClusterConfigTest {
         List<String> hostnames = List.of("localhost");
 
         service = new AppClusteredService();
+        journal = JournalTap.on(service);
 
         ClusterConfig config = ClusterConfig.create(TestAuth.memberEnv(), 0, 0, hostnames, hostnames, PORT_BASE, baseDir, service);
         config.memberCompat(config.memberCompat(), com.openexchange.cluster.MemberCompat.testRefusal("rig"));
@@ -108,9 +106,6 @@ public class EmbeddedFreshClusterConfigTest {
                         .threadingMode(ThreadingMode.SHARED));
 
         EgressListener egressListener = (clusterSessionId, timestamp, buffer, offset, length, header) -> {
-            byte[] data = new byte[length];
-            buffer.getBytes(offset, data, 0, length);
-            egressMessages.add(data);
         };
 
         client = AeronCluster.connect(
@@ -151,8 +146,6 @@ public class EmbeddedFreshClusterConfigTest {
 
     @Test
     public void test1_OrderBeforeConfigIsRefusedAndChangesNothing() throws Exception {
-        egressMessages.clear();
-
         offerToCluster(forwarder, encodeCreateOrder(USER, MARKET, OMS_ORDER_ID,
                 FixedPoint.fromDouble(60_000.0), FixedPoint.fromDouble(1.0)));
 
@@ -160,8 +153,7 @@ public class EmbeddedFreshClusterConfigTest {
         assertTrue("the order is refused before the genesis (counted)",
                 awaitEgress(() -> demuxer.preConfigOrderRejectCount() == 1, 5000));
         awaitEgress(() -> false, 500); // what a reply would take to arrive
-        assertNull("no reply: nothing was recorded, the core resends after the genesis", findReject());
-        assertEquals("no status at all", -1L, findOrderId(MARKET, USER, OrderStatus.NEW));
+        assertEquals("nothing was recorded, the core resends after the genesis", 0, journal.outcomes());
         assertEquals(0, demuxer.createOrderCount());
 
         System.out.println("Pre-config refusal test passed");
@@ -175,8 +167,6 @@ public class EmbeddedFreshClusterConfigTest {
 
     @Test
     public void test2_EngineConfigThenSameOrderIsAcceptedAsNew() throws Exception {
-        egressMessages.clear();
-
         // The logged behaviour-2 genesis: array impl, one market (id 1) with a BTC-like band.
         offerToCluster(client, encodeEngineConfig());
         // Two sessions have no order between them in the log: wait until the genesis is recorded.
@@ -190,12 +180,12 @@ public class EmbeddedFreshClusterConfigTest {
                 FixedPoint.fromDouble(60_000.0), FixedPoint.fromDouble(1.0)));
 
         assertTrue("After the EngineConfig, the same order must be accepted as NEW",
-                awaitEgress(() -> findOrderId(MARKET, USER, OrderStatus.NEW) > 0, 10_000));
+                awaitEgress(() -> journal.orderId(MARKET, USER, OrderStatusType.NEW) > 0, 10_000));
         assertTrue("engine-assigned orderId must be positive now",
-                findOrderId(MARKET, USER, OrderStatus.NEW) > 0);
+                journal.orderId(MARKET, USER, OrderStatusType.NEW) > 0);
 
         System.out.println("Config-then-accept test passed: orderId="
-                + findOrderId(MARKET, USER, OrderStatus.NEW));
+                + journal.orderId(MARKET, USER, OrderStatusType.NEW));
     }
 
     /**
@@ -262,7 +252,7 @@ public class EmbeddedFreshClusterConfigTest {
                     .aeronDirectoryName(clientDriver.aeronDirectoryName()));
 
             final byte[] fresh = BehaviourTwoLog.engineConfig(1, 2,
-                    com.match.application.engine.BehaviourTwoHarness.G, 14, 50_000);
+                    com.match.application.engine.BehaviourTwoHarness.G, 15, 50_000);
             final long deadline = System.currentTimeMillis() + 5000;
             while (b2Client.offer(new UnsafeBuffer(fresh), 0, fresh.length) < 0) {
                 b2Client.pollEgress();
@@ -339,7 +329,7 @@ public class EmbeddedFreshClusterConfigTest {
                 .behaviorVersion(2)
                 .commandLedgerCapacity(1_000)
                 .genesisId(com.match.application.engine.BehaviourTwoHarness.G)
-                .maxWireVersion(14);
+                .maxWireVersion(15);
         encoder.marketsCount(1).next()
                 .marketId(MARKET)
                 .symbol("BTC-USD")
@@ -371,73 +361,5 @@ public class EmbeddedFreshClusterConfigTest {
             Thread.sleep(10);
         }
         return condition.getAsBoolean();
-    }
-
-    private static final class RejectSeen {
-        long orderId;
-        long omsOrderId;
-        int rejectReason;
-        int marketId;
-
-        @Override
-        public String toString() {
-            return "RejectSeen{orderId=" + orderId + " omsOrderId=" + omsOrderId
-                    + " rejectReason=" + OrderRejectReason.describe(rejectReason)
-                    + " marketId=" + marketId + "}";
-        }
-    }
-
-    /** The first REJECTED OrderStatusBatch entry for our user, or null if not seen yet. */
-    private static RejectSeen findReject() {
-        for (byte[] msg : egressMessages) {
-            if (getTemplateId(msg) != OrderStatusBatchDecoder.TEMPLATE_ID) continue;
-            UnsafeBuffer buf = new UnsafeBuffer(msg);
-            MessageHeaderDecoder hdr = new MessageHeaderDecoder();
-            hdr.wrap(buf, 0);
-            OrderStatusBatchDecoder decoder = new OrderStatusBatchDecoder();
-            decoder.wrapAndApplyHeader(buf, 0, hdr);
-            int marketId = decoder.marketId();
-            for (OrderStatusBatchDecoder.OrdersDecoder order : decoder.orders()) {
-                if (order.userId() == USER && order.status() == OrderStatus.REJECTED) {
-                    RejectSeen seen = new RejectSeen();
-                    seen.orderId = order.orderId();
-                    seen.omsOrderId = order.omsOrderId();
-                    seen.rejectReason = order.rejectReason();
-                    seen.marketId = marketId;
-                    return seen;
-                }
-            }
-        }
-        return null;
-    }
-
-    private static long findOrderId(int marketId, long userId, OrderStatus status) {
-        for (byte[] msg : egressMessages) {
-            if (getTemplateId(msg) != OrderStatusBatchDecoder.TEMPLATE_ID) continue;
-            UnsafeBuffer buf = new UnsafeBuffer(msg);
-            MessageHeaderDecoder hdr = new MessageHeaderDecoder();
-            hdr.wrap(buf, 0);
-            OrderStatusBatchDecoder decoder = new OrderStatusBatchDecoder();
-            decoder.wrapAndApplyHeader(buf, 0, hdr);
-            if (decoder.marketId() != marketId) continue;
-            for (OrderStatusBatchDecoder.OrdersDecoder order : decoder.orders()) {
-                if (order.userId() == userId && order.status() == status) {
-                    return order.orderId();
-                }
-            }
-        }
-        return -1;
-    }
-
-    private static int getTemplateId(byte[] msg) {
-        if (msg.length < MessageHeaderDecoder.ENCODED_LENGTH) {
-            return -1;
-        }
-        UnsafeBuffer buf = new UnsafeBuffer(msg);
-        headerDecoder.wrap(buf, 0);
-        if (headerDecoder.schemaId() != 1) {
-            return -1;
-        }
-        return headerDecoder.templateId();
     }
 }

@@ -24,10 +24,6 @@ import static org.junit.Assert.fail;
  * in any module's {@code src/main}) is preceded, in the same file, by the archive boot on the same archive context:
  * the kit's {@code ArchiveBoot.prepare(<context>, ...)}, or {@code MatchArchiveBoot.prepare(<config>, ...)} for the
  * member archive {@code <config>.archiveContext()}.
- *
- * <p>The one exclusion is the backup's archive in {@code ClusterBackupApp.java}: it keeps no record checksums (the
- * replica replaces the backup and the file goes with it). The test fails when that file no longer exists, so the
- * exclusion is removed with it.</p>
  */
 public class ArchiveLaunchSitesTest {
 
@@ -35,7 +31,6 @@ public class ArchiveLaunchSitesTest {
             "\\b(Archive|ClusteredMediaDriver|ArchivingMediaDriver|ClusterBackupMediaDriver)\\.launch\\(");
     private static final Pattern KIT_PREPARE = Pattern.compile("\\bArchiveBoot\\.prepare\\(");
     private static final Pattern MATCH_PREPARE = Pattern.compile("\\bMatchArchiveBoot\\.prepare\\(");
-    private static final String EXCLUDED = "ClusterBackupApp.java";
 
     private static Path repoRoot() {
         Path p = Path.of("").toAbsolutePath();
@@ -147,7 +142,6 @@ public class ArchiveLaunchSitesTest {
         final Path root = repoRoot();
         final List<String> missing = new ArrayList<>();
         final List<String> sites = new ArrayList<>();
-        boolean excludedSeen = false;
         try (Stream<Path> modules = Files.list(root)) {
             for (final Path module : modules.filter(p -> Files.isDirectory(p.resolve("src").resolve("main"))).toList()) {
                 try (Stream<Path> files = Files.walk(module.resolve("src").resolve("main"))) {
@@ -158,17 +152,11 @@ public class ArchiveLaunchSitesTest {
                             continue;
                         }
                         sites.add(name);
-                        if (name.equals(EXCLUDED)) {
-                            excludedSeen = true;
-                            continue;
-                        }
                         missing.addAll(unprepared(name, source));
                     }
                 }
             }
         }
-        assertTrue("the exclusion names " + EXCLUDED + ", which no longer launches an archive: remove the exclusion",
-                excludedSeen);
         assertTrue("the scan found the engine's launch sites: " + sites,
                 sites.contains("AeronCluster.java") && sites.contains("SettlementJournalRuntime.java"));
         if (!missing.isEmpty()) {
@@ -206,7 +194,7 @@ public class ArchiveLaunchSitesTest {
     private static final Pattern AUTHORITY_INSTALL = Pattern.compile("\\.install\\(");
 
     /**
-     * Every archive context built in production code (except the backup's own archive) gets an
+     * Every archive context built in production code gets an
      * {@code ArchiveAuthority} installed in the same file: Aeron's archive default authenticates everyone and
      * authorises every request (purge, truncate, detach, delete) to any host that reaches the control port.
      */
@@ -222,7 +210,7 @@ public class ArchiveLaunchSitesTest {
                         final String code = code(Files.readString(f));
                         final String name = f.getFileName().toString();
                         final long contexts = NEW_ARCHIVE_CONTEXT.matcher(code).results().count();
-                        if (contexts == 0 || name.equals(EXCLUDED)) {
+                        if (contexts == 0) {
                             continue;
                         }
                         sites.add(name);

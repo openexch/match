@@ -3,24 +3,19 @@ package com.match.application.orderbook;
 
 import com.match.domain.FixedPoint;
 
-import java.lang.invoke.VarHandle;
 
 /**
  * Array-backed matching engine: holds a bid and an ask {@link ArrayOrderBook} and matches against
- * the opposing side. Drop-in replacement for {@link DirectMatchingEngine} behind {@link MatchingEngine}.
+ * the opposing side.
  *
- * <p>The match loop is structurally identical to the direct-index engine — only "price index"
- * becomes "level node id", and the level price comes from the node ({@link ArrayOrderBook#getLevelPrice})
- * instead of {@code base + idx*tick}. The sweep navigates by price value ({@link ArrayOrderBook#nextLevel}),
+ * <p>A level is a node id, and its price comes from the node ({@link ArrayOrderBook#getLevelPrice}).
+ * The sweep navigates by price value ({@link ArrayOrderBook#nextLevel}),
  * so it is robust even when a fully-consumed level is deleted from the tree mid-match.
  *
  * <p><b>Zero hot-path allocation.</b> Match results are written into a preallocated array.
  *
- * <p><b>Cross-thread market data.</b> The market-data flush thread calls {@link #collectTopLevels}
- * concurrently with matching. An AA tree mutates structurally, so the flush thread must not walk it.
- * Instead the writer (cluster thread) refreshes a top-of-book snapshot in {@link #publishTopOfBook}
- * after each command, guarded by a seqlock; {@link #collectTopLevels} is a lock-free seqlock read of
- * that snapshot. Price validity is enforced by {@link PriceRules} (re-homed from the book).
+ * <p><b>One thread.</b> The book is a tree that changes its shape, so nothing but the writer (cluster) thread may walk
+ * it, {@link #top} included. Price validity is enforced by {@link PriceRules} (re-homed from the book).
  */
 public final class ArrayMatchingEngine implements MatchingEngine {
 
@@ -226,10 +221,9 @@ public final class ArrayMatchingEngine implements MatchingEngine {
             if (matchCount >= maxMatchesPerOrder) {
                 // match#93: cap fired with crossing liquidity still here (loop guard proved
                 // takerRemainingQty>0 and an order at this level). Flag it so the caller terminates
-                // the taker at the cap instead of resting a crossed remainder.
+                // the taker at the cap instead of resting a crossed remainder. No log line: a client can
+                // cause this with every order. The Engine counts it.
                 matchLimitReached = true;
-                System.err.println("WARNING: Match limit reached (" + maxMatchesPerOrder
-                    + ") for order. Remaining qty: " + takerRemainingQty);
                 return;
             }
 
@@ -265,8 +259,6 @@ public final class ArrayMatchingEngine implements MatchingEngine {
             if (matchCount >= maxMatchesPerOrder) {
                 // match#93: cap fired mid-sweep with crossing liquidity still here — terminate at cap.
                 matchLimitReached = true;
-                System.err.println("WARNING: Match limit reached (" + maxMatchesPerOrder
-                    + ") for market buy order. Remaining budget: " + takerRemainingBudget);
                 return;
             }
 
@@ -351,155 +343,48 @@ public final class ArrayMatchingEngine implements MatchingEngine {
     public long getBidVersion() { return bidBook.getVersion(); }
     public long getAskVersion() { return askBook.getVersion(); }
 
-    // ==================== Cross-thread top-N (seqlock) ====================
+    /** The writer (cluster) thread only: it walks the live book. */
+    @Override
+    public void top(final TopOfBook into) {
+        collectSide(bidBook, into.bids);
+        collectSide(askBook, into.asks);
+        into.bookVersion = bookVersion;
+        into.bookTime = bookTime;
+    }
 
-    private static final int MAX_PUBLISH_LEVELS = 20;
+    private static void collectSide(final ArrayOrderBook book, final TopOfBook.Side side) {
+        side.clear(book.getVersion());
+        int node = book.isEmpty() ? NIL : book.getBestLevel();
+        while (node != NIL && !side.isFull()) {
+            final long price = book.getLevelPrice(node);
+            final long quantity = book.getTotalQuantity(node);
+            if (quantity > 0) {
+                side.add(price, quantity, book.getOrderCount(node));
+            }
+            node = book.nextLevel(price);
+        }
+    }
 
-    // Published snapshot — written by the writer thread, read by the flush thread under `publishSeq`.
-    private final long[] pubBidPrices = new long[MAX_PUBLISH_LEVELS];
-    private final long[] pubBidQuantities = new long[MAX_PUBLISH_LEVELS];
-    private final int[]  pubBidOrderCounts = new int[MAX_PUBLISH_LEVELS];
-    private final long[] pubAskPrices = new long[MAX_PUBLISH_LEVELS];
-    private final long[] pubAskQuantities = new long[MAX_PUBLISH_LEVELS];
-    private final int[]  pubAskOrderCounts = new int[MAX_PUBLISH_LEVELS];
-    private int pubBidCount;
-    private int pubAskCount;
-    private long pubBidVersion;
-    private long pubAskVersion;
-    private long pubBookVersion;
-    private long pubBookTime;
-
-    // Seqlock sequence: even = stable, odd = write in progress. Single writer.
-    private volatile long publishSeq = 0;
-    private long lastPubBidVersion = -1;
-    private long lastPubAskVersion = -1;
-
-    // Flush-thread-local copy (filled by collectTopLevels, read by getTop*). Single reader.
-    private final long[] topBidPrices = new long[MAX_PUBLISH_LEVELS];
-    private final long[] topBidQuantities = new long[MAX_PUBLISH_LEVELS];
-    private final int[]  topBidOrderCounts = new int[MAX_PUBLISH_LEVELS];
-    private final long[] topAskPrices = new long[MAX_PUBLISH_LEVELS];
-    private final long[] topAskQuantities = new long[MAX_PUBLISH_LEVELS];
-    private final int[]  topAskOrderCounts = new int[MAX_PUBLISH_LEVELS];
-    private volatile int topBidCount;
-    private volatile int topAskCount;
-    private volatile long collectedBidVersion;
-    private volatile long collectedAskVersion;
-    private volatile long collectedBookVersion;
-    private volatile long collectedBookTime;
-
-    // Single monotonic per-book version (writer thread; see MatchingEngine.setBookVersion).
+    // Single monotonic per-book version (see MatchingEngine.setBookVersion) and the cluster time stamped with it.
     private long bookVersion;
-    // The cluster time stamped with the version (writer thread; see MatchingEngine.setBookTime).
     private long bookTime;
 
-    /**
-     * Refresh the published top-of-book snapshot. Writer (cluster) thread only. Dirty-gated on book
-     * versions so an unchanged book costs only two volatile reads.
-     */
-    public void publishTopOfBook() {
-        long bv = bidBook.getVersion();
-        long av = askBook.getVersion();
-        if (bv == lastPubBidVersion && av == lastPubAskVersion) {
-            return; // nothing changed since last publish
-        }
-        lastPubBidVersion = bv;
-        lastPubAskVersion = av;
-
-        long s = publishSeq;
-        publishSeq = s + 1;            // odd: write in progress (release)
-        VarHandle.storeStoreFence();
-
-        pubBidCount = collectSide(bidBook, pubBidPrices, pubBidQuantities, pubBidOrderCounts);
-        pubAskCount = collectSide(askBook, pubAskPrices, pubAskQuantities, pubAskOrderCounts);
-        pubBidVersion = bv;
-        pubAskVersion = av;
-        pubBookVersion = bookVersion;
-        pubBookTime = bookTime;
-
-        VarHandle.storeStoreFence();
-        publishSeq = s + 2;           // even: done (release)
-    }
-
-    /** Walk one book best→worse for up to MAX_PUBLISH_LEVELS levels. Writer thread (safe tree walk). */
-    private int collectSide(ArrayOrderBook book, long[] prices, long[] quantities, int[] orderCounts) {
-        int count = 0;
-        if (!book.isEmpty()) {
-            int node = book.getBestLevel();
-            while (node != NIL && count < MAX_PUBLISH_LEVELS) {
-                long qty = book.getTotalQuantity(node);
-                if (qty > 0) {
-                    long price = book.getLevelPrice(node);
-                    prices[count] = price;
-                    quantities[count] = qty;
-                    orderCounts[count] = book.getOrderCount(node);
-                    count++;
-                    node = book.nextLevel(price);
-                } else {
-                    node = book.nextLevel(book.getLevelPrice(node));
-                }
-            }
-        }
-        return count;
-    }
-
-    /**
-     * Lock-free seqlock read of the published snapshot into the flush-thread-local top-* buffers.
-     * Flush thread only. Retries on a torn read; on persistent contention keeps the previous buffers
-     * (best-effort — this is advisory market data).
-     */
-    public void collectTopLevels(int maxLevels) {
-        for (int attempt = 0; attempt < 16; attempt++) {
-            long s1 = publishSeq;            // acquire
-            if ((s1 & 1L) != 0L) {
-                continue;                    // writer mid-update
-            }
-            VarHandle.loadLoadFence();
-
-            int bc = pubBidCount;
-            int ac = pubAskCount;
-            System.arraycopy(pubBidPrices, 0, topBidPrices, 0, bc);
-            System.arraycopy(pubBidQuantities, 0, topBidQuantities, 0, bc);
-            System.arraycopy(pubBidOrderCounts, 0, topBidOrderCounts, 0, bc);
-            System.arraycopy(pubAskPrices, 0, topAskPrices, 0, ac);
-            System.arraycopy(pubAskQuantities, 0, topAskQuantities, 0, ac);
-            System.arraycopy(pubAskOrderCounts, 0, topAskOrderCounts, 0, ac);
-            long bv = pubBidVersion;
-            long av = pubAskVersion;
-            long bookV = pubBookVersion;
-            long bookT = pubBookTime;
-
-            VarHandle.loadLoadFence();
-            if (publishSeq == s1) {          // clean read
-                topBidCount = bc;
-                topAskCount = ac;
-                collectedBidVersion = bv;
-                collectedAskVersion = av;
-                collectedBookVersion = bookV;
-                collectedBookTime = bookT;
-                return;
-            }
-        }
-        // Persistent contention: leave previous top-* in place.
-    }
-
-    public int getTopBidCount() { return topBidCount; }
-    public int getTopAskCount() { return topAskCount; }
-    public long[] getTopBidPrices() { return topBidPrices; }
-    public long[] getTopBidQuantities() { return topBidQuantities; }
-    public int[] getTopBidOrderCounts() { return topBidOrderCounts; }
-    public long[] getTopAskPrices() { return topAskPrices; }
-    public long[] getTopAskQuantities() { return topAskQuantities; }
-    public int[] getTopAskOrderCounts() { return topAskOrderCounts; }
-    public long getCollectedBidVersion() { return collectedBidVersion; }
-    public long getCollectedAskVersion() { return collectedAskVersion; }
     public void setBookVersion(long version) { this.bookVersion = version; }
     public long getBookVersion() { return bookVersion; }
-    public long getCollectedBookVersion() { return collectedBookVersion; }
     public void setBookTime(long clusterTime) { this.bookTime = clusterTime; }
     public long getBookTime() { return bookTime; }
-    public long getCollectedBookTime() { return collectedBookTime; }
-    public long getCollectedVersion() { return Math.max(collectedBidVersion, collectedAskVersion); }
+
+    // Node-local, read by no decision: written by the matching thread after a command, read by the scraper.
+    private volatile int fullerSideOrders;
+
+    public void publishFullerSide() {
+        final int orders = Math.max(bidBook.getOrderCount(), askBook.getOrderCount());
+        if (orders != fullerSideOrders) {
+            fullerSideOrders = orders;
+        }
+    }
+
+    public int fullerSideOrders() { return fullerSideOrders; }
 
     // ==================== Snapshot ====================
 
@@ -508,8 +393,7 @@ public final class ArrayMatchingEngine implements MatchingEngine {
 
     /**
      * Clear and restore from snapshot 4-tuples. Each order is re-validated against {@link PriceRules}
-     * so a tightened rule set (or a foreign/corrupt price) is loudly dropped and counted — the same
-     * "geometry mismatch is loud" guarantee the direct-index book gave via its storage geometry.
+     * so a tightened rule set (or a foreign/corrupt price) is loudly dropped and counted.
      */
     public int restoreFromSnapshot(long[] bidOrders, long[] askOrders) {
         bidBook.clear();
@@ -541,21 +425,6 @@ public final class ArrayMatchingEngine implements MatchingEngine {
         bidBook.clear();
         askBook.clear();
         matchCount = 0;
-        lastPubBidVersion = -1;
-        lastPubAskVersion = -1;
-        publishTopOfBook();
-    }
-
-    /**
-     * Reset the dirty gate (as {@link #clear()} does) and publish. A plain
-     * {@link #publishTopOfBook()} is gated on the side versions, so it could skip a restored book whose
-     * side versions happen to equal the last published ones, and it never re-stamps the book version.
-     */
-    @Override
-    public void republishTopOfBook() {
-        lastPubBidVersion = -1;
-        lastPubAskVersion = -1;
-        publishTopOfBook();
     }
 
     // ==================== Book access (diagnostics / tests) ====================

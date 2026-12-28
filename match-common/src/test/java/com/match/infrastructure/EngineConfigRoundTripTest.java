@@ -12,6 +12,7 @@ import org.junit.Test;
 import java.nio.ByteBuffer;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertThrows;
 
 /**
  * Wire round-trip test for the v10 EngineConfig ingress template (order-schema id=1,
@@ -53,7 +54,7 @@ public class EngineConfigRoundTripTest {
         EngineConfigEncoder.MarketsEncoder marketsEncoder = encoder
                 .wrapAndApplyHeader(buffer, 0, headerEncoder)
                 .configVersion(configVersion)
-                .impl(EngineImpl.DIRECT)
+                .impl(EngineImpl.ARRAY)
                 .bookCapacity(bookCapacity)
                 .maxMatchesPerOrder(maxMatchesPerOrder)
                 .maxOrdersPerLevel(maxOrdersPerLevel)
@@ -81,7 +82,7 @@ public class EngineConfigRoundTripTest {
                 buffer, headerDecoder.encodedLength(), headerDecoder.blockLength(), headerDecoder.version());
 
         assertEquals(configVersion, decoder.configVersion());
-        assertEquals(EngineImpl.DIRECT, decoder.impl());
+        assertEquals(EngineImpl.ARRAY, decoder.impl());
         assertEquals(bookCapacity, decoder.bookCapacity());
         assertEquals(maxMatchesPerOrder, decoder.maxMatchesPerOrder());
         assertEquals(maxOrdersPerLevel, decoder.maxOrdersPerLevel());
@@ -106,9 +107,11 @@ public class EngineConfigRoundTripTest {
     }
 
     @Test
-    public void engineConfigRoundTripsBothImplValues() {
+    public void arrayIsTheOnlyImplValue() {
+        assertEquals(0, EngineImpl.ARRAY.value());
         assertImplRoundTrips(EngineImpl.ARRAY);
-        assertImplRoundTrips(EngineImpl.DIRECT);
+        // 1 was a second book, removed: it decodes to nothing, so no old producer can select one.
+        assertThrows(IllegalArgumentException.class, () -> EngineImpl.get((short) 1));
     }
 
     private static void assertImplRoundTrips(EngineImpl impl) {

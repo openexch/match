@@ -34,6 +34,8 @@ public final class NodeMetrics {
     private long lastSnapshotSerializeNanos = -1;
     private long lastSnapshotOfferNanos = -1;
     private long lastSnapshotRecordNanos = -1;
+    private long lastSnapshotJournalWaitNanos = -1;
+    private long maxSnapshotJournalWaitNanos = -1;
 
     /**
      * The role this node holds and the wall clock (epoch ms) at which it took it, as one pair. Every election ends the
@@ -78,6 +80,13 @@ public final class NodeMetrics {
 
     public void stampSnapshot(long epochMs) {
         lastSnapshotMs = epochMs;
+    }
+
+    /** How long the service thread waited at a snapshot until the archive had recorded every journal record. */
+    public void stampSnapshotJournalWait(long waitNanos) {
+        lastSnapshotJournalWaitNanos = waitNanos;
+        maxSnapshotJournalWaitNanos = Math.max(maxSnapshotJournalWaitNanos, waitNanos);
+        publish();
     }
 
     /**
@@ -227,6 +236,63 @@ public final class NodeMetrics {
         return published;
     }
 
+    /**
+     * The recorded engine config (null before a genesis) and, for each of its markets, when this node had built it, in
+     * milliseconds of JVM uptime. Immutable, the array included. With it the command ledger the genesis or the restore
+     * installed for that config: its capacity is final and its gauges are volatile, the rest is the service thread's.
+     */
+    record RecordedConfig(com.match.application.engine.EngineConfigState config, long[] builtAtMs,
+                          com.match.application.engine.DurableCommandLedgerV2 ledger) { }
+
+    // Written on the service thread when it changes, read once per scrape.
+    private volatile RecordedConfig recordedConfig = new RecordedConfig(null, new long[0], null);
+
+    /**
+     * Service thread (or its start, before the endpoint is up): the config this node has recorded, its books built, and
+     * its ledger. Called when the config changed, never for an order.
+     */
+    public void engineConfig(final com.match.application.engine.EngineConfigState recorded,
+                             final com.match.application.engine.DurableCommandLedgerV2 ledger) {
+        engineConfig(recorded, ledger, ListingRoom.uptimeMs());
+    }
+
+    /** {@link #engineConfig}, with the time at which the books that are new in it were built. */
+    public void engineConfig(final com.match.application.engine.EngineConfigState recorded,
+                             final com.match.application.engine.DurableCommandLedgerV2 ledger, final long newBuiltAtMs) {
+        final long[] known = recordedConfig.builtAtMs();
+        final long[] builtAt = java.util.Arrays.copyOf(known, recorded == null ? 0 : recorded.markets.length);
+        for (int i = known.length; i < builtAt.length; i++) {
+            builtAt[i] = newBuiltAtMs; // a listed market is the last row
+        }
+        recordedConfig = new RecordedConfig(recorded, builtAt, ledger);
+    }
+
+    /** One read holds one version, its hash, its markets and its ledger. */
+    RecordedConfig recordedConfig() {
+        return recordedConfig;
+    }
+
+    // What this node has prepared for the next listing. Set once, before the endpoint is up.
+    private volatile java.util.function.Supplier<ListingPreparation> preparation = () -> ListingPreparation.NONE;
+
+    public void preparation(final java.util.function.Supplier<ListingPreparation> current) {
+        preparation = current;
+    }
+
+    ListingPreparation preparation() {
+        return preparation.get();
+    }
+
+    /** {@link ListingRoom#roomBytes} of this node now. Any thread. */
+    public long listingRoomBytes() {
+        // The config first: AddMarket takes the prepared parts before it records the market, so a market that is
+        // recorded here is no longer among the parts read after it, and is never counted as free.
+        final RecordedConfig recorded = recordedConfig;
+        final ListingPreparation prepared = preparation();
+        return ListingRoom.roomBytes(recorded, prepared, Runtime.getRuntime().maxMemory(),
+                ListingRoom.live());
+    }
+
     // ---- scraper-side reads (after acquire()) ----
 
     public long bucketCount(int idx) {
@@ -256,6 +322,14 @@ public final class NodeMetrics {
 
     public long lastSnapshotRecordNanos() {
         return lastSnapshotRecordNanos;
+    }
+
+    public long lastSnapshotJournalWaitNanos() {
+        return lastSnapshotJournalWaitNanos;
+    }
+
+    public long maxSnapshotJournalWaitNanos() {
+        return maxSnapshotJournalWaitNanos;
     }
 
     public int role() {

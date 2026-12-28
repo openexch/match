@@ -31,12 +31,10 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <maven.compiler.source>21</maven.compiler.source>
         <maven.compiler.target>21</maven.compiler.target>
-        <cluster-kit.version>0.1.72-runtime.20261224.startcheck</cluster-kit.version>
+        <cluster-kit.version>0.1.78-runtime.20261227.windowguard</cluster-kit.version>
         <aeron.version>1.54.3</aeron.version>
         <agrona.version>2.7.2</agrona.version>
         <sbe.version>1.40.1</sbe.version>
-        <disruptor.version>4.0.0</disruptor.version>
-        <netty.version>4.2.22.Final</netty.version>
         <gson.version>2.14.0</gson.version>
         <!-- Reproducible jars (maven-jar / shade entry times), so the match jar's source sha
              is derived by rebuilding the committed tree, as for the core jars. The Maven convention: a literal
@@ -94,20 +92,6 @@
                 <groupId>uk.co.real-logic</groupId>
                 <artifactId>sbe-tool</artifactId>
                 <version>${sbe.version}</version>
-            </dependency>
-
-            <!-- LMAX Disruptor -->
-            <dependency>
-                <groupId>com.lmax</groupId>
-                <artifactId>disruptor</artifactId>
-                <version>${disruptor.version}</version>
-            </dependency>
-
-            <!-- Netty -->
-            <dependency>
-                <groupId>io.netty</groupId>
-                <artifactId>netty-all</artifactId>
-                <version>${netty.version}</version>
             </dependency>
 
             <!-- Gson -->
@@ -188,6 +172,7 @@
                              as a process of its own gets them from KitTestSettings.childEnv(), which carries the same
                              values (KitTestSettingsTest checks they agree). -->
                         <systemPropertyVariables>
+                            <match.max.client.sessions>50</match.max.client.sessions>
                             <engine.shutdown.timeout.ms>4000</engine.shutdown.timeout.ms>
                             <engine.fatal.exit.grace.ms>5000</engine.fatal.exit.grace.ms>
                             <transport.external.driver.timeout.ms>30000</transport.external.driver.timeout.ms>
@@ -208,6 +193,7 @@
                             <retention.offbox>off</retention.offbox>
                             <retention.offbox.alarm.bytes>2147483648</retention.offbox.alarm.bytes>
                             <retention.offbox.stale.ms>3600000</retention.offbox.stale.ms>
+                            <retention.offbox.max.hold.bytes>4294967296</retention.offbox.max.hold.bytes>
                             <journal.retention.settlement>off</journal.retention.settlement>
                             <journal.retention.required.readers.settlement>ct-bridge</journal.retention.required.readers.settlement>
                             <journal.retention.poll.ms>60000</journal.retention.poll.ms>

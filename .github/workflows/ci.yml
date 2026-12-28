@@ -207,6 +207,9 @@ jobs:
           tar -xzf "$RUNNER_TEMP/build.tgz" --exclude='.m2/*'
           tar -xzf "$RUNNER_TEMP/build.tgz" -C "$HOME" .m2/repository/com/match
 
+      - name: Kernel socket buffer limits for the log channel
+        run: sudo sysctl -w net.core.rmem_max=16777216 net.core.wmem_max=16777216
+
       # Every test class except the cluster ones, which the cluster shards run. The excludes are the same name
       # patterns the shard script selects by, so between them every class runs exactly once.
       # The goals run directly, without the lifecycle: the classes are the compile job's. The surefire settings the
@@ -279,6 +282,9 @@ jobs:
           rm -rf ~/.m2/repository/com/match
           tar -xzf "$RUNNER_TEMP/build.tgz" --exclude='.m2/*'
           tar -xzf "$RUNNER_TEMP/build.tgz" -C "$HOME" .m2/repository/com/match
+
+      - name: Kernel socket buffer limits for the log channel
+        run: sudo sysctl -w net.core.rmem_max=16777216 net.core.wmem_max=16777216
 
       # The split is by runtime: .github/ci/cluster-test-timings.tsv holds each class's seconds from a green run,
       # and a class not in it yet runs under a default weight. The plan printed here is every shard's, so any one
@@ -440,7 +446,7 @@ jobs:
           # dependencies. Cross-repo dependencies resolve pinned from
           # Packages, as in the core repo's twin of this step.
           mvn -B -s .mvn-settings.xml clean package -pl "${JARS// /,}" -am -DskipTests \
-            -DbuildSha=$(git rev-parse --short=7 HEAD)
+            -DbuildSha=$(git rev-parse HEAD | cut -c1-7)
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -452,7 +458,7 @@ jobs:
             [ -f "$JAR" ] || { echo "::error::${JARS} lists $m but $JAR was not built"; exit 1; }
             unzip -p "$JAR" META-INF/MANIFEST.MF | tr -d '\r' | grep "^Build-Sha:" | sed "s/^/$m /"
             unzip -p "$JAR" META-INF/MANIFEST.MF | tr -d '\r' \
-              | grep -q "^Build-Sha: $(git rev-parse --short=7 HEAD)$" || {
+              | grep -q "^Build-Sha: $(git rev-parse HEAD | cut -c1-7)$" || {
               echo "::error::$m's Build-Sha does not match this commit"
               exit 1
             }
@@ -494,7 +500,7 @@ jobs:
               echo "::error::the release version did not land in $m's manifest"
               exit 1
             }
-            echo "$MF" | grep -q "^Build-Sha: $(git rev-parse --short=7 HEAD)$" || {
+            echo "$MF" | grep -q "^Build-Sha: $(git rev-parse HEAD | cut -c1-7)$" || {
               echo "::error::stamping the version dropped Build-Sha from $m's manifest"
               exit 1
             }
@@ -546,7 +552,8 @@ jobs:
           echo "published com.match:match-common:$V"
 
       # Consumers must MOVE to the new version, and no human remembers that reliably:
-      # open the bump PRs from here. Commits go through the contents API so GitHub
+      # open the bump PRs from here. A person merges them: a new wire version can need a
+      # change in the consumer first. Commits go through the contents API so GitHub
       # signs them (the consumer repo requires signed commits). Needs a cross-repo
       # fine-grained PAT in the CONSUMER_BUMP_TOKEN secret; until the secret exists
       # this step skips and says so. continue-on-error: a failed bump must not
@@ -602,7 +609,7 @@ jobs:
             # Reuse the open PR when there is one: retitle it to the version it now
             # carries (a stale title is a lie about what would merge) instead of
             # stacking another PR behind it.
-            BODY="Automated wire-artifact bump from openexch/match@${GITHUB_SHA::7}. CI green = the new wire decodes. This PR is REUSED by every match main push: its branch is reset onto ${REPO}'s main and re-stamped, so it always shows the current pin and never has to be rebased. Commits are unsigned BY DESIGN — signing keys never leave the operator's vault, so automation cannot sign. Where the base branch requires signatures: re-sign locally, then merge (the operator tooling squashes this PR into one signed commit and force-pushes; auto-merge finishes the rest)."
+            BODY="Automated wire-artifact bump from openexch/match@${GITHUB_SHA::7}. CI green = the new wire decodes. This PR is REUSED by every match main push: its branch is reset onto ${REPO}'s main and re-stamped, so it always shows the current pin and never has to be rebased. Commits are unsigned BY DESIGN — signing keys never leave the operator's vault, so automation cannot sign. Where the base branch requires signatures: re-sign locally, then merge (the operator tooling squashes this PR into one signed commit and force-pushes; a person merges it, it never merges itself)."
             PR=$(gh pr list --repo "openexch/${REPO}" --head "$BRANCH" --state open --json number --jq '.[0].number // empty')
             if [ -n "$PR" ]; then
               gh pr edit "$PR" --repo "openexch/${REPO}" --title "build: match-common ${V}" --body "$BODY"
@@ -611,8 +618,6 @@ jobs:
               gh pr create --repo "openexch/${REPO}" --base main --head "$BRANCH" \
                 --title "build: match-common ${V}" --body "$BODY"
             fi
-            gh pr merge --repo "openexch/${REPO}" --auto --squash "$BRANCH" \
-              || echo "${REPO}: auto-merge unavailable; PR stays open for a human"
           done
 
   # The full suite runs once a day, so nobody watches it: a red run on main opens an issue, the next green one closes it.
@@ -701,7 +706,7 @@ jobs:
         run: |
           set -euo pipefail
           unzip -p image-context/match-cluster.jar META-INF/MANIFEST.MF | tr -d '\r' \
-            | grep -q "^Build-Sha: $(git rev-parse --short HEAD)$" || {
+            | grep -q "^Build-Sha: $(git rev-parse HEAD | cut -c1-7)$" || {
             echo "::error::match-cluster.jar's Build-Sha does not match this commit"
             exit 1
           }

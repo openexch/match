@@ -23,7 +23,8 @@ import java.util.concurrent.locks.LockSupport;
  * applied, as one JSON object, for readers outside the cluster (an operator tool, a monitoring agent) that have
  * read-only access to the directory and no cluster session.
  *
- * <p><b>Threads.</b> The service thread only builds an immutable {@link Status} (on a FRESH or BUMP EngineConfig
+ * <p><b>Threads.</b> The service thread only builds an immutable {@link Status} (on a FRESH, BUMP or SWITCH
+ * EngineConfig, on an accepted AddMarket,
  * and after a config-bearing snapshot load, never on order traffic) and hands it over with one reference store
  * ({@link #submit}); the latest value wins. This writer's own thread renders the JSON and does every byte of file
  * I/O. Nothing in the cluster reads the file back: no replicated state, no reply and no snapshot depends on it.</p>

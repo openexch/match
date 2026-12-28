@@ -6,7 +6,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * The cluster-kit settings a member requires and has no default for, at the values the deploy files set: the lifecycle
+ * The session limit and the cluster-kit settings a member requires and has no default for: the lifecycle
  * bounds, the rejoin probe, {@code CLUSTER_PORT_STRIDE}, the retention floor and the off-box bound, and the settlement
  * journal's retention. The in-JVM tests get them as system properties from the surefire configuration (the pom carries
  * the same values; {@code KitTestSettingsTest} checks they agree); a test that starts a member as a process of its own
@@ -18,6 +18,7 @@ public final class KitTestSettings {
     private record Setting(String env, String property, String value) { }
 
     private static final Setting[] SETTINGS = {
+        new Setting("MATCH_MAX_CLIENT_SESSIONS", "match.max.client.sessions", "50"),
         new Setting("ENGINE_SHUTDOWN_TIMEOUT_MS", "engine.shutdown.timeout.ms", "4000"),
         new Setting("ENGINE_FATAL_EXIT_GRACE_MS", "engine.fatal.exit.grace.ms", "5000"),
         new Setting("TRANSPORT_EXTERNAL_DRIVER_TIMEOUT_MS", "transport.external.driver.timeout.ms", "30000"),
@@ -38,6 +39,7 @@ public final class KitTestSettings {
         new Setting("RETENTION_OFFBOX", "retention.offbox", "off"),
         new Setting("RETENTION_OFFBOX_ALARM_BYTES", "retention.offbox.alarm.bytes", "2147483648"),
         new Setting("RETENTION_OFFBOX_STALE_MS", "retention.offbox.stale.ms", "3600000"),
+        new Setting("RETENTION_OFFBOX_MAX_HOLD_BYTES", "retention.offbox.max.hold.bytes", "4294967296"),
         new Setting("JOURNAL_RETENTION_SETTLEMENT", "journal.retention.settlement", "off"),
         // the reader that settles the journal's fills: a test that turns the mode on registers it
         new Setting("JOURNAL_RETENTION_REQUIRED_READERS_SETTLEMENT", "journal.retention.required.readers.settlement",

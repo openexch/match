@@ -66,7 +66,7 @@ public class BehaviourTwoOnlyTest {
                     LaunchModeServices.stateWithoutLogTime(r.snapshot()));
 
             // Positive control: after the genesis the same create is applied.
-            MeSessionAuthorityTest.applyAs(r, ADMIN, new Entry(engineConfig(1, 2, G, 14, 1_000), p += 128, p));
+            MeSessionAuthorityTest.applyAs(r, ADMIN, new Entry(engineConfig(1, 2, G, 15, 1_000), p += 128, p));
             assertEquals(List.of(Decision.FRESH), r.h.decisions);
             assertFalse(MeSessionAuthorityTest.applyAs(r, FORWARDER,
                     new Entry(durableCreate(0, 100, 9001, 0, 59_000, 1), p += 128, p)).isEmpty());
@@ -102,14 +102,14 @@ public class BehaviourTwoOnlyTest {
         for (final long t : new long[] {1, 3}) {
             try (Replica r = new Replica()) {
                 assertTrue(MeSessionAuthorityTest.applyAs(r, ADMIN,
-                        new Entry(engineConfig(1, t, G, 14, 1_000), 64L, 1_000L)).isEmpty());
+                        new Entry(engineConfig(1, t, G, 15, 1_000), 64L, 1_000L)).isEmpty());
                 assertEquals("behaviour " + t, List.of(Decision.REJECTED_INVALID), r.h.decisions);
                 assertNull(r.h.engine.getEngineConfig());
                 assertTrue(r.h.engine.isVirgin());
                 assertEquals("a refused genesis halts nothing", 0, r.h.failFast.get());
                 // the behaviour-2 genesis then binds
                 assertEquals(1, MeSessionAuthorityTest.applyAs(r, ADMIN,
-                        new Entry(engineConfig(1, 2, G, 14, 1_000), 192L, 1_001L)).size());
+                        new Entry(engineConfig(1, 2, G, 15, 1_000), 192L, 1_001L)).size());
                 assertEquals(Decision.FRESH, r.h.decisions.get(1));
                 assertEquals(G, r.h.engine.meIdentity().meEpoch());
             }
@@ -121,7 +121,7 @@ public class BehaviourTwoOnlyTest {
         try (Replica r = new Replica()) {
             r.h.engine.setTradeIdGenerator(9);
             assertTrue(MeSessionAuthorityTest.applyAs(r, ADMIN,
-                    new Entry(engineConfig(1, 2, G, 14, 1_000), 64L, 1_000L)).isEmpty());
+                    new Entry(engineConfig(1, 2, G, 15, 1_000), 64L, 1_000L)).isEmpty());
             assertEquals(List.of(Decision.REJECTED_INVALID), r.h.decisions);
             assertEquals(1, r.h.sm.nonVirginGenesisCount());
             assertNull(r.h.engine.getEngineConfig());

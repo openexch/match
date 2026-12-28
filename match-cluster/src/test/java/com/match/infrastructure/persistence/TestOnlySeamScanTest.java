@@ -102,7 +102,7 @@ public class TestOnlySeamScanTest {
         Files.writeString(root.resolve("Boot.java"), String.join("\n",
                 "class Boot {",
                 "  void a(E e) { var d = new SbeDemuxer(e, 14); }",
-                "  void b(SbeDemuxer d) { d.setMaxSupportedVersionForTest(14); }",
+                "  void b(SbeDemuxer d) { d.setMaxSupportedVersionForTest(15); }",
                 "  void c() { com.openexchange.cluster.MemberCompat.TestSeam.fromSystemProperties(); }",
                 "  // new SbeDemuxer(e, 14); TestSeam; d.setEntryLengthsForTest(x);",
                 "  void setThingForTest(int x) { }",

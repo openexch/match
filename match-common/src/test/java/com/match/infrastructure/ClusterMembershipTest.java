@@ -147,30 +147,19 @@ public class ClusterMembershipTest {
     }
 
     @Test
-    public void aRequiredHostOfAProcessThatIsNotAMemberIsRefusedNotDefaulted() {
-        assertEquals("BACKUP_HOST is required (this backup node's address)", refusalOf(() -> ClusterMembership.required(
-                map()::get, map()::get, "BACKUP_HOST", "backup.host", "this backup node's address")));
-        assertEquals("10.0.0.9", ClusterMembership.required(map("BACKUP_HOST", "10.0.0.9")::get, map()::get,
-                "BACKUP_HOST", "backup.host", "this backup node's address"));
-        assertEquals("[CLUSTER-MEMBERSHIP] REFUSED BACKUP_HOST is required (this backup node's address)",
-                lineOf(() -> ClusterMembership.required(map()::get, map()::get, "BACKUP_HOST", "backup.host",
-                        "this backup node's address")));
-    }
-
-    @Test
     public void aRequiredNumberIsRefusedNotDefaulted() {
-        assertEquals("BACKUP_INTERVAL_SEC is required (seconds between backup queries)",
-                refusalOf(() -> ClusterMembership.integer(map()::get, map()::get, "BACKUP_INTERVAL_SEC",
-                        "backup.interval.sec", "seconds between backup queries", 1, 86_400)));
+        assertEquals("LIMIT_SEC is required (seconds between queries)",
+                refusalOf(() -> ClusterMembership.integer(map()::get, map()::get, "LIMIT_SEC",
+                        "limit.sec", "seconds between queries", 1, 86_400)));
         for (final String bad : new String[]{"0", "86401", "1.5", "x"}) {
-            assertEquals("BACKUP_INTERVAL_SEC '" + bad + "' is not an integer in 1..86400",
-                    refusalOf(() -> ClusterMembership.integer(map("BACKUP_INTERVAL_SEC", bad)::get, map()::get,
-                            "BACKUP_INTERVAL_SEC", "backup.interval.sec", "seconds", 1, 86_400)));
+            assertEquals("LIMIT_SEC '" + bad + "' is not an integer in 1..86400",
+                    refusalOf(() -> ClusterMembership.integer(map("LIMIT_SEC", bad)::get, map()::get,
+                            "LIMIT_SEC", "limit.sec", "seconds", 1, 86_400)));
         }
-        assertEquals(60, ClusterMembership.integer(map()::get, map("backup.interval.sec", "60")::get,
-                "BACKUP_INTERVAL_SEC", "backup.interval.sec", "seconds", 1, 86_400));
-        assertEquals(0, ClusterMembership.integer(map("BACKUP_STALL_EXIT_SEC", "0")::get, map()::get,
-                "BACKUP_STALL_EXIT_SEC", "backup.stall.exit.sec", "seconds", 0, 86_400));
+        assertEquals(60, ClusterMembership.integer(map()::get, map("limit.sec", "60")::get,
+                "LIMIT_SEC", "limit.sec", "seconds", 1, 86_400));
+        assertEquals(0, ClusterMembership.integer(map("LIMIT_SEC", "0")::get, map()::get,
+                "LIMIT_SEC", "limit.sec", "seconds", 0, 86_400));
     }
 
     private static String refusalOf(final Runnable r) {
@@ -178,17 +167,6 @@ public class ClusterMembershipTest {
             r.run();
         } catch (final IllegalArgumentException e) {
             return e.getMessage();
-        }
-        fail("expected a refusal");
-        return null;
-    }
-
-    private static String lineOf(final Runnable r) {
-        try {
-            r.run();
-        } catch (final ClusterMembership.Refused e) {
-            assertEquals(78, e.exitCode());
-            return e.line();
         }
         fail("expected a refusal");
         return null;

@@ -9,7 +9,7 @@
 #
 # ==================================================================
 
-.PHONY: tune tune-report audit-arm install install-deps optimize-os help build build-java build-cluster sbe os-check determinism update-goldens
+.PHONY: tune tune-report audit-arm install-deps optimize-os help build build-java build-cluster sbe os-check determinism update-goldens
 
 # ==================== CONFIGURATION ====================
 PROJECT_DIR := $(shell pwd)
@@ -86,26 +86,6 @@ audit-arm:
 		echo "  ⚠ auditd unavailable; skipping (install it to arm the ag#68 watch)"; \
 	fi
 
-install:
-	@echo "╔══════════════════════════════════════════════════════════════════╗"
-	@echo "║           Installing Matching Engine Cluster                     ║"
-	@echo "╚══════════════════════════════════════════════════════════════════╝"
-	@echo ""
-	@echo "→ Step 1/2: Building Java components..."
-	@mvn clean package -DskipTests -q
-	@echo "  ✓ Java components built"
-	@echo ""
-	@echo "→ Step 2/2: Cleaning cluster state..."
-	@rm -rf /dev/shm/aeron-* 2>/dev/null || true
-	@rm -rf /dev/shm/aeron-cluster/node0/* /dev/shm/aeron-cluster/node1/* /dev/shm/aeron-cluster/node2/* 2>/dev/null || true
-	@rm -rf /dev/shm/aeron-cluster/backup/* 2>/dev/null || true
-	@mkdir -p /dev/shm/aeron-cluster/node0 /dev/shm/aeron-cluster/node1 /dev/shm/aeron-cluster/node2 /dev/shm/aeron-cluster/backup
-	@echo "  ✓ Cluster state cleaned"
-	@echo ""
-	@echo "╔══════════════════════════════════════════════════════════════════╗"
-	@echo "║  ✓ Match engine built!                                           ║"
-	@echo "╚══════════════════════════════════════════════════════════════════╝"
-
 # Transport-critical tuning (idempotent, before/after report, safe without sudo).
 # ISOLATED_CORES/NIC env-overridable; see deploy/tuning/system-tuning.sh header.
 # optimize-os below keeps the broader system knobs (TCP, swappiness, scheduler).
@@ -178,8 +158,9 @@ build-cluster:
 
 # ==================== CODE GENERATION ====================
 
+# Both schemas (order, ME journal), with the generator version and settings of the build itself.
 sbe:
-	java --add-opens java.base/jdk.internal.misc=ALL-UNNAMED -Dsbe.generate.ir=true -Dsbe.target.language=Java -Dsbe.target.namespace=com.match.infrastructure.generated -Dsbe.output.dir=match-common/src/main/java -Dsbe.errorLog=yes -jar binaries/sbe-all-1.35.3.jar match-common/src/main/resources/sbe/order-schema.xml
+	mvn -q -pl match-common generate-sources
 
 # ==================== SETUP (run once) ====================
 
@@ -210,11 +191,10 @@ help:
 	@echo ""
 	@echo "Build & Setup:"
 	@echo "  make install-deps       Install system dependencies (once)"
-	@echo "  make install            Build Java and clean cluster state"
 	@echo "  make build              Build all Java modules"
 	@echo "  make build-java         Build all Java modules"
 	@echo "  make build-cluster      Build cluster module only"
-	@echo "  make sbe                Generate SBE codec classes"
+	@echo "  make sbe                Generate the SBE codec classes (every build does it too)"
 	@echo ""
 	@echo "System:"
 	@echo "  make optimize-os        OS tuning for low latency (sudo)"

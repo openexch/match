@@ -26,7 +26,7 @@ public class MatchRestoreVerifierTest {
     }
 
     static void writeExport(Path dir, boolean genesis) throws Exception {
-        writeExport(dir, genesis, appVersion(7, 0));
+        writeExport(dir, genesis, appVersion(8, 0));
     }
 
     private static byte[] appVersion(int generation, int level) {
@@ -36,11 +36,11 @@ public class MatchRestoreVerifierTest {
 
     static void writeExport(Path dir, boolean genesis, byte[] term) throws Exception {
         try (Replica writer = new Replica()) {
-            writer.apply(new Entry(engineConfig(1, 2, genesis ? 24301 : 42, 14, genesis ? 4096 : 50), 64, 1000));
+            writer.apply(new Entry(engineConfig(1, 2, genesis ? 24301 : 42, 15, genesis ? 4096 : 50), 64, 1000));
             if (!genesis) writer.apply(new Entry(create(11, 0, 100, 0, 59000, 2), 192, 1001));
             Files.write(dir.resolve("snapshot.bin"), writer.snapshot());
             // a leader change after the snapshot: the term's position and its leader's member version are state
-            writer.h.engine.onLeadershipTerm(384, com.openexchange.cluster.MemberCompat.of(7, 0));
+            writer.h.engine.onLeadershipTerm(384, com.openexchange.cluster.MemberCompat.of(8, 0));
             byte[] take = create(12, 0, 101, 1, 59000, 1);
             if (genesis) writer.h.engine.advanceLogTime(1003);
             else writer.apply(new Entry(take, 448, 1003));
@@ -83,9 +83,30 @@ public class MatchRestoreVerifierTest {
         assertTrue(json, json.contains("\"meEpoch\":24301,\"journalSeq\":1,\"tradeId\":0,\"liveOrders\":0"));
     }
 
+    /** A listing in the tail is applied by the offline reader as by the member that wrote the export. */
+    @Test public void replaysAListing() throws Exception {
+        final byte[] start;
+        final byte[] live;
+        final byte[] listing = addMarket(42, 1, 2, "NEW");
+        final byte[] order = DurableLedgerV2Test.createOn(2, 11, 0, 100, 0, 59000, 2);
+        try (Replica writer = new Replica()) {
+            writer.apply(new Entry(engineConfig(1, 2, 42, 15, 50), 64, 1000));
+            start = writer.snapshot();
+            writer.apply(new Entry(listing, 192, 1001));
+            writer.apply(new Entry(order, 320, 1002));
+            live = writer.snapshot();
+        }
+        final MatchRestoreVerifier reader = reader(start);
+        reader.onSessionOpen(1, 64, 1000, ClusterPrincipal.anyUser(ClusterSessionClass.ADMIN, 1).encode());
+        reader.onSessionOpen(2, 64, 1000, ClusterPrincipal.anyUser(ClusterSessionClass.FORWARDER, 1).encode());
+        reader.onSessionMessage(1, 192, 1001, new org.agrona.concurrent.UnsafeBuffer(listing), 0, listing.length);
+        reader.onSessionMessage(2, 320, 1002, new org.agrona.concurrent.UnsafeBuffer(order), 0, order.length);
+        assertArrayEquals(live, image(reader));
+    }
+
     /** The leader's member version is part of the state: an export without it, or with another one, does not verify. */
     @Test public void aTermNeedsItsLeadersVersion() throws Exception {
-        for (byte[] term : new byte[][]{new byte[0], new byte[3], new byte[8], appVersion(7, 1)}) {
+        for (byte[] term : new byte[][]{new byte[0], new byte[3], new byte[8], appVersion(8, 1)}) {
             Path dir = temp.newFolder().toPath();
             writeExport(dir, false, term);
             assertThrows("term payload of " + term.length, Exception.class, () -> MatchRestoreVerifier.verify(dir));
@@ -96,11 +117,11 @@ public class MatchRestoreVerifierTest {
     @Test public void aRepeatedTermEventChangesNothing() throws Exception {
         final byte[] start;
         try (Replica writer = new Replica()) {
-            writer.apply(new Entry(engineConfig(1, 2, 42, 14, 50), 64, 1000));
+            writer.apply(new Entry(engineConfig(1, 2, 42, 15, 50), 64, 1000));
             start = writer.snapshot();
         }
-        final int older = com.openexchange.cluster.MemberCompat.of(7, 0).appVersion();
-        final int newer = com.openexchange.cluster.MemberCompat.of(7, 1).appVersion();
+        final int older = com.openexchange.cluster.MemberCompat.of(8, 0).appVersion();
+        final int newer = com.openexchange.cluster.MemberCompat.of(8, 1).appVersion();
         final MatchRestoreVerifier live = reader(start);
         live.onNewLeadershipTermEvent(1, 192, 1001, java.util.concurrent.TimeUnit.MICROSECONDS, older);
         final byte[] first = image(live);
