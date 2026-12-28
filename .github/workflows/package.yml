@@ -189,14 +189,7 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      # CI's Maven repository, restored and never saved here; it only saves downloads.
-      - name: Restore the Maven repository
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/.m2/repository
-          key: maven-repo-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}
-          restore-keys: maven-repo-${{ runner.os }}-
-
+      # No Maven cache here: the published jars are built from freshly downloaded dependencies.
       - name: Package
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
