@@ -195,6 +195,41 @@ final class MeShadowRig implements AutoCloseable {
         return new File(m.baseDir(), ClusterConfig.CLUSTER_SUB_DIR);
     }
 
+    private static long logRecording(final Member m) {
+        try (RecordingLog log = new RecordingLog(clusterDir(m), false)) {
+            return log.findLastTermRecordingId();
+        }
+    }
+
+    /** How far this live member's log is recorded: the end of an entry. */
+    static long logEnd(final Member m) {
+        try (AeronArchive archive = AeronArchive.connect(
+                m.cfg.aeronArchiveContext().clone().aeronDirectoryName(m.driverDir()))) {
+            return archive.getRecordingPosition(logRecording(m));
+        }
+    }
+
+    /** The log of this closed member ends at {@code position}, as after a power loss. */
+    static void cutLog(final Member closed, final long position) {
+        final long recordingId = logRecording(closed);
+        final String dir = closed.driverDir() + "-cut";
+        try (io.aeron.archive.ArchivingMediaDriver driver = io.aeron.archive.ArchivingMediaDriver.launch(
+                new io.aeron.driver.MediaDriver.Context().aeronDirectoryName(dir)
+                        .threadingMode(io.aeron.driver.ThreadingMode.SHARED).dirDeleteOnStart(true)
+                        .dirDeleteOnShutdown(true),
+                new io.aeron.archive.Archive.Context().aeronDirectoryName(dir)
+                        .archiveDir(new File(closed.baseDir(), ClusterConfig.ARCHIVE_SUB_DIR))
+                        .controlChannelEnabled(false).recordingEventsEnabled(false)
+                        .archiveClientContext(new AeronArchive.Context().controlResponseChannel("aeron:ipc"))
+                        .replicationChannel("aeron:udp?endpoint=localhost:0")
+                        .threadingMode(io.aeron.archive.ArchiveThreadingMode.SHARED));
+             AeronArchive archive = AeronArchive.connect(new AeronArchive.Context().aeronDirectoryName(dir)
+                     .controlRequestChannel("aeron:ipc").controlResponseChannel("aeron:ipc"))) {
+            assertTrue("something to lose", position < archive.getStopPosition(recordingId));
+            archive.truncateRecording(recordingId, position);
+        }
+    }
+
     /** What a stop between the images and the consensus module's entry leaves: the newest snapshot does not count. */
     static void forgetNewestSnapshot(final Member closed) {
         try (RecordingLog log = new RecordingLog(clusterDir(closed), false)) {

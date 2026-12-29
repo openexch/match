@@ -27,6 +27,8 @@ final class MeStubCluster implements Cluster {
     final List<long[]> schedules = new ArrayList<>(); // {correlationId, deadline}
     final List<ClientSession> sessions = new ArrayList<>();
     ExpiredTimerCountModel consensusModule;
+    /** Not there: a test that needs files in it sets its own. */
+    java.io.File clusterDir = new java.io.File("/dev/shm/no-cluster-dir-of-this-test");
 
     public Role role() { return role; }
     public long logPosition() { return logPosition; }
@@ -41,7 +43,8 @@ final class MeStubCluster implements Cluster {
     public Aeron aeron() { throw new UnsupportedOperationException(); }
     /** Names a media driver that is not there: a test on this stub opens no stream. */
     public ClusteredServiceContainer.Context context() {
-        return new ClusteredServiceContainer.Context().aeronDirectoryName("/dev/shm/no-driver-of-this-test");
+        return new ClusteredServiceContainer.Context().aeronDirectoryName("/dev/shm/no-driver-of-this-test")
+                .clusterDir(clusterDir);
     }
 
     public ClientSession getClientSession(final long id) {

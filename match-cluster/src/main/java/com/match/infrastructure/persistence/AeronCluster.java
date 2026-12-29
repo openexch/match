@@ -44,6 +44,8 @@ public class AeronCluster {
     private static final java.util.concurrent.atomic.AtomicReference<String> LAST_ERROR_SIGNATURE =
             new java.util.concurrent.atomic.AtomicReference<>("");
     private static final AtomicLong IDENTICAL_ERROR_COUNT = new AtomicLong();
+    /** An error whose text changes each time, or that others come in between of; the streak does not see it. */
+    static final RepeatedErrorLoop ERROR_LOOP = new RepeatedErrorLoop();
 
     /**
      * Runs the node until it stops, then exits through the kit's {@link EngineLifecycle} (the same code
@@ -165,11 +167,28 @@ public class AeronCluster {
         // a host restart. The boot holds each archive's lock for the life of this process.
         final com.openexchange.cluster.ArchiveDurability durability = com.openexchange.cluster.ArchiveDurability.fromEnv();
         final java.util.function.Consumer<String> archiveLog = AeronCluster::archiveLine;
-        final MatchArchiveBoot archiveBoot = MatchArchiveBoot.prepare(clusterConfig, journalRuntime, durability, build,
-                archiveLog, TransportConfig.driverMode() == DriverMode.EXTERNAL
-                        ? MatchArchiveBoot.externalDriverPeers(clusterConfig, TransportConfig.aeronDir(nodeId),
-                                archiveLog)
-                        : null);
+        final com.openexchange.cluster.MemberDroppedEntries dropped = appService.watchDroppedEntries(
+                readiness -> new com.openexchange.cluster.MemberDroppedEntries(
+                        clusterConfig.consensusModuleContext().clusterDir(), nodeId, lifecycle, readiness,
+                        com.openexchange.cluster.MemberDroppedEntries.others(hostAddresses, nodeId, member ->
+                                com.openexchange.cluster.ClusterPorts.nodeEndpointPort(member, portBase, "", null)),
+                        AeronCluster::droppedLine));
+        final MatchArchiveBoot archiveBoot;
+        try {
+            archiveBoot = MatchArchiveBoot.prepare(clusterConfig, journalRuntime, durability, build,
+                    archiveLog, TransportConfig.driverMode() == DriverMode.EXTERNAL
+                            ? MatchArchiveBoot.externalDriverPeers(clusterConfig, TransportConfig.aeronDir(nodeId),
+                                    archiveLog)
+                            : null, TransportConfig.driverMode() != DriverMode.EXTERNAL);
+        } catch (final com.openexchange.cluster.ArchiveBoot.Refused refused) {
+            if (!com.openexchange.cluster.MemberDroppedEntries.needsRepair(refused)) {
+                throw refused;
+            }
+            // no good snapshot is left: up, not ready, and out of the cluster until this member is made again
+            dropped.holdForRepair(refused, lifecycle, build, "match", appService.nodeEndpointPort());
+            dropped.close();
+            return;
+        }
         appService.archiveBoot(archiveBoot);
 
         // Route Aeron driver/archive/consensus/service errors to the application logger so
@@ -184,7 +203,7 @@ public class AeronCluster {
         // counts every error of the member itself, so what Aeron would print is said already.
         System.setProperty(io.aeron.CommonContext.FALLBACK_LOGGER_PROP_NAME, "no_op");
         final AgentExit agentExit = new AgentExit("Match Engine node", lifecycle);
-        clusterConfig.errorHandler(errorHandler(lifecycle, driverMode, agentExit));
+        clusterConfig.errorHandler(dropped.errorHandler(errorHandler(lifecycle, driverMode, agentExit)));
         clusterConfig.agentThreads(agentExit);
 
         // Idle strategies for consensus module, service container and (embedded mode only)
@@ -227,6 +246,7 @@ public class AeronCluster {
         //await DNS resolution of all the hostnames
         hostAddresses.forEach(AeronCluster::awaitDnsResolution);
 
+        dropped.start();
         try {
             if (driverMode == DriverMode.EXTERNAL) {
                 launchWithExternalDriver(clusterConfig, appService, nodeId, lifecycle, journalRuntime, archiveBoot,
@@ -236,6 +256,7 @@ public class AeronCluster {
                         archiveBoot, agentExit);
             }
         } finally {
+            dropped.close();
             // after every archive closed: the member archive's lock (the journal runtime releases its own)
             archiveBoot.close();
         }
@@ -258,6 +279,11 @@ public class AeronCluster {
     /** What every Aeron component of this member reports its errors to. */
     static ErrorHandler errorHandler(final EngineLifecycle lifecycle, final DriverMode driverMode,
                                      final AgentExit agentExit) {
+        return errorHandler(lifecycle, driverMode, agentExit, ERROR_LOOP);
+    }
+
+    static ErrorHandler errorHandler(final EngineLifecycle lifecycle, final DriverMode driverMode,
+                                     final AgentExit agentExit, final RepeatedErrorLoop errorLoop) {
         final RepeatedErrorLog errors = errorLog();
         lifecycle.beforeLastLine(errors::printOpenCounts);
         return (Throwable t) -> {
@@ -288,6 +314,12 @@ public class AeronCluster {
                         + "(hot-loop, match#35): " + ClientInputErrors.line(t) + "; local state likely needs reseed/recovery"
                         + " (a reseed sets the settlement journal's folder aside too)");
             }
+            final RepeatedErrorLoop.Finding loop = errorLoop.onError(t);
+            if (loop != null && loop.endsMember()) {
+                lifecycle.fatal(EXIT_HOT_LOOP, loop.line());
+            } else if (loop != null) {
+                log.error("%s", loop.line());
+            }
             // In EXTERNAL mode a dead media driver surfaces as a FATAL AeronException (e.g.
             // DriverTimeoutException); an agent can also terminate unexpectedly. The lifecycle closes the
             // components and then halts with 1, never 0: non-daemon application threads
@@ -301,7 +333,17 @@ public class AeronCluster {
      * had acknowledged), everything else as status.
      */
     private static void archiveLine(final String line) {
-        if (line.contains(" REFUSED ") || line.contains("[ARCHIVE-HOST-RESTART] CUT ")) {
+        if (line.contains(" REFUSED ") || line.contains("[ARCHIVE-HOST-RESTART] CUT ")
+                || line.contains(" CRITICAL: ")) {
+            log.error("%s", line);
+        } else {
+            log.status(line);
+        }
+    }
+
+    /** A line about dropped entries, of the member's watch or of the archive boot. */
+    private static void droppedLine(final String line) {
+        if (line.contains("CRITICAL")) {
             log.error("%s", line);
         } else {
             log.status(line);

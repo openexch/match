@@ -141,6 +141,55 @@ public class MeShadowClusterTest {
     }
 
     /**
+     * Full snapshots. A member's log lost its end, its journal holds the records of the lost entries, and its next writer
+     * records nothing. No snapshot of that run can stand above the journal, because a snapshot waits for the archive: the
+     * start after it replays the log and writes the records again.
+     */
+    @Test(timeout = 600_000)
+    public void withFullSnapshotsNoStateGetsAheadOfAJournalThatRecordsNothing() throws Exception {
+        try (MeShadowRig r = new MeShadowRig(28500, "full-journal-lost-end")) {
+            r.extra.put(Key.SNAPSHOT_MODE, "off");
+            r.h.journalArchives = true;
+            r.start();
+            r.orders(200);
+            final long first = r.snapshot();
+            r.orders(50);
+            final Member f = r.followers(r.h.awaitLeaderQuietly()).get(0);
+            final long end = MeShadowRig.logEnd(f);
+            r.orders(50);
+            final long lost = f.engine().meIdentity().nextJournalSeq() - 1;
+            r.await(() -> MeShadowRig.journalWithoutGapTo(f) == lost, "the journal of the entries that are lost next");
+            f.close();
+            MeShadowRig.cutLog(f, end);
+            com.match.infrastructure.journal.JournalDrainGate.install(() -> false);
+            try {
+                f.start();
+            } finally {
+                com.match.infrastructure.journal.JournalDrainGate.install(null);
+            }
+            r.restarted(f);
+            r.awaitJoined(f);
+            r.orders(50);
+            final Member leader = r.h.awaitLeaderQuietly();
+            r.h.snapshot(leader, r.client);
+            assertTrue("the others have the snapshot", leader.newestSnapshot() > first);
+            final long until = System.nanoTime() + 40_000_000_000L; // the wait at a snapshot ends the member after 30 s
+            r.await(() -> {
+                assertEquals("no snapshot over records that are not there", first, f.newestSnapshot());
+                return System.nanoTime() - until > 0;
+            }, "the end of the snapshot's wait");
+            f.close();
+            f.start();
+            r.restarted(f);
+            r.awaitJoined(f);
+            r.orders(50);
+            final long head = f.engine().meIdentity().nextJournalSeq() - 1;
+            assertTrue("past the lost ones: " + lost + " < " + head, lost < head);
+            r.await(() -> MeShadowRig.journalWithoutGapTo(f) == head, "every record in the journal, up to " + head);
+        }
+    }
+
+    /**
      * No image at the snapshot: the older one, and the log up to the snapshot. In that piece of the log one session
      * closes that the image holds open, and another opens, trades and closes.
      */

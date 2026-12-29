@@ -76,6 +76,17 @@ public final class ErrorHandlerMain {
                     });
                     other.close();
                 }
+                // a replay that fails again and again as the recorded one did, on a clock of its own
+                case "replay-loop" -> {
+                    final long[] nowNs = {0};
+                    final ErrorHandler looping = AeronCluster.errorHandler(lifecycle, DriverMode.EMBEDDED, agentExit,
+                            new RepeatedErrorLoop(() -> nowNs[0]));
+                    for (int failure = 0; failure < RepeatedErrorLoopTest.RECORDED_FAILURES; failure++) {
+                        looping.onError(RepeatedErrorLoopTest.archiveSays(failure));
+                        looping.onError(RepeatedErrorLoopTest.consensusModuleSays(failure));
+                        nowNs[0] += RepeatedErrorLoopTest.RECORDED_STEP_NS;
+                    }
+                }
                 default -> handler.onError(error(args[0]));
             }
         }

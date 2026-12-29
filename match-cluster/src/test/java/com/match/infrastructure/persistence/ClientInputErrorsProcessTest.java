@@ -611,6 +611,14 @@ public class ClientInputErrorsProcessTest {
         assertTrue(node.log(), node.log().contains("agent archive-conductor ended while the process runs"));
     }
 
+    /** Two reports of each failure, every one with ids of its own: no two in a row are the same. */
+    @Test(timeout = 120_000)
+    public void aReplayThatFailsAgainAndAgainEndsTheMember() throws Exception {
+        final String log = repeated("replay-loop", 1, HOT_LOOP);
+        assertTrue(tail(log), log.contains("Aeron errors of one kind within 30 s")
+                && log.contains("replayPosition=# (segmentFilePosition=#"));
+    }
+
     private String repeated(final String kind, final int times, final int expectedExit) throws Exception {
         return repeated(kind, times, expectedExit, false);
     }

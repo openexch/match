@@ -45,7 +45,7 @@ The cluster state lives in `/var/lib/openexchange/match/cluster` (`BASE_DIR`), t
 ## Ports
 
 `port = CLUSTER_PORT_BASE + id * CLUSTER_PORT_STRIDE + offset`: offsets 1 to 5 are UDP (archive control, client,
-member, log, transfer), offset 6 is the node HTTP endpoint (`/health`, `/ready`, `/metrics`), offset 10 (UDP) the
+member, log, transfer), offset 6 is the node HTTP endpoint (`/health`, `/ready`, `/metrics`, `/state-check`), offset 10 (UDP) the
 ME journal archive control. With stride 0 (one member per host) every host uses the same ports: 9001 to 9006 and
 9010 at the default base. The engine computes the node endpoint port from the rule; `METRICS_PORT` is an optional
 explicit override, accepted only when it equals the rule's number (any other value refuses the boot).
@@ -77,7 +77,7 @@ Who must reach each port (offsets as above):
 | +2 UDP, ingress | cluster clients: `ct-forwarder`, `oe-marketdata`, `ct-genesis` and other admin tools |
 | +3 UDP, consensus | the other members |
 | +4 and +5 UDP, log and catch-up | the other members |
-| +6 TCP, `/health`, `/ready`, `/metrics` (no credential) | monitoring, `oe-stream` (engine status), `ct-genesis` |
+| +6 TCP, `/health`, `/ready`, `/metrics`, `/state-check` (no credential) | monitoring, `oe-stream` (engine status), `ct-genesis` |
 | +10 UDP, ME journal archive | the hosts of `ct-bridge`, `oe-marketdata` and `ct-journal-tail` |
 
 Traffic also flows back over UDP, often to driver-assigned ports: members must reach each other and the

@@ -77,7 +77,7 @@ public class NodeEndpointCapabilitiesServiceTest {
             final String metrics = body(port, "/metrics");
             for (final String g : new String[] {"match_member_compat_generation 8", "match_member_compat_level 0",
                     "match_supported_min_wire_version 15", "match_supported_max_wire_version 15",
-                    "match_supported_behavior_versions 2"}) {
+                    "match_supported_behavior_versions 2", "match_aeron_error_loop 0"}) {
                 assertTrue(g + " in " + metrics, metrics.contains("\n" + g + "\n"));
             }
             assertTrue("the launch-mode gauge is gone", !metrics.contains("match_engine_from_config"));
