@@ -23,11 +23,6 @@ in pom.xml at the commit the image was built from.
   Simple Binary Encoding 1.40.1, sbe-tool
     (https://github.com/aeron-io/simple-binary-encoding). Apache License, Version 2.0.
 
-  Gson 2.14.0 (https://github.com/google/gson). Apache License, Version 2.0.
-
-  Error Prone annotations 2.48.0 (https://errorprone.info).
-    Apache License, Version 2.0.
-
 The image is built on the Azul Zulu Java 21 runtime image
 (azul/zulu-openjdk-debian, 21-jre-headless, pinned by digest in the Dockerfile).
 That base layer is not modified by this product and carries its own licences:
