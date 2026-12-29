@@ -2,9 +2,9 @@
 
 The Open Exchange matching engine: a deterministic order matching service that runs as a 3-node [Aeron Cluster](https://github.com/aeron-io/aeron) (Raft). Java 21.
 
-**Status: nightly prerelease** (`v1.0.0-nightly.20261105`). Not for production use.
+**Status: prerelease.** The current one is on the [releases page](https://github.com/openexch/match/releases). Not for production use.
 
-User documentation (architecture, configuration, operations, API): **https://openexchange.dev/docs**. Release notes: [GitHub Releases](https://github.com/openexch/match/releases).
+User documentation (architecture, configuration, operations, API): **https://openexchange.dev/docs**.
 
 ## Where it fits in v1
 
@@ -14,7 +14,10 @@ User documentation (architecture, configuration, operations, API): **https://ope
 | [core](https://github.com/openexch/core) | Order and ledger core: order lifecycle, risk, holds and the ledger in one Java Aeron cluster |
 | [cluster-kit](https://github.com/openexch/cluster-kit) | Shared cluster machinery used by both engines (lifecycle, ports, auth, snapshot cadence) |
 | [cluster-tools](https://github.com/openexch/cluster-tools) | C++ cluster client, ME forwarder, settlement bridge, projectors |
+| [gateway](https://github.com/openexch/gateway) | REST API, WebSocket streams, market data and order history (C++) |
 | [tools](https://github.com/openexch/tools) | Probe and test tooling |
+| [trading-ui](https://github.com/openexch/trading-ui) | Web trading screen |
+| [openexchange](https://github.com/openexch/openexchange) | The whole exchange on one machine with Docker Compose, for evaluation |
 
 The engine consumes order commands from its replicated log, matches them with price-time priority, and publishes each market's book and last trade on its market data stream. It also writes a per-node ME journal (trades, terminals, command outcomes) to an Aeron Archive for downstream consumers.
 

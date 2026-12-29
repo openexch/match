@@ -132,8 +132,7 @@ The image ships `LICENSE` and `NOTICE` under `/usr/share/doc/openexchange/match/
 component in the jar and the base image, with its licence.
 
 CI publishes the image for linux/amd64 and linux/arm64 as `ghcr.io/openexch/match`, built from the same jar the
-publish job uploads: every main push is tagged with its full commit sha, and `nightly` moves to it unless it already
-names a newer commit. Pull requests build the image for both platforms and push nothing. Each pushed image carries
+publish job uploads. Only a pushed release tag publishes an image; a push to main and a pull request publish none. Each pushed image carries
 a GitHub build provenance attestation:
 
 ```sh
