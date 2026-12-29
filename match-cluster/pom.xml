@@ -26,6 +26,13 @@
         <dependency>
             <groupId>com.match</groupId>
             <artifactId>match-common</artifactId>
+            <exclusions>
+                <!-- the client's official Aeron; this module takes com.openexchange:aeron-all -->
+                <exclusion>
+                    <groupId>io.aeron</groupId>
+                    <artifactId>*</artifactId>
+                </exclusion>
+            </exclusions>
         </dependency>
 
         <!-- Shared with the core: snapshot bundles, staging archive,
@@ -37,7 +44,7 @@
 
         <!-- Aeron (full for cluster node functionality) -->
         <dependency>
-            <groupId>io.aeron</groupId>
+            <groupId>com.openexchange</groupId>
             <artifactId>aeron-all</artifactId>
         </dependency>
 
@@ -94,6 +101,47 @@
                                     </excludes>
                                 </filter>
                             </filters>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+            <!-- One Aeron on the class path and in the shaded jar, and the one that cluster-consensus names. After the
+                 shade plugin: both run in package, in this order. -->
+            <plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>exec-maven-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>member-aeron-class-path</id>
+                        <phase>process-test-classes</phase>
+                        <goals>
+                            <goal>exec</goal>
+                        </goals>
+                        <configuration>
+                            <executable>${java.home}/bin/java</executable>
+                            <classpathScope>test</classpathScope>
+                            <arguments>
+                                <argument>${project.basedir}/../.github/scripts/CheckMemberAeron.java</argument>
+                                <argument>${project.basedir}/../.github/scripts/member-aeron.sha256</argument>
+                                <argument>com.match.infrastructure.persistence.PackageInterfaces</argument>
+                                <classpath/>
+                            </arguments>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <id>member-aeron-jar</id>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>exec</goal>
+                        </goals>
+                        <configuration>
+                            <executable>${java.home}/bin/java</executable>
+                            <arguments>
+                                <argument>${project.basedir}/../.github/scripts/CheckMemberAeron.java</argument>
+                                <argument>${project.basedir}/../.github/scripts/member-aeron.sha256</argument>
+                                <argument>com.match.infrastructure.persistence.PackageInterfaces</argument>
+                                <argument>${project.build.directory}/match-cluster.jar</argument>
+                            </arguments>
                         </configuration>
                     </execution>
                 </executions>

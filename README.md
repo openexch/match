@@ -245,6 +245,10 @@ Each published package carries a `manifest.json` (contract 2) that states what t
 - `provides`: the interface versions the jars serve, printed by
   `java -cp match-cluster.jar com.match.infrastructure.persistence.PackageInterfaces` from the code's own constants
   (order schema 15, ME journal schema 3, behaviour 2, config status format 1, and the rest).
+  `cluster-consensus` is the rule by which the members of one cluster count an entry as committed: 2 is
+  `com.openexchange:aeron-all` (Aeron 1.54.3 with a changed consensus module, see `aeron/` in cluster-kit), 1 or no
+  number the official Aeron. Members of two numbers must never run in one cluster: stop all members before the first
+  one starts with a build of another number. The build fails when the number and the Aeron in the jar do not agree.
 - `requires`: the inclusive version range of each interface the jars read or replay, from `interfaces.json`
   (order schema 15..15, behaviour 2..2, Aeron protocol 1..1, worst price of a market order 1..1). A test holds each range to the decoder's floor and
   ceiling, or the supported behaviour versions, in the code.
@@ -268,7 +272,7 @@ one, so the tests that ask it fail under plain `mvn`.
 
 For the five-minute PR suite use `make test MVN_FLAGS="-B -s .mvn-settings.xml"` or `make fast`. It reuses the JVM within each module and skips cluster and process tests plus the scenarios in `.github/ci/fast.excludes`. Use `make full` for all Maven tests with isolated JVMs. Beside it the `critical` job runs the tests of `.github/critical-tests.txt`, which says why each one is there. A push to main runs the same two jobs. The daily run, a manual run and a release tag require all shards. A red daily run opens an issue, and the next green one closes it. The daily or manual run on main also publishes `match-common` to GitHub Packages: start **CI → Run workflow** on `main` when a consumer cannot wait for the daily run, or before an Edge package of a commit that has none. Add `full-ci` before the next PR push to run them there too.
 
-For local dependencies, install that exact cluster-kit version into `~/.m2` from a cluster-kit checkout and build without `-s .mvn-settings.xml`.
+For local dependencies, install that exact cluster-kit version into `~/.m2` from a cluster-kit checkout, build `com.openexchange:aeron-all` there with its `aeron/build.py`, and build without `-s .mvn-settings.xml`.
 
 Useful targets:
 

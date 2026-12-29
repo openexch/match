@@ -9,12 +9,15 @@ import org.w3c.dom.Element;
 
 import javax.xml.parsers.DocumentBuilderFactory;
 import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.io.PrintStream;
 import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -74,6 +77,7 @@ public class PackageInterfacesTest {
         want.put("config-status", Integer.parseInt(ConfigStatusWriter.FORMAT.substring("oe-config-status/".length())));
         want.put("cluster-auth", PackageInterfaces.CLUSTER_AUTH);
         want.put("aeron-protocol", PackageInterfaces.AERON_PROTOCOL);
+        want.put("cluster-consensus", PackageInterfaces.CLUSTER_CONSENSUS);
         want.put("engine-http", PackageInterfaces.ENGINE_HTTP);
         want.put("nonzero-fill-quote", PackageInterfaces.NONZERO_FILL_QUOTE);
         want.put("market-worst-price-bound", 1);
@@ -98,6 +102,27 @@ public class PackageInterfacesTest {
         assertEquals("Aeron moved: decide whether its cluster or archive wire changed, raise AERON_PROTOCOL if it did,"
                 + " then update this pin", "1.54.3", io.aeron.AeronVersion.VERSION);
         assertEquals(1, PackageInterfaces.AERON_PROTOCOL);
+    }
+
+    /**
+     * cluster-consensus is told by the consensus module classes on the class path: the version string is 1.54.3 with the
+     * official Aeron too.
+     */
+    @Test
+    public void clusterConsensusNamesTheConsensusModuleThisJarCarries() throws Exception {
+        assertEquals(2, PackageInterfaces.CLUSTER_CONSENSUS);
+        int classes = 0;
+        for (final String line : Files.readAllLines(REPO.resolve(".github/scripts/member-aeron.sha256"))) {
+            final String[] f = line.split(" ");
+            if (f[0].equals("2")) {
+                try (InputStream in = io.aeron.AeronVersion.class.getResourceAsStream("/" + f[2])) {
+                    assertEquals(f[2], f[1], HexFormat.of().formatHex(
+                            MessageDigest.getInstance("SHA-256").digest(in.readAllBytes())));
+                }
+                classes++;
+            }
+        }
+        assertEquals(5, classes);
     }
 
     /** interfaces.json, whitespace ignored: exactly {"requires":{"<name>":[min,max],...}} with names ascending. */
@@ -169,7 +194,7 @@ public class PackageInterfacesTest {
         } finally {
             System.setOut(out);
         }
-        assertEquals("{\"provides\":{\"aeron-protocol\":1,\"client-session-limit\":1,\"cluster-auth\":2,\"config-status\":1,\"engine-http\":1,"
+        assertEquals("{\"provides\":{\"aeron-protocol\":1,\"client-session-limit\":1,\"cluster-auth\":2,\"cluster-consensus\":2,\"config-status\":1,\"engine-http\":1,"
                 + "\"market-worst-price-bound\":1,\"match-behaviour\":2,\"me-journal\":3,\"nonzero-fill-quote\":1,\"order-wire\":15},"
                 + "\"settings\":[\"MATCH_MAX_CLIENT_SESSIONS\",\"ME_AUTH_CREDENTIAL\",\"ME_AUTH_KEYS\"]}\n",
                 buf.toString(StandardCharsets.UTF_8).replace(System.lineSeparator(), "\n"));

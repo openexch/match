@@ -25,6 +25,7 @@ import re
 import shutil
 import subprocess
 import sys
+import zipfile
 
 ARTIFACT_TYPE = "application/vnd.openexchange.component.v1+json"
 MANIFEST_MEDIA_TYPE = "application/vnd.openexchange.manifest.v1+json"
@@ -42,6 +43,7 @@ NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]*$")
 SETTING_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
 
 CONTRACT = 2
+CLUSTER_JAR = "match-cluster.jar-linux-all"
 # Every interface name a manifest may carry, in provides or requires. A name outside this list is refused.
 INTERFACES = frozenset((
     "money-wire", "order-wire", "me-journal", "order-journal", "cluster-auth", "core-behaviour", "match-behaviour",
@@ -49,7 +51,7 @@ INTERFACES = frozenset((
     "money-read-db", "market-history-db", "projection-db", "gateway-api",
     "market-catalog", "reserved-position-limit", "nonzero-fill-quote", "ready-edge", "ready-edge-environment",
     "market-sim-catalog", "market-worst-price-sent", "market-worst-price-bound",
-    "client-session-limit",
+    "client-session-limit", "cluster-consensus",
 ))
 
 
@@ -116,6 +118,32 @@ def read_requires(path):
         if r[0] > r[1]:
             refuse(f"requires {name} has min {r[0]} above max {r[1]}")
     return dict(sorted(d["requires"].items()))
+
+
+# The number of the consensus rules the members of one cluster follow. A build that does not name it counts as 1.
+CONSENSUS = "cluster-consensus"
+MEMBER_AERON = os.path.join(os.path.dirname(os.path.abspath(__file__)), "member-aeron.sha256")
+
+
+def check_member_aeron(jar, provides):
+    """The cluster jar carries exactly the consensus module classes that member-aeron.sha256 names for its number: the
+    Aeron version string is the same for both numbers, the class bytes are not."""
+    number = provides.get(CONSENSUS, 1)
+    names, want = set(), {}
+    with open(MEMBER_AERON) as f:
+        for line in f:
+            if line.strip() and not line.startswith("#"):
+                n, digest, name = line.split()
+                names.add(name)
+                if int(n) == number:
+                    want[name] = digest
+    if not want:
+        refuse(f"{MEMBER_AERON} names no classes for {CONSENSUS} {number}")
+    with zipfile.ZipFile(jar) as z:
+        entries = z.namelist()
+        have = {n: hashlib.sha256(z.read(n)).hexdigest() for n in sorted(names) if n in entries}
+    if have != want:
+        refuse(f"{os.path.basename(jar)} does not carry the Aeron of {CONSENSUS} {number}: {have}")
 
 
 def cmd_stage(a):
@@ -193,6 +221,9 @@ def cmd_manifest(a):
         refuse("artifact names collide")
 
     provides, settings = read_provides_settings(a.describe)
+    if CLUSTER_JAR not in names:
+        refuse(f"{CLUSTER_JAR} is not staged: it describes the package")
+    check_member_aeron(os.path.join(files_dir, CLUSTER_JAR), provides)
     requires = read_requires(a.interfaces)
 
     m = {
