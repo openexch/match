@@ -59,14 +59,17 @@ public final class MatchArchiveBoot implements AutoCloseable {
      * Prepare the member archive of {@code cfg} and, when {@code journalRuntime} is not null, the settlement journal
      * archive, then set the profile's level on the consensus module. Call before any launch.
      *
-     * @param peers the peers' log start positions for the host-restart check, or null when they cannot be read now
-     * @throws ArchiveBoot.Refused a named refusal (exit 78); nothing on disk was changed
+     * @param peers          the peers' log start positions for the host-restart check, or null when they cannot be read now
+     * @param embeddedDriver this process launches the media driver of {@code cfg}: its files need room too
+     * @throws ArchiveBoot.Refused a named refusal (exit 78; 1 when the disk has too little room); nothing on disk was
+     *                             changed
      * @throws com.match.infrastructure.journal.JournalPairing.Refused the settlement journal was not written beside
      *                             this member archive (exit 78)
      */
     public static MatchArchiveBoot prepare(final ClusterConfig cfg, final SettlementJournalRuntime journalRuntime,
                                            final ArchiveDurability durability, final BuildInfo build,
-                                           final Consumer<String> log, final ArchiveBoot.PeerLogStarts peers) {
+                                           final Consumer<String> log, final ArchiveBoot.PeerLogStarts peers,
+                                           final boolean embeddedDriver) {
         final ConsensusModule.Context cm = cfg.consensusModuleContext();
         ArchiveBoot.Options options = ArchiveBoot.Options.defaults()
                 .withClusterDir(cm.clusterDir())
@@ -74,11 +77,17 @@ public final class MatchArchiveBoot implements AutoCloseable {
         if (peers != null) {
             options = options.withPeerLogStarts(peers);
         }
+        if (embeddedDriver) {
+            options = options.withEmbeddedDriver(cfg.mediaDriverContext());
+        }
         // the journal archive first: a loss flag it raises is its own, never the member archive's, so a refusal of the
         // member archive after it leaves nothing but the journal's completed repairs and its flag behind, and a refusal
         // of the journal changes no file at all
         final ArchiveBoot.TailReport journal = journalRuntime == null ? null
                 : journalRuntime.prepareArchive(durability, build, log, CONTINUITY_PROVEN);
+        if (journal != null) {
+            options = options.withSecondArchive(journalRuntime.archiveContext());
+        }
         final ArchiveBoot.TailReport member;
         try {
             member = ArchiveBoot.prepare(cfg.archiveContext(), ArchiveRole.MATCH, durability, METRIC_PREFIX, build,
@@ -102,6 +111,13 @@ public final class MatchArchiveBoot implements AutoCloseable {
         }
         durability.apply(cm);
         return new MatchArchiveBoot(durability, member, journal);
+    }
+
+    /** As above beside a driver of its own process. */
+    public static MatchArchiveBoot prepare(final ClusterConfig cfg, final SettlementJournalRuntime journalRuntime,
+                                           final ArchiveDurability durability, final BuildInfo build,
+                                           final Consumer<String> log, final ArchiveBoot.PeerLogStarts peers) {
+        return prepare(cfg, journalRuntime, durability, build, log, peers, false);
     }
 
     /**

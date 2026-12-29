@@ -510,6 +510,8 @@ public class AppClusteredService implements ClusteredService {
     private final com.openexchange.cluster.NodeReadiness readiness =
             new com.openexchange.cluster.NodeReadiness();
     private com.openexchange.cluster.NodeEndpoint nodeEndpoint;
+    /** The digest of this member's state at its next snapshot, on request; null: no node endpoint. */
+    private com.openexchange.cluster.member.StateCheck stateCheck;
     /** The node endpoint's port, computed and checked by {@code ClusterConfig.create}; 0 until then. */
     private volatile int nodeEndpointPort;
     // The build /health and /ready name. null = read it from the manifest of the jar this class was loaded
@@ -640,6 +642,7 @@ public class AppClusteredService implements ClusteredService {
             restoreSnapshot(com.openexchange.cluster.SnapshotImageReader.of(snapshotImage), cluster.idleStrategy(),
                     cluster.logPosition(), cluster.timeUnit());
         }
+        restoredState(shadow.restoredAhead());
         shadow.started(snapshotImage != null);
 
         // The journal's writer opens its recording only now: its name says the number of its first record.
@@ -728,7 +731,9 @@ public class AppClusteredService implements ClusteredService {
                         // The off-box bound: one more minimum on top of the retention floor (RETENTION_OFFBOX,
                         // required; off: no bound). Under required it needs a recorded genesis id (a config).
                         .offBoxWatermark(offBoxWatermark(cluster.context().clusterDir(), clusterId));
-                shadow.wire(logPruner, cluster);
+                shadow.wire(logPruner, cluster, settlementJournal == null
+                        ? com.openexchange.cluster.journal.WriterRecording.withoutWriter()
+                        : settlementJournal.writerRecording());
                 logPruner.start();
             } else {
                 logPrunerStartFailure = com.openexchange.cluster.SnapshotLogPruner.DISABLED;
@@ -807,7 +812,8 @@ public class AppClusteredService implements ClusteredService {
         final java.util.function.Supplier<String> auth = authMetrics;
         final java.util.function.Supplier<String> archiveAuth = archiveAuthMetrics;
         final String registry = metricsServer.render() + renderStallMetrics() + (auth == null ? "" : auth.get())
-                + (boot == null ? "" : boot.metrics()) + (recording == null ? "" : recording.metrics())
+                + (boot == null ? "" : boot.metrics()) + droppedEntriesMetrics()
+                + (recording == null ? "" : recording.metrics())
                 + (journal == null ? "" : journal.recordingMetrics())
                 + (archiveAuth == null ? "" : archiveAuth.get());
         final com.openexchange.cluster.journal.JournalRetentionAgent retention = journalRetention;
@@ -846,6 +852,14 @@ public class AppClusteredService implements ClusteredService {
         }
     }
 
+    /** An error of this member that keeps coming back; live and ready are unchanged. */
+    private static com.openexchange.cluster.NodeReadiness.Probe withErrorLoop(
+            final com.openexchange.cluster.NodeReadiness.Probe base) {
+        final String loop = AeronCluster.ERROR_LOOP.healthText();
+        return loop == null ? base : new com.openexchange.cluster.NodeReadiness.Probe(base.live(), base.ready(),
+                base.detail() + " " + loop);
+    }
+
     /**
      * The probe the endpoint serves: the kit's readiness with the journal retention's hold in the detail line (a
      * journal in mode {@code readers} that is held, or a pass that fails) and what is wrong with the log pruner (a
@@ -853,7 +867,7 @@ public class AppClusteredService implements ClusteredService {
      * are unchanged: a member that keeps its journal or its log serves.
      */
     com.openexchange.cluster.NodeReadiness.Probe probe() {
-        final com.openexchange.cluster.NodeReadiness.Probe base = readiness.probe();
+        final com.openexchange.cluster.NodeReadiness.Probe base = withErrorLoop(readiness.probe());
         final com.openexchange.cluster.journal.JournalRetentionAgent retention = journalRetention;
         final String error = retention == null ? journalRetentionStartFailure : retention.lastError();
         final MatchArchiveBoot boot = archiveBoot;
@@ -1283,6 +1297,9 @@ public class AppClusteredService implements ClusteredService {
                     .counter("match_aeron_errors_total",
                             "Aeron error handler invocations, without what clients sent and the member refused or could not read",
                             AeronCluster.AERON_ERROR_COUNT::get)
+                    .gauge("match_aeron_error_loop",
+                            "1 while one kind of Aeron error keeps coming back on this member (the log names it), else 0",
+                            () -> AeronCluster.ERROR_LOOP.active() ? 1 : 0)
                     .counter("match_archive_refused_requests_total",
                             "Requests this member's archives refused and reported: not authorised, on another"
                                     + " connection's session, or on no session; and the control sessions they ended",
@@ -1331,10 +1348,18 @@ public class AppClusteredService implements ClusteredService {
                     com.match.infrastructure.TransportConfig.driverMode()
                             == com.match.infrastructure.TransportConfig.DriverMode.EXTERNAL ? "external" : "embedded");
             publishRecorded();
+            final com.openexchange.cluster.BuildInfo build = buildInfo != null ? buildInfo
+                    : com.openexchange.cluster.BuildInfo.of(AppClusteredService.class);
+            stateCheck = new com.openexchange.cluster.member.StateCheck(cluster.context().clusterDir(),
+                    () -> publishedGenesisId, build);
+            shadow.stateCheck(stateCheck);
+            if (droppedEntries != null) {
+                stateCheck.droppedEntries(droppedEntries.guard());
+            }
             nodeEndpoint = new com.openexchange.cluster.NodeEndpoint(this::probe, this::renderMetrics)
-                    .withBuild(buildInfo != null ? buildInfo
-                            : com.openexchange.cluster.BuildInfo.of(AppClusteredService.class))
-                    .capabilities(capabilities);
+                    .withBuild(build)
+                    .capabilities(capabilities)
+                    .jsonRoute(com.openexchange.cluster.member.StateCheck.ROUTE, stateCheck);
             nodeEndpoint.start(port);
         } catch (Exception e) {
             // Metrics must never take a node down.
@@ -1473,6 +1498,9 @@ public class AppClusteredService implements ClusteredService {
             final java.util.concurrent.TimeUnit timeUnit,
             final int appVersion) {
         ensureApplicationHealthy();
+        if (droppedEntries != null) {
+            droppedEntries.guard().newTerm(leadershipTermId, termBaseLogPosition, logPosition);
+        }
         applicationCallbackDepth++;
         try {
             bindClusterTime(timeUnit, "term " + leadershipTermId + " event");
@@ -1842,6 +1870,52 @@ public class AppClusteredService implements ClusteredService {
         return true;
     }
 
+    /** What this member holds that the cluster dropped; null in a rig that was not given one. */
+    private com.openexchange.cluster.MemberDroppedEntries droppedEntries;
+
+    /**
+     * Set by the launcher before the archive boot: from the first entry on, and before a snapshot, an image or an answer
+     * of the state check, this member asks whether its state holds entries that are not in the cluster's log.
+     */
+    com.openexchange.cluster.MemberDroppedEntries watchDroppedEntries(final java.util.function.Function<
+            com.openexchange.cluster.NodeReadiness, com.openexchange.cluster.MemberDroppedEntries> of) {
+        droppedEntries = of.apply(readiness);
+        shadow.droppedEntries(droppedEntries.guard());
+        return droppedEntries;
+    }
+
+    private String droppedEntriesMetrics() {
+        final com.openexchange.cluster.MemberDroppedEntries dropped = droppedEntries;
+        return dropped == null ? "" : dropped.metrics("match");
+    }
+
+    /** Before an entry is applied. */
+    private void beforeEntry() {
+        ensureApplicationHealthy();
+        if (droppedEntries != null) {
+            droppedEntries.guard().entry(cluster.logPosition());
+        }
+    }
+
+    /** At a change of role, and before and after a snapshot is written: a snapshot this refuses is never one. */
+    private void checkDroppedEntries() {
+        if (droppedEntries != null) {
+            droppedEntries.guard().check();
+        }
+    }
+
+    /** @param ahead the image above the snapshot that this state came from, or null */
+    private void restoredState(final com.openexchange.cluster.shadow.ShadowHeader ahead) {
+        if (droppedEntries == null) {
+            return;
+        }
+        if (ahead == null) {
+            droppedEntries.guard().startedAt(cluster.logPosition());
+        } else {
+            droppedEntries.guard().startedAt(ahead.leadershipTermId(), ahead.logPosition());
+        }
+    }
+
     private void ensureApplicationHealthy() {
         if (applicationCallbackFailed) {
             throw new IllegalStateException("Application callback already failed; restart required");
@@ -1859,7 +1933,7 @@ public class AppClusteredService implements ClusteredService {
 
     @Override
     public void onSessionOpen(final ClientSession session, final long timestamp) {
-        ensureApplicationHealthy();
+        beforeEntry();
         applicationCallbackDepth++;
         try {
             applyOnSessionOpen(session, timestamp);
@@ -1909,7 +1983,7 @@ public class AppClusteredService implements ClusteredService {
 
     @Override
     public void onSessionClose(final ClientSession session, final long timestamp, final CloseReason closeReason) {
-        ensureApplicationHealthy();
+        beforeEntry();
         applicationCallbackDepth++;
         try {
             applyOnSessionClose(session, timestamp, closeReason);
@@ -1947,7 +2021,7 @@ public class AppClusteredService implements ClusteredService {
         final int offset,
         final int length,
         final Header header) {
-        ensureApplicationHealthy();
+        beforeEntry();
         applicationCallbackDepth++;
         try {
             applyOnSessionMessage(session, timestamp, buffer, offset, length, header);
@@ -2141,7 +2215,7 @@ public class AppClusteredService implements ClusteredService {
 
     @Override
     public void onTimerEvent(final long correlationId, final long timestamp) {
-        ensureApplicationHealthy();
+        beforeEntry();
         applicationCallbackDepth++;
         try {
             applyOnTimerEvent(correlationId, timestamp);
@@ -2179,6 +2253,7 @@ public class AppClusteredService implements ClusteredService {
     @Override
     public void onTakeSnapshot(final ExclusivePublication snapshotPublication) {
         ensureApplicationHealthy();
+        checkDroppedEntries();
         applicationCallbackDepth++;
         try {
             LongWork.serving(this::serveClient, () -> applyOnTakeSnapshot(snapshotPublication));
@@ -2274,6 +2349,7 @@ public class AppClusteredService implements ClusteredService {
         // Beside a stub only the member that wrote an image knows the hash.
         nodeMetrics.stampSnapshotState(cluster.logPosition(),
                 stub ? imageHash : telemetryStateHash(buffer, 0, pos));
+        checkDroppedEntries();
         // The baseline for the next snapshot, on EVERY member and whoever asked
         // for this one — a snapshot taken by ClusterTool has to reset the rhythm
         // exactly like one this node requested.
@@ -2412,6 +2488,7 @@ public class AppClusteredService implements ClusteredService {
     @Override
     public void onRoleChange(final Role newRole) {
         ensureApplicationHealthy();
+        checkDroppedEntries();
         applicationCallbackDepth++;
         try {
             applyOnRoleChange(newRole);
@@ -2451,6 +2528,10 @@ public class AppClusteredService implements ClusteredService {
         egressStalls.clear();
     }
 
+    /** How often the error loop hears that this member is ready; the readiness takes a sample no more often. */
+    private static final long READY_SAMPLE_NS = com.openexchange.cluster.ConsensusReadiness.SAMPLE_INTERVAL_NS;
+    private long readySampledNs;
+
     @Override
     public int doBackgroundWork(final long nowNs) {
         publishGenesisId();
@@ -2469,6 +2550,12 @@ public class AppClusteredService implements ClusteredService {
             readiness.unavailable("consensus-not-configured");
         } else {
             consensusReadiness.poll(cluster, nowNs);
+        }
+        if (nowNs - readySampledNs >= READY_SAMPLE_NS) {
+            readySampledNs = nowNs;
+            if (readiness.ready()) {
+                AeronCluster.ERROR_LOOP.memberReady();
+            }
         }
         shadow.onBackgroundWork(nowNs, cluster.logPosition(), cluster.memberId());
         // ...and deciding, at most once a second and only on the leader, whether
@@ -2515,6 +2602,9 @@ public class AppClusteredService implements ClusteredService {
         }
         if (nodeEndpoint != null) {
             nodeEndpoint.stop();
+        }
+        if (stateCheck != null) {
+            stateCheck.close();
         }
         if (metricsServer != null) {
             metricsServer.stop();

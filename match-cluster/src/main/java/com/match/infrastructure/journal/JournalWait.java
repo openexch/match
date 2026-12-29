@@ -2,6 +2,7 @@
 package com.match.infrastructure.journal;
 
 import com.match.infrastructure.Logger;
+import com.openexchange.cluster.journal.WriterRecording;
 import org.agrona.DirectBuffer;
 import org.agrona.concurrent.AgentTerminationException;
 import org.agrona.concurrent.BackoffIdleStrategy;
@@ -74,6 +75,8 @@ final class JournalWait {
     /** Why a record this journal gave to a publication is not in the archive, for good; null: none is. */
     private volatile String missing;
     private volatile Thread writer;
+    /** Whether the archive lists the writer's recording: before that nobody goes by this journal's tail. */
+    private final WriterRecording recording = new WriterRecording();
 
     // the wait in progress (service thread)
     private long startNs;
@@ -140,6 +143,23 @@ final class JournalWait {
     /** A record a publication took never reached the archive. Only a replay of the log can write it again. */
     void missing(final String why) {
         missing = why;
+        recording.lost();
+    }
+
+    /** The archive lists the recording in use. Not after a record is missing: later numbers would hide it. */
+    void recordingListed() {
+        if (missing == null) {
+            recording.listed();
+        }
+    }
+
+    /** The recording in use ends or is unusable. */
+    void recordingLost() {
+        recording.lost();
+    }
+
+    WriterRecording recording() {
+        return recording;
     }
 
     /** The writer cannot go on: ends the member. */

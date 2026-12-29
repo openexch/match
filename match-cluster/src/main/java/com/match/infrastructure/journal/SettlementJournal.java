@@ -134,6 +134,11 @@ public final class SettlementJournal {
         return writerWait.awaitRecorded(journalSeq);
     }
 
+    /** Whether the archive lists the recording this journal's writer writes now, for a reader of the tail. Any thread. */
+    public com.openexchange.cluster.journal.WriterRecording writerRecording() {
+        return writerWait.recording();
+    }
+
     /** The writer's side of the waits. */
     JournalWait writerWait() {
         return writerWait;

@@ -308,7 +308,7 @@ All knobs are environment variables (most also accept a system property). The fu
 | `CLUSTER_PORT_BASE` | none, required | Base port (1..65529); per-member offsets come from cluster-kit `ClusterPorts` (exit 78 otherwise) |
 | `CLUSTER_PORT_STRIDE` | none, required | Ports between two members' blocks: `0` when each member has its own host (every host on the same ports), `100` when members share a host. Unset or malformed refuses the boot (exit 78) |
 | `BASE_DIR` | none, required | Cluster data directory, an absolute path (exit 78 otherwise) |
-| `METRICS_PORT` | computed: `CLUSTER_PORT_BASE + nodeId x CLUSTER_PORT_STRIDE + 6` | `/health`, `/ready`, Prometheus `/metrics`: the same on every host at stride 0. Each answers only a GET of exactly its path with no query and no body (another method 405, a longer path 404, a query or a body 400). Optional; a value that disagrees with the computed port refuses the boot |
+| `METRICS_PORT` | computed: `CLUSTER_PORT_BASE + nodeId x CLUSTER_PORT_STRIDE + 6` | `/health`, `/ready`, Prometheus `/metrics`, `/state-check`: the same on every host at stride 0. Each answers only a GET of exactly its path with no query and no body (another method 405, a longer path 404, a query or a body 400). Optional; a value that disagrees with the computed port refuses the boot |
 | `NODE_HTTP_CPU_SET` | none, required for the HTTP endpoint | the CPUs of `/health`, `/ready` and `/metrics` (a list such as `0-1`), on physical cores the engine does not run on (`CPU_SET` in the deploy files). Without it, or when a core is shared, the member runs, but nothing answers `/health`, `/ready` or `/metrics` |
 | `TRANSPORT_CONSENSUS_TERM_LENGTH` | `1m` | The consensus channel's term. Without it the channel took the driver's term (16m): two publications and two images of 48 MB per member of three. A power of two in [64k, 1g]; anything else refuses the boot |
 | `ME_AUTH_KEYS` | unset (every session rejected) | Node key table: `keyId:CLASS:secretHex::users=*` entries joined by `;`. Classes: `GATEWAY`, `FORWARDER`, `ADMIN`, `REPLICA`. A malformed table stops the node at boot. Environment only; a set `-Dmatch.auth.keys` property (any value) refuses the start (exit 78), since a property would put the secrets on the process command line |
@@ -409,6 +409,13 @@ refused and the streams of the member a receiver refused. Each kind is logged at
 leaves these out, as does the exit after 200 consecutive identical errors. Text a client sent is logged on one line, cut to
 300 characters, with every character outside printable ASCII replaced.
 
+An error can also come back with other numbers in its text each time, or with other errors in between. Such errors count
+by kind: the type and the message without the numbers, and the place that raised it. A kind that comes at least 200
+times within 30 seconds, and all through them, is a loop: the member logs one `CRITICAL` line that names the kind,
+`match_aeron_error_loop` is 1, and the detail line of `/health` and `/ready` has `aeron-error-loop:` with the type and the
+count. This lasts until fewer than 100 are left in the last 30 seconds. A member that was not ready at any time in the
+30 seconds ends with exit 2, as after 200 consecutive identical errors; a ready one stays up.
+
 Aeron also keeps each distinct error in a buffer of its own in the mark files, 1 MB each, and prints an error with its
 stack trace once that buffer is full. The member turns this printing off (`aeron.fallback.logger=no_op`, whatever the
 start sets): its log has every error of the member itself. The buffers can fill with what clients sent, so read the
@@ -500,6 +507,16 @@ Refused at boot with exit 78 in shadow mode: fewer than three members, `SNAPSHOT
 | `SHADOW_PRODUCER_BUFFER_MB` | `512` | the buffer an image is written into (1..2047); a larger image is not written, and counted |
 
 The other `SHADOW_*` settings keep their defaults; cluster-kit's `docs/shadow.md` lists them. While a follower writes its image it applies no log, and what the leader sends meanwhile has to fit into the log's receive window (`TRANSPORT_LOG_RCV_WINDOW`, below). The leader does not wait: with a full window the follower loses the log and catches up from the leader's archive. Each follower takes its image at every snapshot while it would fill at most 90 % of that window at the recent rate; above that it skips the image, and the skip is counted (`shadow_producer_deferred_window_total`). `SHADOW_PRODUCER_WINDOW_BUDGET_PCT` and `shadow_producer_overdue_fitting_taken_total` belong to `designated-follower` and have no effect here. `shadow_producer_fallback_missing` must be 0: with 1 nothing bounds the log while pairs are missing.
+
+### State check
+
+`GET /state-check` on a member's node endpoint (`METRICS_PORT`) answers whether the running members hold the same state: each member that was asked computes the digest of its own state at its next snapshot. It needs `SNAPSHOT_MODE=shadow`; on full snapshots the answer is `not_known` with the reason `not_shadow_mode`.
+
+1. Write the request on every member's host as `<cluster dir>/state-check/request.tmp` and rename it to `request`. The six lines, their ranges and every reason are in cluster-kit's `docs/shadow.md` ("The state check on request"). Use a new `id` each time.
+2. Wait until every member answers this `id` with `armed`, then take one snapshot.
+3. Read `measured` on every member. Equal `digest` at one `position`, with equal `build` and `layout`, is equal state. It is the number that `match_snapshot_image_digest` shows for an image of that position, on a member that compared two of them. Compare the text; a float loses digits.
+
+Followers write their image at every snapshot in this mode, so `write` stays `false`. The service thread of a member that writes no image at that snapshot, the leader included, stands still for one encoding of the state (`encodeMs` in the answer); a request whose estimated pause is above its `max_pause_ms` is refused with `pause_too_long`. The digest is computed on the image writer's thread. A request never enters the log, and without one a member does nothing more at a snapshot. A restart, a new leader or term, or the end of its time ends a request: the answer is then `not_known`, never a digest.
 
 ### The cluster log's window
 

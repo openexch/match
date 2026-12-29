@@ -128,6 +128,60 @@ public class SettlementJournalTailTest {
         assertTrue(String.valueOf(read()), read() instanceof JournalTail.Unknown u && u.reason().contains("where it starts"));
     }
 
+    /**
+     * The older recording holds 1 to 50 and the member goes on at 20: 50 is the archive's answer until the new recording
+     * is there. The writer says so only once it is, each time it opens one.
+     */
+    @Test
+    public void theWriterCallsItsRecordingListedOnlyOnceTheTailGoesByIt() throws Exception {
+        for (int round = 0; round < 5; round++) { // the archive takes 20 recordings at a time
+            final long from = round * 50L;
+            record(from + 1, from + 1, from + 50);
+            snapshot = (from + 50) * 1_000;
+            final SettlementJournal journal = new SettlementJournal(1 << 16);
+            journal.bindIdentity(new com.match.application.engine.RecordedVersions(
+                    com.match.application.engine.MeIdentityTestAccess.restored(77L, from + 20, 2L)));
+            final JournalWriterAgent writer = new JournalWriterAgent(journal, this::context, CHANNEL,
+                    InfrastructureConstants.SETTLEMENT_JOURNAL_STREAM_ID);
+            try {
+                writer.doWork();
+                assertEquals("the state is not loaded", from + 50, known());
+                assertTrue("not listed before the state is loaded", journal.writerRecording().generation() <= 0);
+                journal.startsAt(from + 20, 77L);
+                listed(writer, journal);
+                assertEquals("listed: the older one counts below", from + 19, known());
+
+                final long first = journal.writerRecording().generation();
+                for (long n = from + 20; n <= from + 50; n++) {
+                    journal.appendTerminal(n, n * 1_000, 11L, 900_001L, 1, 2, 42L, 7_011L, 0);
+                }
+                final long all = from + 50;
+                await(() -> {
+                    writer.doWork();
+                    return known() == all;
+                });
+                final java.lang.reflect.Field publication = JournalWriterAgent.class.getDeclaredField("publication");
+                publication.setAccessible(true);
+                ((ExclusivePublication)publication.get(writer)).close();
+                journal.appendTerminal(all + 1, (all + 1) * 1_000, 11L, 900_001L, 1, 2, 42L, 7_011L, 0);
+                writer.doWork();
+                assertTrue("lost while running", journal.writerRecording().generation() <= 0);
+                listed(writer, journal);
+                assertTrue("another recording, another number", journal.writerRecording().generation() != first);
+            } finally {
+                writer.onClose();
+            }
+            assertTrue("closed", journal.writerRecording().generation() <= 0);
+        }
+    }
+
+    private static void listed(final JournalWriterAgent writer, final SettlementJournal journal) throws InterruptedException {
+        await(() -> {
+            writer.doWork();
+            return journal.writerRecording().generation() > 0;
+        });
+    }
+
     private long known() {
         final JournalTail.Result r = read();
         assertTrue(String.valueOf(r), r instanceof JournalTail.Known);

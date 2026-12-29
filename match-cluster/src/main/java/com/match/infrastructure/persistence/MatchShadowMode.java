@@ -5,6 +5,7 @@ import com.openexchange.cluster.ConsensusReadiness;
 import com.openexchange.cluster.NodeReadiness;
 import com.openexchange.cluster.SnapshotLogPruner;
 import com.openexchange.cluster.journal.TailReadBudget;
+import com.openexchange.cluster.journal.WriterRecording;
 import com.openexchange.cluster.log.FrameKind;
 import com.openexchange.cluster.log.SkipWindow;
 import com.openexchange.cluster.member.FullImageFallback;
@@ -16,6 +17,7 @@ import com.openexchange.cluster.member.ShadowRestore;
 import com.openexchange.cluster.member.SnapshotMode;
 import com.openexchange.cluster.member.SnapshotModeCounters;
 import com.openexchange.cluster.member.SnapshotModeSettings;
+import com.openexchange.cluster.member.StateCheck;
 import com.openexchange.cluster.shadow.ShadowCounters;
 import com.openexchange.cluster.shadow.ShadowEntry;
 import com.openexchange.cluster.shadow.ShadowFloor;
@@ -128,6 +130,8 @@ final class MatchShadowMode {
     private volatile long restoringAt = -1L;
 
     private SkipWindow skipWindow;
+    /** The image above the snapshot this member started from; null: it started from the snapshot's position. */
+    private com.openexchange.cluster.shadow.ShadowHeader restoredAhead;
     private long termBaseLogPosition = -1L;
     /**
      * Readiness and leader of the last background poll before a snapshot: while the consensus module takes one it
@@ -163,6 +167,19 @@ final class MatchShadowMode {
             fallback = new FullImageFallback("Match", context.clusterMemberId(),
                     FullImageFallback.of(() -> housekeeping), System::currentTimeMillis);
         }
+    }
+
+    com.openexchange.cluster.shadow.ShadowHeader restoredAhead() {
+        return restoredAhead;
+    }
+
+    void droppedEntries(final com.openexchange.cluster.DroppedEntries guard) {
+        producer.droppedEntries(guard);
+    }
+
+    /** Before the first snapshot, in either mode: with full snapshots its answer is that the digest is not known. */
+    void stateCheck(final StateCheck check) {
+        producer.stateCheck(check);
     }
 
     void peerArchives(final PeerArchives archives) {
@@ -238,6 +255,7 @@ final class MatchShadowMode {
         member.leadershipTermId(outcome.leadershipTermId());
         termBaseLogPosition = ShadowRestore.termBase(clusterDir, outcome.leadershipTermId());
         skipWindow = outcome.window();
+        restoredAhead = outcome.window() == null ? null : outcome.header();
     }
 
     /**
@@ -340,8 +358,10 @@ final class MatchShadowMode {
     /**
      * Before the pruner starts: its floor and the thread work of the images. In mode off only on a member that
      * restarted on a stub; every other member in mode off keeps the pruner it always had.
+     *
+     * @param journalWriter whether the archive lists the recording this member's settlement journal is written to
      */
-    void wire(final SnapshotLogPruner pruner, final Cluster cluster) {
+    void wire(final SnapshotLogPruner pruner, final Cluster cluster, final WriterRecording journalWriter) {
         final ConsensusModule.Context context = consensusContext;
         if (context != null) {
             producer.members(context.clusterMembers());
@@ -358,7 +378,8 @@ final class MatchShadowMode {
                         shadowCounters, verdicts, member::publishedGenesisId, cluster.context().errorHandler(),
                         pullSettings(), ownHost(), member::isLeader, "shadow-puller-match-" + memberId)
                 .leaderArchiveEndpoint(producer::leaderArchiveEndpoint)
-                .tailReadBudget(tailReadBudget);
+                .tailReadBudget(tailReadBudget)
+                .journalWriter(journalWriter);
         final Map<String, Integer> memberOfArchive = new HashMap<>();
         for (final ClusterMember m : ClusterMember.parse(context.clusterMembers())) {
             memberOfArchive.put(m.archiveEndpoint(), m.id());
@@ -411,10 +432,7 @@ final class MatchShadowMode {
     }
 
     void onBackgroundWork(final long nowNs, final long logPosition, final int memberId) {
-        if (!enabled()) {
-            return;
-        }
-        if (!consensusModuleInSnapshot()) {
+        if (enabled() && !consensusModuleInSnapshot()) {
             final ConsensusReadiness consensus = member.consensusReadiness();
             readyOutsideSnapshot = member.readiness().ready();
             leaderOutsideSnapshot = consensus == null ? null : consensus.leader();

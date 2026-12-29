@@ -104,6 +104,8 @@ public final class JournalWriterAgent implements Agent {
     private long genesisId;
     /** The publication took its first record. */
     private boolean begun;
+    /** The archive lists the publication's recording, and the journal knows it. */
+    private boolean listed;
     private boolean refused;
     private String lostReason;
     /** Monotonic, as every time here: a wall clock that is set back would hold the writer off for as long. */
@@ -152,7 +154,9 @@ public final class JournalWriterAgent implements Agent {
             return tryConnect() ? 1 : 0;
         }
         readSession();
-        final int work = confirmLosses() + confirmRecorded() + ring.controlledRead(handler, DRAIN_LIMIT);
+        final int confirmed = confirmLosses() + confirmRecorded();
+        tellListed();
+        final int work = confirmed + ring.controlledRead(handler, DRAIN_LIMIT);
         if (lostReason != null) {
             dropPublication();
             return 1;
@@ -262,6 +266,24 @@ public final class JournalWriterAgent implements Agent {
         }
     }
 
+    /**
+     * Says once that the archive lists the recording in use: its position counter is there, which the archive makes after
+     * the entry in its catalog. Not while the recording of a lost publication may still lack records this one goes past.
+     */
+    private void tellListed() {
+        if (listed || !losses.isEmpty()) {
+            return;
+        }
+        if (recordingCounterId == CountersReader.NULL_COUNTER_ID) {
+            recordingCounterId = RecordingPos.findCounterIdBySession(counters, publication.sessionId(), archiveId);
+            if (recordingCounterId == CountersReader.NULL_COUNTER_ID) {
+                return;
+            }
+        }
+        listed = true;
+        writerWait.recordingListed();
+    }
+
     /** Reads how far the archive has recorded this publication. */
     private int confirmRecorded() {
         if (recorded == offered) {
@@ -341,6 +363,8 @@ public final class JournalWriterAgent implements Agent {
     }
 
     private void closeClients() {
+        listed = false;
+        writerWait.recordingLost(); // first: no reader of the tail goes by a recording that is about to end
         CloseHelper.quietClose(publication);
         CloseHelper.quietClose(archive);
         publication = null;

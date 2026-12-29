@@ -178,7 +178,7 @@ public final class SettlementJournalRuntime implements AutoCloseable {
     }
 
     /** The journal archive's context, null before {@link #prepareArchive}. */
-    Archive.Context archiveContext() {
+    public Archive.Context archiveContext() {
         return archiveContext;
     }
 
