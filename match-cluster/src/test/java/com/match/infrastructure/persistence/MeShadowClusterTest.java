@@ -183,6 +183,10 @@ public class MeShadowClusterTest {
             r.restarted(f);
             r.awaitJoined(f);
             r.orders(50);
+            // orders() does not wait for a member that restarted
+            final Member ahead = r.h.awaitLeaderQuietly();
+            r.await(() -> f.engine().meIdentity().nextJournalSeq() == ahead.engine().meIdentity().nextJournalSeq(),
+                    "every order on the member that restarted");
             final long head = f.engine().meIdentity().nextJournalSeq() - 1;
             assertTrue("past the lost ones: " + lost + " < " + head, lost < head);
             r.await(() -> MeShadowRig.journalWithoutGapTo(f) == head, "every record in the journal, up to " + head);
