@@ -529,13 +529,15 @@ public class SbeDemuxer {
             }
             return;
         }
-        if (kind == Engine.CMD_CREATE) {
-            createOrderCount++;
-        }
+        final long repeats = engine.suppressedDuplicateCount() + engine.releasedCount();
         // The time limit goes beside the view: it is no part of the command's identity. Its rule is the engine's
         // (INVALID), not a decode drop. Always inside the frame: the header gate refuses versions below 15 (the
         // field came with 14) and the length gate a block shorter than this build's.
         engine.acceptDurableV2(durableView, d.executeBeforeUs(), timestamp);
+        // Every forwarder sends every order: a repeat of a recorded or released one is no further order.
+        if (kind == Engine.CMD_CREATE && engine.suppressedDuplicateCount() + engine.releasedCount() == repeats) {
+            createOrderCount++;
+        }
     }
 
     /**
