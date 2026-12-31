@@ -65,6 +65,16 @@ public class IngressExactShapeTest {
     }
 
     @Test
+    public void anOrderSentByTwoForwardersCountsOnce() {
+        final int order = create();
+        dispatch(order);
+        dispatch(order);
+        assertEquals(1, demuxer.createOrderCount());
+        dispatch(create());
+        assertEquals(2, demuxer.createOrderCount());
+    }
+
+    @Test
     public void aRootOneByteLargerOrShorterIsRefused() {
         final int exact = create();
         buffer.putShort(0, (short) (BLOCK + 1), ByteOrder.LITTLE_ENDIAN); // the frame carries the extra byte
