@@ -276,8 +276,10 @@ final class MeShadowRig implements AutoCloseable {
                 for (final byte[] frame : rest) {
                     awaitTrue(() -> p.offer(new org.agrona.concurrent.UnsafeBuffer(frame)) > 0);
                 }
-                final long id = archive.findLastMatchingRecording(0, "aeron:ipc", stream, p.sessionId());
-                awaitTrue(() -> archive.getRecordingPosition(id) >= p.position());
+                // The publication takes records before the archive lists its recording.
+                final long[] id = {-1};
+                awaitTrue(() -> (id[0] = archive.findLastMatchingRecording(0, "aeron:ipc", stream, p.sessionId())) >= 0);
+                awaitTrue(() -> archive.getRecordingPosition(id[0]) >= p.position());
             }
         }
     }
