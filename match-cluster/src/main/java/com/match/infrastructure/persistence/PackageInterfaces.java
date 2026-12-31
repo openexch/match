@@ -17,7 +17,7 @@ import java.util.TreeMap;
  * <p>Every value comes from the constant the code runs with: the order and ME journal schema versions from the
  * generated codecs, the behaviour from the versions this jar runs, the config status format from its writer, the
  * settings from the member's own unknown-setting refusal. The constants below have no other home in the code;
- * {@code PackageInterfacesTest} ties cluster-auth to the pinned cluster-kit and aeron-protocol to the pinned Aeron.</p>
+ * {@code PackageInterfacesTest} ties cluster-auth to the pinned cluster-kit, aeron-protocol and cluster-consensus to the pinned Aeron.</p>
  */
 public final class PackageInterfaces {
 
@@ -52,6 +52,14 @@ public final class PackageInterfaces {
      */
     public static final int CLIENT_SESSION_LIMIT = 1;
 
+    /**
+     * The rule by which the members of this cluster count each other's log positions as committed: 1 (also a build that
+     * does not name it) is the official Aeron 1.54.3, 2 is com.openexchange:aeron-all 1.54.3-oe.1. Members of two numbers
+     * must never run in one cluster. Raise it with every consensus change that must not mix, together with the classes
+     * of the new number in {@code .github/scripts/member-aeron.sha256}: the build fails when the two do not agree.
+     */
+    public static final int CLUSTER_CONSENSUS = 2;
+
     private PackageInterfaces() {
     }
 
@@ -64,6 +72,7 @@ public final class PackageInterfaces {
         p.put("config-status", ConfigStatusWriter.FORMAT_VERSION);
         p.put("cluster-auth", CLUSTER_AUTH);
         p.put("aeron-protocol", AERON_PROTOCOL);
+        p.put("cluster-consensus", CLUSTER_CONSENSUS);
         p.put("engine-http", ENGINE_HTTP);
         p.put("nonzero-fill-quote", NONZERO_FILL_QUOTE);
         p.put("market-worst-price-bound", MARKET_WORST_PRICE_BOUND);

@@ -1,0 +1,14 @@
+# The Aeron consensus module classes a cluster member of each cluster-consensus number carries, by sha256.
+# 1 is the official io.aeron:aeron-all 1.54.3, 2 is com.openexchange:aeron-all 1.54.3-oe.1. Both say version 1.54.3.
+# Members of two numbers must never run in one cluster. A consensus change that must not run beside the one before
+# gets a new number here, in the code that provides it, and in the pom; one that may replaces the lines of its number.
+1 fb77bf76d8ac454f18431981a8a75bf77231f769bc13f0b548aee7c57de46ec0 io/aeron/cluster/ClusterMember.class
+1 1943e15e0d97a65511c9b831b15508eeb16c114c7f33a638f641717f0eba4ace io/aeron/cluster/ConsensusModuleAgent$1.class
+1 bc076800e48734357c58d1820fe4fb71ce8937d8a909edb7355cd81d2d024c2c io/aeron/cluster/ConsensusModuleAgent.class
+1 cd9fecaf4a4f9fb81b1c19e7b30ae6d9500b367db81da7d0e3497c5d5a9c92cb io/aeron/cluster/Election$1.class
+1 cb26728d34cd7770f040a2b5443c95ece12ff10dd6ed268410bc3f4409cc94f7 io/aeron/cluster/Election.class
+2 e1cadad4a8143970f8b59a87e3a25d8b2430f22fdfcf250d5c004dea92370045 io/aeron/cluster/ClusterMember.class
+2 0806fa8426f9340b29171cec4adc47c0f8e03273d9d153a09ea6769385a631d3 io/aeron/cluster/ConsensusModuleAgent$1.class
+2 4b3439ede9f908143bc7652d00b36df891898fb46b7d408e4c265703d10537ee io/aeron/cluster/ConsensusModuleAgent.class
+2 6dbaa42fa818075b0448faf0a64d998e4889c180907160c591db2cf378d99a6c io/aeron/cluster/Election$1.class
+2 6d1a2e5c607372d89d3e43c0312ea53289046ab179012bb32b74d7077878a3d9 io/aeron/cluster/Election.class

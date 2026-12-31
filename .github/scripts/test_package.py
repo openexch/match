@@ -1,11 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 """package.py manifest: contract 2 from the jar's statement and interfaces.json, and its refusals."""
+import hashlib
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 
 SCRIPT = Path(__file__).with_name("package.py")
 REPO_INTERFACES = Path(__file__).resolve().parents[2] / "interfaces.json"
@@ -14,22 +17,34 @@ PROVIDES = {"order-wire": 15, "me-journal": 3, "nonzero-fill-quote": 1, "market-
             "client-session-limit": 1}
 SETTINGS = ["MATCH_MAX_CLIENT_SESSIONS", "ME_AUTH_CREDENTIAL", "ME_AUTH_KEYS"]
 REQUIRES = {"aeron-protocol": [1, 1], "order-wire": [15, 15]}
+MODULE = "io/aeron/cluster/"
+OFFICIAL = {MODULE + "ConsensusModuleAgent.class": b"official agent", MODULE + "Election.class": b"official election"}
+COPY = {MODULE + "ConsensusModuleAgent.class": b"copy agent", MODULE + "Election.class": b"copy election"}
+MEMBER_AERON = "# test\n" + "".join(f"{n} {hashlib.sha256(content).hexdigest()} {name}\n"
+                                    for n, aeron in ((1, OFFICIAL), (2, COPY)) for name, content in aeron.items())
 
 
 class ManifestTest(unittest.TestCase):
-    def manifest(self, provides=None, settings=None, requires=None, interfaces=None, extra=()):
+    def manifest(self, provides=None, settings=None, requires=None, interfaces=None, extra=(), aeron=OFFICIAL):
         """Stage two jars and write the manifest; returns (exit code, stderr, manifest or None)."""
         with tempfile.TemporaryDirectory() as tmp:
             d = Path(tmp)
-            for name in ("match-cluster.jar", "match-common.jar"):
-                (d / name).write_bytes(name.encode())
+            # package.py reads the class sums beside it: here those of the two made-up Aerons
+            script = d / "scripts" / "package.py"
+            script.parent.mkdir()
+            shutil.copyfile(SCRIPT, script)
+            (script.parent / "member-aeron.sha256").write_text(MEMBER_AERON)
+            with zipfile.ZipFile(d / "match-cluster.jar", "w") as z:
+                for name, content in aeron.items():
+                    z.writestr(name, content)
+            (d / "match-common.jar").write_bytes(b"match-common.jar")
             describe = d / "describe.json"
             describe.write_text(json.dumps({"provides": PROVIDES if provides is None else provides,
                                             "settings": SETTINGS if settings is None else settings}))
             if interfaces is None:
                 interfaces = d / "interfaces.json"
                 interfaces.write_text(json.dumps({"requires": REQUIRES if requires is None else requires}))
-            command = [sys.executable, "-I", str(SCRIPT)]
+            command = [sys.executable, "-I", str(script)]
             subprocess.run(command + ["stage", "--dist", tmp, "--out", tmp, "--files",
                                       "match-cluster.jar match-common.jar", "--goarch", "all"],
                            check=True, capture_output=True)
@@ -105,6 +120,35 @@ class ManifestTest(unittest.TestCase):
         self.assertEqual(0, code, err)
         for field in ("features", "moneySchemaVersion", "moneySchemaRef", "moneySchemaSha256"):
             self.assertNotIn(field, m)
+
+    def test_the_number_and_the_aeron_of_the_member_agree(self):
+        def provides(number):
+            return dict(PROVIDES, **({} if number is None else {"cluster-consensus": number}))
+        both = dict(OFFICIAL, **{MODULE + "Election.class": b"copy election"})
+        for name, aeron, number, needle in (
+                ("the copy without the number", COPY, None, "does not carry the Aeron of cluster-consensus 1"),
+                ("the copy with 1", COPY, 1, "does not carry the Aeron of cluster-consensus 1"),
+                ("official Aeron with 2", OFFICIAL, 2, "does not carry the Aeron of cluster-consensus 2"),
+                ("a mixture with 2", both, 2, "does not carry the Aeron of cluster-consensus 2"),
+                ("a mixture without the number", both, None, "does not carry the Aeron of cluster-consensus 1"),
+                ("no Aeron", {}, 2, "does not carry the Aeron of cluster-consensus 2"),
+                ("a number with no classes", COPY, 3, "names no classes for cluster-consensus 3")):
+            with self.subTest(name):
+                self.refused(needle, aeron=aeron, provides=provides(number))
+        for aeron, number in ((COPY, 2), (OFFICIAL, None), (OFFICIAL, 1)):
+            with self.subTest(number=number):
+                code, err, m = self.manifest(aeron=aeron, provides=provides(number))
+                self.assertEqual(0, code, err)
+                self.assertEqual(number, m["provides"].get("cluster-consensus"))
+
+    def test_the_repository_names_five_classes_for_each_number(self):
+        lines = [line.split() for line in SCRIPT.with_name("member-aeron.sha256").read_text().splitlines()
+                 if not line.startswith("#")]
+        self.assertEqual({"1", "2"}, {n for n, _, _ in lines})
+        one, two = ({c: h for n, h, c in lines if n == k} for k in "12")
+        self.assertEqual(5, len(one))
+        self.assertEqual(set(one), set(two))
+        self.assertFalse(set(one.values()) & set(two.values()))
 
 
 if __name__ == "__main__":

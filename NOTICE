@@ -10,8 +10,9 @@ in pom.xml at the commit the image was built from.
   cluster-kit (https://github.com/openexch/cluster-kit)
     Copyright 2026 Ziya Emre Bulutlar. Apache License, Version 2.0.
 
-  Aeron 1.54.3: aeron-all, aeron-client, aeron-annotations
-    (https://github.com/aeron-io/aeron). Apache License, Version 2.0.
+  Aeron 1.54.3 (https://github.com/aeron-io/aeron), modified: aeron-all with a changed consensus
+    module, com.openexchange:aeron-all 1.54.3-oe.1 (https://github.com/openexch/cluster-kit, aeron/).
+    Not a release of the Aeron project. Apache License, Version 2.0.
 
   HdrHistogram 2.2.2, relocated inside aeron-all as io.aeron.shadow.org.HdrHistogram
     (https://github.com/HdrHistogram/HdrHistogram). Released to the public domain
