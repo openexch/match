@@ -66,9 +66,12 @@ public class IngressExactShapeTest {
 
     @Test
     public void anOrderSentByTwoForwardersCountsOnce() {
-        dispatch(create());
-        dispatch(create());
+        final int order = create();
+        dispatch(order);
+        dispatch(order);
         assertEquals(1, demuxer.createOrderCount());
+        dispatch(create());
+        assertEquals(2, demuxer.createOrderCount());
     }
 
     @Test
