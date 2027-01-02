@@ -269,15 +269,17 @@ public final class EngineConfigState {
                 newMaxWireVersion);
     }
 
-    /** The most markets a listing may bring an engine to. */
-    public static final int MAX_LISTED_MARKETS = 64;
+    /** The most markets a listing may bring an engine to under {@code behavior}. */
+    public static int mostListedMarkets(final long behavior) {
+        return behavior < 3 ? 64 : 500;
+    }
 
     /**
      * May {@code m} be the next market of this recorded config? A pure function of the two: no allocation of a book,
      * no side effect, the same answer on every member. A sender that applies the same rule never has a row refused
      * here. First match wins:
      * <ol>
-     *   <li>this config holds {@link #MAX_LISTED_MARKETS} markets or more;</li>
+     *   <li>this config holds {@link #mostListedMarkets} markets or more;</li>
      *   <li>{@code marketId} is not the number of markets + 1, or is not above the highest recorded id (a genesis may
      *       leave holes in the ids; such a config takes no listing);</li>
      *   <li>the symbol is recorded already (compared as it is written, case included);</li>
@@ -290,8 +292,9 @@ public final class EngineConfigState {
      * @return why the row is refused, or null when it may be listed
      */
     public String listingRefusal(MarketDef m) {
-        if (markets.length >= MAX_LISTED_MARKETS) {
-            return "the engine holds " + markets.length + " markets (the limit is " + MAX_LISTED_MARKETS + ")";
+        final int most = mostListedMarkets(behaviorVersion);
+        if (markets.length >= most) {
+            return "the engine holds " + markets.length + " markets (the limit is " + most + ")";
         }
         if (m.marketId != markets.length + 1 || m.marketId <= markets[markets.length - 1].marketId) {
             return "marketId=" + m.marketId + " is not the next one (" + markets.length + " markets, highest id "

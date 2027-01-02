@@ -18,6 +18,9 @@ import com.openexchange.cluster.MemberCompat;
 public final class MatchMemberCompat {
 
     /**
+     * g8.1 also runs behaviour 3, which lists up to 500 markets where behaviour 2 stops at 64. Until the switch is in the
+     * log it does what a g8.0 member does, so the two share a cluster during a rolling update. Wire, journal and snapshot
+     * layouts are unchanged.
      * g8.0 starts from a clean genesis. Order schema 15 only: a g7 member drops the order-schema 15 frames this build
      * applies, and the other way round, so the same order log can give other trades. Market data is no longer cluster
      * egress. A MARKET, IOC or FOK create applied after its time limit is refused (TOO_LATE), and AddMarket appends a

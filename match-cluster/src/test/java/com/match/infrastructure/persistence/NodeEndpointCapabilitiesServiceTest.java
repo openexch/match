@@ -58,7 +58,7 @@ public class NodeEndpointCapabilitiesServiceTest {
         s.buildInfo = new BuildInfo("1.2.3-test", "abc1234");
         try {
             s.onStart(c, null);
-            final String constant = " compat=g8.0 wire=15-15 behaviors=2 layouts=6";
+            final String constant = " compat=g8.1 wire=15-15 behaviors=2,3 layouts=6";
             for (final String path : new String[] {"/health", "/ready"}) {
                 final String b = body(port, path).strip();
                 final int build = b.indexOf(" version=1.2.3-test build=abc1234");
@@ -75,9 +75,9 @@ public class NodeEndpointCapabilitiesServiceTest {
             assertTrue(after, after.endsWith(constant + " recorded_behavior=2 recorded_wire_max=15 recorded_genesis=1"
                     + " driver=embedded"));
             final String metrics = body(port, "/metrics");
-            for (final String g : new String[] {"match_member_compat_generation 8", "match_member_compat_level 0",
+            for (final String g : new String[] {"match_member_compat_generation 8", "match_member_compat_level 1",
                     "match_supported_min_wire_version 15", "match_supported_max_wire_version 15",
-                    "match_supported_behavior_versions 2", "match_aeron_error_loop 0"}) {
+                    "match_supported_behavior_versions 6", "match_aeron_error_loop 0"}) {
                 assertTrue(g + " in " + metrics, metrics.contains("\n" + g + "\n"));
             }
             assertTrue("the launch-mode gauge is gone", !metrics.contains("match_engine_from_config"));

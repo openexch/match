@@ -118,7 +118,8 @@ exit 78 before it records anything. The log carries the leader's level only, so 
 you send a switch, a higher `maxWireVersion` or a genesis, ask every member for its build and send only when all of
 them have the change. A member that stopped meets the entry again at every start; install the leader's build on it.
 The first `EngineConfig` (the genesis) is judged by the same rule, and the leader's level counts as 0 before the first
-term. This build has behaviour 2 only, so it accepts no switch.
+term. This build (member level 1) has behaviours 2 and 3. Behaviour 3 lists up to 500 markets where behaviour 2 stops at 64;
+nothing else differs, and the order schema and `maxWireVersion` stay at 15.
 
 A behaviour is accepted only under a `maxWireVersion` that covers the order schema it writes. Raise `maxWireVersion`
 first, or in the command that switches.
@@ -140,7 +141,7 @@ command to change or remove a row.
 
 - The same row again is a duplicate and changes nothing. Another `configVersion` than the recorded one is stale.
 - A row is refused unless its id is the number of markets + 1 and above every recorded id, its symbol is free, it obeys
-  the rules of a genesis row, and the engine holds fewer than 64 markets.
+  the rules of a genesis row, and the engine holds fewer than 64 markets (500 from behaviour 3 on).
   `EngineConfigState.listingRefusal` is the exact rule.
 - An accepted row raises `configVersion` by one and writes record 6 (`MarketAdded`) to the ME journal. The answer is
   visible in `config-status.json` and in the metrics: `match_add_market_*`, and `match_engine_effective_config_version`
@@ -244,13 +245,13 @@ Each published package carries a `manifest.json` (contract 2) that states what t
 
 - `provides`: the interface versions the jars serve, printed by
   `java -cp match-cluster.jar com.match.infrastructure.persistence.PackageInterfaces` from the code's own constants
-  (order schema 15, ME journal schema 3, behaviour 2, config status format 1, and the rest).
+  (order schema 15, ME journal schema 3, behaviour 3, config status format 1, and the rest).
   `cluster-consensus` is the rule by which the members of one cluster count an entry as committed: 2 is
   `com.openexchange:aeron-all` (Aeron 1.54.3 with a changed consensus module, see `aeron/` in cluster-kit), 1 or no
   number the official Aeron. Members of two numbers must never run in one cluster: stop all members before the first
   one starts with a build of another number. The build fails when the number and the Aeron in the jar do not agree.
 - `requires`: the inclusive version range of each interface the jars read or replay, from `interfaces.json`
-  (order schema 15..15, behaviour 2..2, Aeron protocol 1..1, worst price of a market order 1..1). A test holds each range to the decoder's floor and
+  (order schema 15..15, behaviour 2..3, Aeron protocol 1..1, worst price of a market order 1..1). A test holds each range to the decoder's floor and
   ceiling, or the supported behaviour versions, in the code.
 - `settings`: the environment variables the member accepts under its `MATCH_` and `ME_` prefixes, from the same
   list its unknown-setting refusal uses.

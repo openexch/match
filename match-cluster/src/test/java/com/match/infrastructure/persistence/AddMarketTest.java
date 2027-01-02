@@ -113,17 +113,37 @@ public class AddMarketTest {
         }
     }
 
+    /** Behaviour 2 lists 64 markets. The switch to behaviour 3, at the same ceiling, makes room up to 500. */
     @Test
-    public void row4SixtyFourMarketsAreTheLimit() {
-        try (Replica r = viewless(Engine.deferredUntilConfig())) {
+    public void row4TheLimitIsTheOneOfTheRecordedBehaviour() {
+        try (Replica r = viewless(com.match.application.engine.NextBuild.inTermOf(Engine.deferredUntilConfig(), 32L, 1))) {
             r.apply(at(engineConfig(5, 2, G, 15, 1_000), 0));
-            for (int id = 2; id <= 64; id++) {
-                r.apply(at(addMarket(G, 3 + id, id, "M" + id), id));
-                assertEquals(Listing.ACCEPTED, r.h.listings.get(id - 2));
-            }
-            assertEquals(64, r.h.engine.getEngines().size());
+            fill(r, 64);
             assertChangesNothing(r, Listing.REJECTED, addMarket(G, 68, 65, "M65"));
+            toBehaviour3(r);
+            fill(r, 500);
+            assertEquals(500, r.h.engine.getEngines().size());
+            final long now = r.h.engine.getEngineConfig().configVersion;
+            assertChangesNothing(r, Listing.REJECTED, addMarket(G, now, 501, "M501"));
         }
+    }
+
+    /** Lists markets until there are {@code markets} of them. */
+    private static void fill(final Replica r, final int markets) {
+        for (int id = r.h.engine.getEngineConfig().markets.length + 1; id <= markets; id++) {
+            list(r, id);
+        }
+    }
+
+    private static void list(final Replica r, final int id) {
+        r.apply(at(addMarket(G, r.h.engine.getEngineConfig().configVersion, id, "M" + id), id));
+        assertEquals(Listing.ACCEPTED, r.h.listings.get(r.h.listings.size() - 1));
+    }
+
+    private static void toBehaviour3(final Replica r) {
+        final var recorded = r.h.engine.getEngineConfig();
+        assertEquals(com.match.application.engine.EngineConfigStateMachine.Decision.SWITCH,
+                r.h.apply(recorded.withVersions(recorded.configVersion + 1, 3, 15), 64L + P * 64 + 32));
     }
 
     @Test
@@ -333,11 +353,17 @@ public class AddMarketTest {
      */
     @Test
     public void theImageDoesNotDependOnHowTheMarketsCame() {
-        try (Replica r = viewless(Engine.deferredUntilConfig())) {
+        try (Replica r = viewless(com.match.application.engine.NextBuild.inTermOf(Engine.deferredUntilConfig(), 32L, 1))) {
             r.apply(at(engineConfig(5, 2, G, 15, 1_000), 0));
-            for (int id = 2; id <= 64; id++) {
-                r.apply(at(addMarket(G, 3 + id, id, "M" + id), id));
-                r.apply(at(createOn(id, 5_000 + id, 0, 100, 0, 59_000, 1), 100 + id));
+            for (int id = 2; id <= 500; id++) {
+                if (id == 65) {
+                    toBehaviour3(r);
+                }
+                list(r, id);
+                r.apply(at(createOn(id, 5_000 + id, 0, 100, 0, 59_000, 1), 1_000 + id));
+                if (id > 66 && id % 50 != 0) {
+                    continue; // (past the old limit every 50th size, the whole image each time)
+                }
                 final byte[] image = r.snapshot();
                 final Engine restored = Engine.deferredUntilConfig();
                 SnapshotCodec.deserialize(new UnsafeBuffer(image), 0, image.length, restored);

@@ -57,6 +57,13 @@ public class ListingRefusalTest {
     }
 
     @Test
+    public void fiveHundredAreTheLimitFromBehaviour3On() {
+        assertNull(ofSize(64).withVersions(2, 3, 15).listingRefusal(market(65, "NEW")));
+        assertNull(ofSize(499).withVersions(2, 3, 15).listingRefusal(market(500, "NEW")));
+        assertRefused("the limit is 500", ofSize(500).withVersions(2, 3, 15), market(501, "NEW"));
+    }
+
+    @Test
     public void theSymbolIsFree() {
         assertRefused("symbol M2 is market 2", ofSize(3), market(4, "M2"));
         assertNull("another case is another symbol", ofSize(3).listingRefusal(market(4, "m2")));

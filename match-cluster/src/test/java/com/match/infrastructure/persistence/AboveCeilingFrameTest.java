@@ -160,7 +160,7 @@ public class AboveCeilingFrameTest {
     public void aLaterJarAtTheRecordedCeilingJournalsInvalidLikeTheOthers() {
         final byte[] v16 = withHeaderVersion(durable(7, 0, 100, 9001, 0, 0, 59_000, 1, 0, 0), 16);
         try (Replica v15Jar = freshAtTwo();
-             Replica v16Jar = new Replica(com.match.application.engine.Engine.deferredUntilConfig(), 16)) {
+             Replica v16Jar = new Replica(NextBuild.olderEngine(), 16)) {
             v16Jar.apply(new Entry(engineConfig(1, 2, G, 15, 50_000), 64L, 1_000L));
             final List<byte[]> f15 = v15Jar.apply(new Entry(v16, POS, TS));
             final List<byte[]> f16 = v16Jar.apply(new Entry(v16, POS, TS));
@@ -194,7 +194,7 @@ public class AboveCeilingFrameTest {
 
     /** This build and the next one, both before the genesis, in a term whose leader runs {@code level}. */
     private static List<Replica> bothBuilds(final int level) {
-        return List.of(new Replica(NextBuild.inTermOf(Engine.deferredUntilConfig(), 32L, level)),
+        return List.of(new Replica(NextBuild.inTermOf(NextBuild.olderEngine(), 32L, level)),
                 new Replica(NextBuild.inTermOf(NextBuild.engine(), 32L, level), NextBuild.ORDER_WIRE));
     }
 
