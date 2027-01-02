@@ -28,7 +28,8 @@
 #   driver    the member's media driver is the member's alone (the archive owner credential crosses its control
 #             stream, readable by any client of the same driver): no unit but the member's own and its driver, no env
 #             file outside the member's, and no file under deploy/ but the member unit (and the docs) names its AERON_DIR
-#             or binds to its driver unit
+#             or binds to its driver unit. One exception: the settlement bridge on the member's host that reads the
+#             journal over IPC, and only as BRIDGE_ME_LOCAL_AERON_DIR in etc/openexchange/cluster-tools/ct-bridge.env
 #   driver-dir  no env file an external unit reads sets AERON_DIR: systemd would let it win over the unit's own value
 #   analyze   systemd-analyze verify --root=<host> on every unit (when systemd-analyze exists)
 #   launcher  sh -n and shellcheck (local binary, else the pinned koalaman/shellcheck image when docker has it);
@@ -246,7 +247,7 @@ check_units() { # dir
 }
 
 check_driver() { # dir [deploy-src]
-    local dir=$1 src=${2:-$HERE} ok=1 h u f mine
+    local dir=$1 src=${2:-$HERE} ok=1 h u f mine rest
     mine=$(sed -n 's/^Environment=AERON_DIR=//p' "$dir/match-0/etc/systemd/system/match-member.service")
     if [ -z "$mine" ]; then fail driver "match-member.service names no AERON_DIR"; return 0; fi
     for h in "$dir"/match-*; do
@@ -257,7 +258,11 @@ check_driver() { # dir [deploy-src]
             fi
         done
         while IFS= read -r f; do
-            if grep -qF -- "$mine" "$f"; then
+            rest=$(cat "$f")
+            # the one client of this driver besides the member: the bridge that reads this host's journal over IPC
+            [ "${f#"$h"/}" != etc/openexchange/cluster-tools/ct-bridge.env ] ||
+                rest=$(grep -vxF -- "BRIDGE_ME_LOCAL_AERON_DIR=$mine" "$f" || true)
+            if grep -qF -- "$mine" <<< "$rest"; then
                 fail driver "$(basename "$h"): ${f#"$h"/} names the member's media driver ($mine)"; ok=0
             fi
         done < <(find "$h/etc/openexchange" -type f ! -path "$h/etc/openexchange/match/*")
@@ -268,7 +273,7 @@ check_driver() { # dir [deploy-src]
             fail driver "deploy/${f#"$src"/} names the member's media driver ($mine)"; ok=0
         fi
     done < <(find "$src" -type f)
-    [ $ok = 1 ] && pass driver "the member's media driver ($mine) is used by the member only"
+    [ $ok = 1 ] && pass driver "the member's media driver ($mine) is used by the member only, and by the bridge that reads over IPC where one is set"
     return 0
 }
 
@@ -410,6 +415,16 @@ if [ $SELF_TEST = 1 ]; then
             fail "self-test" "$name did not fail with '$text'; got: $out"
         fi
     }
+    expect_pass() { # name command...
+        local name=$1 out before=$FAILS; shift
+        out=$("$@" 2>&1) || true
+        FAILS=$before
+        if grep -q -- '^FAIL' <<<"$out"; then
+            fail "self-test" "$name did not pass; got: $out"
+        else
+            pass "self-test" "$name passes"
+        fi
+    }
     neg=$OUT/neg
     render "$neg" 0
     printf '# host edit\n' >> "$neg/match-1/etc/systemd/system/match-member.service"
@@ -452,6 +467,15 @@ if [ $SELF_TEST = 1 ]; then
     mkdir -p "$neg/match-2/etc/openexchange/reader"
     printf 'AERON_DIR=/dev/shm/aeron-openexchange-match\n' > "$neg/match-2/etc/openexchange/reader/reader.env"
     expect_fail "another process's env on the member's driver" "match-2: etc/openexchange/reader/reader.env names the member's media driver" check_driver "$neg"
+    render "$neg" 0
+    mkdir -p "$neg/match-2/etc/openexchange/cluster-tools"
+    printf 'BRIDGE_ME_LOCAL_AERON_DIR=/dev/shm/aeron-openexchange-match\n' > "$neg/match-2/etc/openexchange/cluster-tools/ct-bridge.env"
+    expect_pass "the bridge that reads over IPC" check_driver "$neg"
+    mv "$neg/match-2/etc/openexchange/cluster-tools/ct-bridge.env" "$neg/match-2/etc/openexchange/cluster-tools/ct-other.env"
+    expect_fail "a second process with the bridge's setting" "match-2: etc/openexchange/cluster-tools/ct-other.env names the member's media driver" check_driver "$neg"
+    rm "$neg/match-2/etc/openexchange/cluster-tools/ct-other.env"
+    printf 'AERON_DIR=/dev/shm/aeron-openexchange-match\n' > "$neg/match-2/etc/openexchange/cluster-tools/ct-bridge.env"
+    expect_fail "a bridge on the member's driver without the IPC setting" "match-2: etc/openexchange/cluster-tools/ct-bridge.env names the member's media driver" check_driver "$neg"
     negsrc=$OUT/deploy-src
     rm -rf "$negsrc"; cp -r "$HERE" "$negsrc"
     printf 'AERON_DIR=/dev/shm/aeron-openexchange-match\n' >> "$negsrc/env/host.env.example"

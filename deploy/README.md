@@ -18,6 +18,12 @@ The external media driver unit, `aeronmd@.service`, ships with cluster-tools (`d
 The member's media driver (`aeronmd@match.service`, directory `/dev/shm/aeron-openexchange-match`) is the member's
 alone: the archives' owner credential crosses its control streams, and any client of the same driver can read it there.
 No other unit, tool or process attaches to that directory; a process that needs Aeron on the host runs its own driver.
+There is one exception: a settlement bridge (`ct-bridge`) on the member's host that reads the journal over IPC has a
+second client on this driver (`BRIDGE_ME_LOCAL_AERON_DIR` in its env file, off by default). A bridge that is taken over can
+then read the owner credential and purge, truncate or delete the archives of this one member. The archives of the other
+members are out of its reach. Without that setting the bridge reads over UDP on its own driver. The units run as one user,
+so the directory's permissions do not keep another unit of the same host out: the rule is checked in the deploy files, not
+enforced by the system.
 `render-verify.sh` fails a render in which another unit or env file names it (see the main README, "Archive access").
 
 ## Install on a member host
