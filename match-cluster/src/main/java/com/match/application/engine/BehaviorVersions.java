@@ -43,10 +43,14 @@ public final class BehaviorVersions {
     public enum Verdict { ACCEPT, REFUSE, STOP }
 
     /** The member level of this build ({@code MatchMemberCompat.MEMBER_COMPAT} takes it from here). */
-    public static final int LEVEL = 0;
+    public static final int LEVEL = 1;
 
-    /** This build's table. A row with other versions than the row before it needs its own encoders. */
-    public static final BehaviorVersions PRODUCTION = new BehaviorVersions(LEVEL, new Row(2, 15, 3, 0));
+    /**
+     * This build's table. A row with other versions than the row before it needs its own encoders. Behaviour 3 lists up to
+     * 500 markets ({@link EngineConfigState#mostListedMarkets}) and is otherwise behaviour 2, with the same versions.
+     */
+    public static final BehaviorVersions PRODUCTION = new BehaviorVersions(LEVEL, new Row(2, 15, 3, 0),
+            new Row(3, 15, 3, 1));
 
     private final int ownLevel;
     private final List<Row> rows;

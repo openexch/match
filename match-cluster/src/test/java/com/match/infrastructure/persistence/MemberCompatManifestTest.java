@@ -25,7 +25,7 @@ public class MemberCompatManifestTest {
 
     @Test
     public void theBuildRefusesEveryEarlierGeneration() {
-        assertEquals(MemberCompat.of(8, 0), OWN);
+        assertEquals(MemberCompat.of(8, 1), OWN);
         for (int level : new int[]{0, 1, MemberCompat.MAX_LEVEL}) {
             assertFalse(OWN.compatibleWith(MemberCompat.of(7, level)));
         }

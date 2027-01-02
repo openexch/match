@@ -48,9 +48,9 @@ public class BehaviorSwitchClusterTest {
         return new UnsafeBuffer(frame).getShort(6, ByteOrder.LITTLE_ENDIAN);
     }
 
-    /** Members of the next build at its level, except {@code older}, which runs this build (-1: none). */
+    /** Members of the next build at its level, except {@code older}, which runs the build before it (-1: none). */
     private static void install(final MeClusterHarness h, final int older) {
-        h.serviceFactory = id -> id == older ? new AppClusteredService()
+        h.serviceFactory = id -> id == older ? AppClusteredService.withEngine(NextBuild.olderEngine())
                 : AppClusteredService.withEngine(NextBuild.engine());
         h.beforeLaunch = (m, s) -> s.memberCompat = level(m.id == older);
         h.afterConfig = m -> {
@@ -62,7 +62,7 @@ public class BehaviorSwitchClusterTest {
     }
 
     private static MemberCompat level(final boolean older) {
-        return older ? MatchMemberCompat.MEMBER_COMPAT : NextBuild.leader(NextBuild.LEVEL);
+        return NextBuild.leader(older ? 0 : NextBuild.LEVEL);
     }
 
     @Test

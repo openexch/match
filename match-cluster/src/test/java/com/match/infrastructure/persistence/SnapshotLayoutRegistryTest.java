@@ -349,7 +349,7 @@ public class SnapshotLayoutRegistryTest {
                 assertEquals(6, SnapshotCodec.LAYOUTS.writtenBy(behavior).version());
             }
         }
-        assertEquals("behaviour 2 only", 1, supported);
+        assertEquals("behaviours 2 and 3", 2, supported);
         assertTrue("behaviour 1 is retired", !com.match.application.engine.BehaviorVersions.PRODUCTION.supports(1));
         // before the genesis the image is in the first behaviour's layout
         assertEquals(6, SnapshotCodec.layoutFor(SnapshotCodec.LAYOUTS, Engine.deferredUntilConfig()).version());
@@ -485,7 +485,7 @@ public class SnapshotLayoutRegistryTest {
     /** Before the genesis a build with a newer current layout writes what this build writes, and each reads the other. */
     @Test
     public void anImageBeforeTheGenesisIsTheSameOnBothBuilds() {
-        final Engine older = NextBuild.inTermOf(Engine.deferredUntilConfig(), 64L, 0);
+        final Engine older = NextBuild.inTermOf(NextBuild.olderEngine(), 64L, 0);
         final Engine newer = NextBuild.inTermOf(NextBuild.engine(), 64L, 0);
         final byte[] image = image(SnapshotCodec.LAYOUTS, older);
         assertArrayEquals(image, image(NEXT_BUILD, newer));

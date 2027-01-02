@@ -84,7 +84,7 @@ public class EngineConfigCrossCheckTest {
     @Test
     public void freshAtUnsupportedBehaviourIsInvalidAndHaltsNothing() {
         try (BehaviourTwoHarness h = BehaviourTwoHarness.configMode()) {
-            assertEquals(Decision.REJECTED_INVALID, h.apply(config(1, 3, G, 15, 50_000), 64L));
+            assertEquals(Decision.REJECTED_INVALID, h.apply(config(1, 4, G, 15, 50_000), 64L));
             assertNull("nothing recorded", h.engine.getEngineConfig());
             assertFalse("no identity", h.engine.meIdentity().isBound());
             assertEquals("a deterministic refusal, not a node-local halt", 0, h.failFast.get());
@@ -109,10 +109,10 @@ public class EngineConfigCrossCheckTest {
 
     @Test
     public void restoreOfUnsupportedBehaviourOrCeilingHaltsWithExit78() {
-        final byte[] behaviourThree = withRecordedBehaviour(imageAt(config(1, 2, G, 15, 50_000)), 3);
+        final byte[] behaviourFour = withRecordedBehaviour(imageAt(config(1, 2, G, 15, 50_000)), 4);
         final byte[] ceilingSixteen = withRecordedCeiling(imageAt(config(1, 2, G, 15, 50_000)), 16);
         // (a restore runs into a fresh engine only: the production engine)
-        for (byte[] img : new byte[][]{behaviourThree, ceilingSixteen}) {
+        for (byte[] img : new byte[][]{behaviourFour, ceilingSixteen}) {
             final LaunchModeServices.Service svc = new LaunchModeServices.Service(true);
             svc.restore(img);
             assertEquals(1, svc.failFast.get());
@@ -126,7 +126,7 @@ public class EngineConfigCrossCheckTest {
 
     @Test
     public void severalFailingChecksHaltOnce() {
-        final byte[] img = withRecordedBehaviour(withRecordedCeiling(imageAt(config(1, 2, G, 15, 50_000)), 16), 3); // (a), (b)
+        final byte[] img = withRecordedBehaviour(withRecordedCeiling(imageAt(config(1, 2, G, 15, 50_000)), 16), 4); // (a), (b)
         final LaunchModeServices.Service node = new LaunchModeServices.Service(true);
         final String err = stderrOf(() -> node.restore(img));
         assertEquals("fail-fast at most once per entry point", 1, node.failFast.get());

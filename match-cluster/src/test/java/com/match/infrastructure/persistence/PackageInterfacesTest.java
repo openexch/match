@@ -195,7 +195,7 @@ public class PackageInterfacesTest {
             System.setOut(out);
         }
         assertEquals("{\"provides\":{\"aeron-protocol\":1,\"client-session-limit\":1,\"cluster-auth\":2,\"cluster-consensus\":2,\"config-status\":1,\"engine-http\":1,"
-                + "\"market-worst-price-bound\":1,\"match-behaviour\":2,\"me-journal\":3,\"nonzero-fill-quote\":1,\"order-wire\":15},"
+                + "\"market-worst-price-bound\":1,\"match-behaviour\":3,\"me-journal\":3,\"nonzero-fill-quote\":1,\"order-wire\":15},"
                 + "\"settings\":[\"MATCH_MAX_CLIENT_SESSIONS\",\"ME_AUTH_CREDENTIAL\",\"ME_AUTH_KEYS\"]}\n",
                 buf.toString(StandardCharsets.UTF_8).replace(System.lineSeparator(), "\n"));
     }

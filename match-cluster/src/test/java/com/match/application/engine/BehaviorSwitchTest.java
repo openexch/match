@@ -143,7 +143,7 @@ public class BehaviorSwitchTest {
     /** Under a leader below the level that brought the step, both builds refuse it and hold the same state. */
     @Test
     public void underAnOldLeaderBothBuildsRefuse() {
-        try (BehaviourTwoHarness older = past(Engine.deferredUntilConfig(), 0); BehaviourTwoHarness newer = next(0)) {
+        try (BehaviourTwoHarness older = past(NextBuild.olderEngine(), 0); BehaviourTwoHarness newer = next(0)) {
             for (final BehaviourTwoHarness h : List.of(older, newer)) {
                 assertEquals(Decision.REJECTED_SWITCH, h.apply(config(2, 3, G, 15, 50_000), 192L));
                 assertEquals(Decision.REJECTED_CEILING_RAISED, h.apply(config(2, 2, G, 16, 50_000), 256L));
@@ -161,7 +161,7 @@ public class BehaviorSwitchTest {
     public void underALaterLeaderAnUnknownStepStopsTheMemberBeforeARecord() {
         for (final EngineConfigState step : List.of(config(2, 3, G, 15, 50_000), config(2, 2, G, 16, 50_000),
                 config(2, 3, G, 16, 50_000))) {
-            try (BehaviourTwoHarness h = past(Engine.deferredUntilConfig(), 1)) {
+            try (BehaviourTwoHarness h = past(NextBuild.olderEngine(), 1)) {
                 final String before = state(h.engine);
                 assertEquals(Decision.STOPPED, h.apply(step, 192L));
                 assertEquals("the exit hook ran once", 1, h.failFast.get());
@@ -175,7 +175,7 @@ public class BehaviorSwitchTest {
     /** What every build refuses stays a refusal under a later leader: a member does not stop for it. */
     @Test
     public void underALaterLeaderAJumpOrADowngradeStillRefuses() {
-        try (BehaviourTwoHarness h = past(Engine.deferredUntilConfig(), 1)) {
+        try (BehaviourTwoHarness h = past(NextBuild.olderEngine(), 1)) {
             assertEquals(Decision.REJECTED_SWITCH, h.apply(config(2, 4, G, 15, 50_000), 192L));
             assertEquals(Decision.REJECTED_CEILING_RAISED, h.apply(config(2, 2, G, 17, 50_000), 256L));
             assertEquals(Decision.REJECTED_GENESIS, h.apply(config(2, 3, G2, 15, 50_000), 320L));
@@ -249,7 +249,7 @@ public class BehaviorSwitchTest {
     @Test
     public void theFirstGenesisIsAcceptedByBothBuildsAtEveryLevel() {
         for (int level = -1; level <= 1; level++) {
-            try (BehaviourTwoHarness older = virgin(Engine.deferredUntilConfig(), level);
+            try (BehaviourTwoHarness older = virgin(NextBuild.olderEngine(), level);
                  BehaviourTwoHarness newer = virgin(NextBuild.engine(), level)) {
                 assertEquals("level " + level, Decision.FRESH, older.apply(fresh2(), 64L));
                 assertEquals("level " + level, Decision.FRESH, newer.apply(fresh2(), 64L));
@@ -263,7 +263,7 @@ public class BehaviorSwitchTest {
     public void aGenesisTheLeaderDoesNotCarryIsRefusedByBothBuilds() {
         for (final EngineConfigState genesis : LATER_GENESES) {
             for (int level = -1; level <= 0; level++) {
-                try (BehaviourTwoHarness older = virgin(Engine.deferredUntilConfig(), level);
+                try (BehaviourTwoHarness older = virgin(NextBuild.olderEngine(), level);
                      BehaviourTwoHarness newer = virgin(NextBuild.engine(), level)) {
                     for (final BehaviourTwoHarness h : List.of(older, newer)) {
                         assertEquals("level " + level + " " + genesis.describe(), Decision.REJECTED_INVALID,
@@ -289,7 +289,7 @@ public class BehaviorSwitchTest {
     @Test
     public void underALaterLeaderAnUnknownGenesisStopsTheMemberWithNothingCreated() {
         for (final EngineConfigState genesis : LATER_GENESES) {
-            try (BehaviourTwoHarness h = virgin(Engine.deferredUntilConfig(), 1)) {
+            try (BehaviourTwoHarness h = virgin(NextBuild.olderEngine(), 1)) {
                 assertEquals(genesis.describe(), Decision.STOPPED, h.apply(genesis, 64L));
                 assertEquals("the exit hook ran once", 1, h.failFast.get());
                 assertNoGenesis(h);
@@ -302,7 +302,7 @@ public class BehaviorSwitchTest {
     @Test
     public void underALaterLeaderAGenesisOnANonVirginEngineIsRefusedNotStopped() {
         for (final EngineConfigState genesis : LATER_GENESES) {
-            try (BehaviourTwoHarness h = virgin(Engine.deferredUntilConfig(), 1)) {
+            try (BehaviourTwoHarness h = virgin(NextBuild.olderEngine(), 1)) {
                 h.engine.setOrderIdGenerator(7L);
                 assertFalse(h.engine.isVirgin());
                 assertEquals(genesis.describe(), Decision.REJECTED_INVALID, h.apply(genesis, 64L));
@@ -311,7 +311,7 @@ public class BehaviorSwitchTest {
                 assertTrue(h.drain().isEmpty());
                 assertEquals("no stop", 0, h.failFast.get());
             }
-            try (BehaviourTwoHarness h = virgin(Engine.deferredUntilConfig(), 1)) {
+            try (BehaviourTwoHarness h = virgin(NextBuild.olderEngine(), 1)) {
                 assertEquals("structure first", Decision.REJECTED_INVALID, h.apply(config(1, 3, 0, 15, 50_000), 64L));
                 assertEquals(0, h.failFast.get());
             }
@@ -346,7 +346,7 @@ public class BehaviorSwitchTest {
     @Test
     public void aGenesisUnderACeilingBelowItsWireIsRefused() {
         try (BehaviourTwoHarness h = virgin(NextBuild.engine(), NextBuild.LEVEL);
-             BehaviourTwoHarness older = virgin(Engine.deferredUntilConfig(), NextBuild.LEVEL)) {
+             BehaviourTwoHarness older = virgin(NextBuild.olderEngine(), NextBuild.LEVEL)) {
             assertEquals(Decision.REJECTED_INVALID, h.apply(config(1, 3, G, 15, 50_000), 64L));
             assertNoGenesis(h);
             assertEquals(0, h.failFast.get());

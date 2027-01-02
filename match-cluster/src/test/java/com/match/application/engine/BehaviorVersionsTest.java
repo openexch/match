@@ -18,29 +18,30 @@ public class BehaviorVersionsTest {
             NextBuild.TABLE.row(2), NextBuild.TABLE.row(3), new Row(4, 17, 4, 2));
 
     @Test
-    public void thisBuildHasOneRowWithTheVersionsOfItsOneEncoderSet() {
-        assertArrayEquals(new int[] {2}, BehaviorVersions.PRODUCTION.behaviors());
-        assertEquals(new Row(2, 15, 3, 0), BehaviorVersions.PRODUCTION.newest());
+    public void everyRowOfThisBuildHasTheVersionsOfItsOneEncoderSet() {
+        assertArrayEquals(new int[] {2, 3}, BehaviorVersions.PRODUCTION.behaviors());
+        assertEquals(new Row(2, 15, 3, 0), BehaviorVersions.PRODUCTION.first());
+        assertEquals(new Row(3, 15, 3, 1), BehaviorVersions.PRODUCTION.newest());
         assertEquals("the order-schema encoders write the row's version",
                 com.match.infrastructure.generated.MessageHeaderEncoder.SCHEMA_VERSION,
                 BehaviorVersions.PRODUCTION.newest().orderWire());
         assertEquals("the ME journal encoders write the row's version",
                 com.match.infrastructure.mejournal.generated.MessageHeaderEncoder.SCHEMA_VERSION,
                 BehaviorVersions.PRODUCTION.newest().meJournal());
-        assertEquals(0b10L, BehaviorVersions.PRODUCTION.mask());
+        assertEquals(0b110L, BehaviorVersions.PRODUCTION.mask());
         assertEquals(0b110L, NextBuild.TABLE.mask());
     }
 
     @Test
     public void theRowOfTheRecordedBehaviourDecidesAndTheFirstBeforeAConfig() {
-        assertEquals(BehaviorVersions.PRODUCTION.row(0), NextBuild.TABLE.row(0));
+        assertEquals(NextBuild.OLDER.row(0), NextBuild.TABLE.row(0));
         assertEquals(15, NextBuild.TABLE.row(0).orderWire());
         assertEquals(3, NextBuild.TABLE.row(0).meJournal());
         assertEquals(15, NextBuild.TABLE.row(2).orderWire());
         assertEquals(3, NextBuild.TABLE.row(2).meJournal());
         assertEquals(16, NextBuild.TABLE.row(3).orderWire());
         assertEquals(4, NextBuild.TABLE.row(3).meJournal());
-        assertThrows(IllegalStateException.class, () -> BehaviorVersions.PRODUCTION.row(3));
+        assertThrows(IllegalStateException.class, () -> NextBuild.OLDER.row(3));
     }
 
     @Test
@@ -55,17 +56,17 @@ public class BehaviorVersionsTest {
 
     @Test
     public void aBuildThatDoesNotKnowTheStepStopsOnlyUnderALaterLeader() {
-        assertEquals(Verdict.REFUSE, BehaviorVersions.PRODUCTION.judgeBehavior(3, -1));
-        assertEquals(Verdict.REFUSE, BehaviorVersions.PRODUCTION.judgeBehavior(3, 0));
-        assertEquals(Verdict.STOP, BehaviorVersions.PRODUCTION.judgeBehavior(3, 1));
-        assertEquals(Verdict.REFUSE, BehaviorVersions.PRODUCTION.judgeOrderWire(16, 0));
-        assertEquals(Verdict.STOP, BehaviorVersions.PRODUCTION.judgeOrderWire(16, 1));
+        assertEquals(Verdict.REFUSE, NextBuild.OLDER.judgeBehavior(3, -1));
+        assertEquals(Verdict.REFUSE, NextBuild.OLDER.judgeBehavior(3, 0));
+        assertEquals(Verdict.STOP, NextBuild.OLDER.judgeBehavior(3, 1));
+        assertEquals(Verdict.REFUSE, NextBuild.OLDER.judgeOrderWire(16, 0));
+        assertEquals(Verdict.STOP, NextBuild.OLDER.judgeOrderWire(16, 1));
     }
 
     /** The rule itself: at any leader level no two builds that go on answer differently. */
     @Test
     public void membersOfThreeBuildsThatGoOnAnswerAlike() {
-        final BehaviorVersions[] builds = {BehaviorVersions.PRODUCTION, NextBuild.TABLE, BUILD_AFTER_NEXT};
+        final BehaviorVersions[] builds = {NextBuild.OLDER, NextBuild.TABLE, BUILD_AFTER_NEXT};
         for (int term = -1; term <= 3; term++) {
             for (int behavior = 3; behavior <= 5; behavior++) {
                 final Set<Verdict> goOn = EnumSet.noneOf(Verdict.class);
