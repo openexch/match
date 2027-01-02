@@ -48,7 +48,9 @@ import java.util.concurrent.atomic.AtomicLong;
  *       can read it there and connect as the owner: the driver directory is the boundary, and Aeron's
  *       {@code Authenticator} sees only the presented bytes, so no code here can close it. The deploy rule: the
  *       member's media driver directory is used by the member only (no other process, unit or tool attaches to it;
- *       {@code deploy/render-verify.sh} fails a render where another unit or env names it).</li>
+ *       {@code deploy/render-verify.sh} fails a render where another unit or env names it). The one exception is a
+ *       settlement bridge set to read this host's journal over IPC: it holds what an owner holds, over this member's
+ *       archives only.</li>
  *   <li><b>Readers</b>: a remote process proving possession of a {@code ME_AUTH_KEYS} key
  *       of the archive's reader class (GATEWAY on the journal archive, REPLICA on the member archive), judged by
  *       the kit's {@link ClusterAuthenticator} over the member's key table. Another class is rejected at connect.
