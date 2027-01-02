@@ -133,6 +133,20 @@ public final class TransportConfig {
      * @return idle strategy supplier.
      */
     public static Supplier<IdleStrategy> idleStrategySupplier() {
+        return idleStrategySupplier(BackoffIdleStrategy::new);
+    }
+
+    /**
+     * As {@link #idleStrategySupplier()}, for the member archive: with {@code backoff} it waits as Aeron's own default
+     * does.
+     *
+     * @return idle strategy supplier.
+     */
+    public static Supplier<IdleStrategy> archiveIdleStrategySupplier() {
+        return idleStrategySupplier(() -> new BackoffIdleStrategy(10, 20, 1_000, 1_000_000));
+    }
+
+    private static Supplier<IdleStrategy> idleStrategySupplier(final Supplier<IdleStrategy> backoff) {
         switch (idleMode()) {
             case BUSY_SPIN:
                 return BusySpinIdleStrategy::new;
@@ -140,7 +154,7 @@ public final class TransportConfig {
                 return () -> new SleepingMillisIdleStrategy(1);
             case BACKOFF:
             default:
-                return BackoffIdleStrategy::new;
+                return backoff;
         }
     }
 

@@ -3,13 +3,13 @@ package com.match.infrastructure.journal;
 
 import com.match.infrastructure.InfrastructureConstants;
 import com.match.infrastructure.Logger;
+import com.match.infrastructure.TransportConfig;
 import io.aeron.archive.Archive;
 import io.aeron.archive.ArchiveThreadingMode;
 import io.aeron.archive.client.AeronArchive;
 import org.agrona.CloseHelper;
 import org.agrona.ErrorHandler;
 import org.agrona.concurrent.AgentRunner;
-import org.agrona.concurrent.BackoffIdleStrategy;
 
 import java.io.File;
 import java.nio.file.Path;
@@ -251,7 +251,8 @@ public final class SettlementJournalRuntime implements AutoCloseable {
         // shared driver-wide — identical stream ids would collide with the consensus archive).
         // The file sync level comes from the profile, never below 1 for this archive (the archive boot applies
         // max(level, 1)): it is the money journal, and its write rate (trades + terminals, ~100 bytes each) is
-        // trivial next to the consensus log, so SHARED threading + backoff idle keeps it off the busy cores.
+        // trivial next to the consensus log, so one thread (SHARED) is enough. It waits as TRANSPORT_IDLE_MODE says,
+        // like every agent of the member: with busy_spin it needs a core.
         archiveContext = new Archive.Context()
                 .archiveDir(archiveDir())
                 .controlChannel(listenChannel)
@@ -263,7 +264,7 @@ public final class SettlementJournalRuntime implements AutoCloseable {
                 .replicationChannel("aeron:udp?endpoint=localhost:0")
                 .recordingEventsEnabled(false)
                 .threadingMode(ArchiveThreadingMode.SHARED)
-                .idleStrategySupplier(BackoffIdleStrategy::new)
+                .idleStrategySupplier(TransportConfig.idleStrategySupplier())
                 .segmentFileLength(segmentFileLength);
         authority.install(archiveContext);
         archiveBoot = com.openexchange.cluster.ArchiveBoot.prepare(archiveContext,
@@ -318,7 +319,7 @@ public final class SettlementJournalRuntime implements AutoCloseable {
                 InfrastructureConstants.SETTLEMENT_JOURNAL_STREAM_ID,
                 drainGate);
 
-        writerRunner = new AgentRunner(new BackoffIdleStrategy(), errorHandler, null, agent);
+        writerRunner = new AgentRunner(TransportConfig.idleStrategySupplier().get(), errorHandler, null, agent);
         AgentRunner.startOnThread(writerRunner, agentThreads);
         log.info("Settlement journal writer started (node " + nodeId + ")");
         return this;

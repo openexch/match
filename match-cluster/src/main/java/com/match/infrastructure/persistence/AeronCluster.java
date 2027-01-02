@@ -206,9 +206,10 @@ public class AeronCluster {
         clusterConfig.errorHandler(dropped.errorHandler(errorHandler(lifecycle, driverMode, agentExit)));
         clusterConfig.agentThreads(agentExit);
 
-        // Idle strategies for consensus module, service container and (embedded mode only)
+        // Idle strategies for archive, consensus module, service container and (embedded mode only)
         // media driver threads: busy-spin in prod, backoff on dev laptops (TRANSPORT_IDLE_MODE).
-        clusterConfig.idleStrategySupplier(TransportConfig.idleStrategySupplier());
+        clusterConfig.idleStrategySupplier(TransportConfig.idleStrategySupplier(),
+                TransportConfig.archiveIdleStrategySupplier());
 
         // ==================== ULTRA-LOW LATENCY CHANNEL CONFIG ====================
         // Large term buffers for high throughput without fragmentation.
