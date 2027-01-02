@@ -31,7 +31,8 @@ final class ListingRig implements AutoCloseable {
     /** The idHigh of the first order. */
     static final long FIRST_ID = 1_000;
 
-    final Engine engine = Engine.deferredUntilConfig();
+    /** In a term whose leader runs this build, so the genesis may be at the behaviour that lists the most markets. */
+    final Engine engine = com.match.application.engine.NextBuild.inTermOf(Engine.deferredUntilConfig(), 32L, 1);
     final MatchEventPublisher publisher = new MatchEventPublisher();
     final SettlementJournal journal = new SettlementJournal(1 << 24);
     final NodeMetrics metrics = new NodeMetrics();
@@ -100,7 +101,7 @@ final class ListingRig implements AutoCloseable {
         metrics.preparation(preparer::state);
         preparer.start();
         final int[] ids = java.util.stream.IntStream.rangeClosed(1, GENESIS_MARKETS).toArray();
-        apply(engineConfigWith(1, 2, G, 15, ledger, false, size, maxMatchesPerOrder, 0, ids));
+        apply(engineConfigWith(1, 3, G, 15, ledger, false, size, maxMatchesPerOrder, 0, ids));
     }
 
     private void add(final EngineConfigState.MarketDef m) {
