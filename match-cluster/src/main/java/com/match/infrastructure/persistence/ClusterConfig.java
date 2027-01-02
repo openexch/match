@@ -194,6 +194,19 @@ public final class ClusterConfig
     }
 
     /**
+     * The channel a member replicates the log of the leader and its snapshots over. The leader's archive opens one
+     * publication on it per attempt, with the log's term length: three terms of 64m, and its driver writes to every page
+     * of them before anything is sent, unless the channel says sparse. A follower gives an attempt up when the log has not
+     * advanced within the leader heartbeat timeout. On a busy host these buffers used up most of that time, and every
+     * attempt given up left the leader's driver more of them to write. Sparse, a page is written when the replay reaches
+     * it. The follower's own buffer of the replication and the live log's buffers are written in full as before.
+     */
+    static String replicationChannel(final String hostname)
+    {
+        return "aeron:udp?endpoint=" + hostname + ":0|term-length=" + TransportConfig.logTermLength() + "|sparse=true";
+    }
+
+    /**
      * Create a new ClusterConfig. This call allows for 2 separate lists of hostnames, so that there can be 'external'
      * addresses for ingress requests and 'internal' addresses that will handle all the cluster replication and
      * control traffic.
@@ -338,8 +351,7 @@ public final class ClusterConfig
                 .clusterDir(new File(baseDir, CLUSTER_SUB_DIR))
                 .archiveContext(aeronArchiveContext.clone())
                 .serviceCount(1 + additionalServices.length)
-                .replicationChannel("aeron:udp?endpoint=" + hostname + ":0|term-length="
-                        + TransportConfig.logTermLength())
+                .replicationChannel(replicationChannel(hostname))
                 .snapshotChannel(snapshotChannel)
                 // TRANSPORT_CONSENSUS_TERM_LENGTH (default 1m): Aeron's default consensus channel names no term, so it
                 // took the driver's 16m (two publications and two images of 48 MB per member of three)
